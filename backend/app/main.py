@@ -1,0 +1,47 @@
+from fastapi import Depends, FastAPI
+from fastapi.middleware.cors import CORSMiddleware
+
+from app import auth
+from app.config import get_settings
+from app.routes import ats, jobs, sources, stats, targets
+
+settings = get_settings()
+
+app = FastAPI(title="Ziventra Job Intelligence API", version="0.1.0")
+
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=settings.cors_origin_list,
+    allow_credentials=True,  # the sign-in cookie
+    allow_methods=["*"],
+    allow_headers=["*"],
+)
+
+signed_in = [Depends(auth.require_user)]  # every data route needs a signed-in user
+app.include_router(auth.router)
+app.include_router(jobs.router, dependencies=signed_in)
+app.include_router(stats.router, dependencies=signed_in)
+app.include_router(sources.router, dependencies=signed_in)
+app.include_router(ats.router, dependencies=signed_in)
+app.include_router(targets.router, dependencies=signed_in)
+
+
+@app.on_event("startup")
+def _start_scheduler() -> None:
+    from app.ingest.service import mark_interrupted_runs
+    from app.scheduler import start_scheduler
+
+    mark_interrupted_runs()  # a run cut off by a restart would show "Running" for ever
+    start_scheduler()
+
+
+@app.on_event("shutdown")
+def _stop_scheduler() -> None:
+    from app.scheduler import stop_scheduler
+
+    stop_scheduler()
+
+
+@app.get("/health", tags=["health"])
+def health() -> dict:
+    return {"status": "ok"}

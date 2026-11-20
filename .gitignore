@@ -1,0 +1,30 @@
+# Python
+__pycache__/
+*.pyc
+.venv/
+backend/.env
+.env
+*.env
+!.env.example
+
+# Node
+node_modules/
+frontend/dist/
+frontend/.env
+
+# Data
+data/raw/*
+!data/raw/.gitkeep
+*.csv
+
+# OS / editor
+.DS_Store
+.vscode/
+
+# Patches, scripts and reports from build sessions (not part of the app)
+*.patch
+*.orig
+*.rej
+*.bak
+apply_*.sh
+*_report.csv

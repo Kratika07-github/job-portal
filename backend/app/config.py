@@ -1,0 +1,77 @@
+from functools import lru_cache
+from pathlib import Path
+
+from pydantic import field_validator
+from pydantic_settings import BaseSettings, SettingsConfigDict
+
+BACKEND_DIR = Path(__file__).resolve().parent.parent
+
+
+class Settings(BaseSettings):
+    model_config = SettingsConfigDict(env_file=BACKEND_DIR / ".env", env_file_encoding="utf-8", extra="ignore")
+
+    database_url: str = "postgresql+psycopg://localhost:5432/job_portal"
+    raw_data_dir: str = "../data/raw"
+    cors_origins: str = "http://localhost:5173"
+
+    jobicy_count: int = 100
+    himalayas_limit: int = 500
+    himalayas_delay_seconds: float = 1.0
+    ats_delay_seconds: float = 0.3  # pause between Greenhouse/Lever/Ashby requests (per worker)
+    ats_fetch_workers: int = 6  # boards fetched at the same time
+    ats_posted_within_days: int = 2  # keep only ATS jobs posted in the last N days (0 = keep every open job)
+    ats_max_boards: int = 0  # fetch at most N boards per run, least recently fetched first (0 = all)
+    raw_keep_days: int = 7  # raw API files older than this are deleted
+    scheduler_enabled: bool = True  # fetch automatically while the backend runs (see app/scheduler.py)
+    schedule: str = (  # source=hours between fetches; sources not listed are only fetched by hand
+        "workable=1,weworkremotely=1,remoteok=1,jobicy=1,himalayas=1,"
+        "greenhouse=1,ashby=1,smartrecruiters=1,recruitee=1,lever=2,workday=2,oracle=2,eightfold=2,jibe=2,phenom=2,successfactors=2,radancy=2,careerpage=1,sitemap=2,workable_board=1,dayforce=2"
+    )
+    jobs_keep_days: int = 7  # after every fetch, jobs posted more than N days ago are deleted (0 = keep all)
+    ats_etag_max_age_hours: int = 72  # re-download a board in full at least this often, even if unchanged (0 = never skip)
+    smartrecruiters_workers: int = 4  # SmartRecruiters companies read at the same time (careers pages: keep it low)
+    smartrecruiters_others_hours: int = 12  # non-target SmartRecruiters companies: read every N hours
+    workable_locations: str = "United States"  # jobs.workable.com search, comma-separated ("" = every country)
+    workable_delay_seconds: float = 2.0  # pause between Workable search pages
+    workday_max_new_per_site: int = 300  # newest N new jobs per Workday site per run (0 = no limit)
+    seeds_dir: str = "../data/seeds"  # company lists for: python -m app.ats.import_seeds
+    targets_dir: str = "../data/targets"  # Ziventra target lists for: python -m app.targets.match
+    user_agent: str = "Ziventra-JobResearch/0.1"
+    session_days: int = 30  # how long a sign-in lasts
+    session_cookie_secure: bool = False  # True when the site runs on https (set it on the server)
+    session_cookie_samesite: str = "lax"  # "none" when the frontend and the API are on different sites (+ secure)
+
+    @field_validator("database_url")
+    @classmethod
+    def _psycopg_driver(cls, url: str) -> str:
+        """Hosted Postgres (Render, Neon, ...) gives postgres:// or postgresql:// URLs; we use the psycopg driver."""
+        for prefix in ("postgres://", "postgresql://"):
+            if url.startswith(prefix):
+                return "postgresql+psycopg://" + url[len(prefix):]
+        return url
+
+    @property
+    def cors_origin_list(self) -> list[str]:
+        return [o.strip() for o in self.cors_origins.split(",") if o.strip()]
+
+    @property
+    def raw_data_path(self) -> Path:
+        return _resolve(self.raw_data_dir)
+
+    @property
+    def seeds_path(self) -> Path:
+        return _resolve(self.seeds_dir)
+
+    @property
+    def targets_path(self) -> Path:
+        return _resolve(self.targets_dir)
+
+
+def _resolve(value: str) -> Path:
+    path = Path(value)
+    return path if path.is_absolute() else (BACKEND_DIR / path).resolve()
+
+
+@lru_cache
+def get_settings() -> Settings:
+    return Settings()

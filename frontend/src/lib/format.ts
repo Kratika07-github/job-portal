@@ -1,0 +1,81 @@
+export function formatDate(iso: string | null | undefined): string {
+  if (!iso) return "—";
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return "—";
+  return d.toLocaleDateString("en-IN", { day: "numeric", month: "short", year: "numeric" });
+}
+
+export function formatDateTime(iso: string | null | undefined): string {
+  if (!iso) return "—";
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return "—";
+  return d.toLocaleString("en-IN", { day: "numeric", month: "short", year: "numeric", hour: "2-digit", minute: "2-digit" });
+}
+
+export type SalaryPeriod = "hour" | "day" | "week" | "month" | "year" | null;
+
+const PERIOD_SHORT: Record<string, string> = { hour: "/hr", day: "/day", week: "/wk", month: "/mo", year: "/yr" };
+const PERIOD_LONG: Record<string, string> = { hour: "per hour", day: "per day", week: "per week", month: "per month", year: "per year" };
+
+function compact(n: number): string {
+  if (n >= 10_000) return `${Math.round(n / 1000)}k`;
+  if (n >= 1000) return `${Number((n / 1000).toFixed(1))}k`;
+  return String(Number(n.toFixed(2)));
+}
+
+/** Table format: "$13/hr", "$140k–$165k/yr", "CAD 80k–100k/yr", "$60k+/yr". Period shown only when the source gave it. */
+export function formatSalary(min: number | null, max: number | null, currency: string | null, period: SalaryPeriod = null): string {
+  if (min == null && max == null) return "—";
+  const usd = !currency || currency === "USD";
+  const money = (n: number, first: boolean) => (usd ? `$${compact(n)}` : first ? `${currency} ${compact(n)}` : compact(n));
+  const suffix = period ? PERIOD_SHORT[period] ?? "" : "";
+
+  if (min != null && max != null && min !== max) return `${money(min, true)}–${money(max, false)}${suffix}`;
+  if (min != null && max != null) return `${money(min, true)}${suffix}`; // min === max: one number
+  if (min != null) return `${money(min, true)}+${suffix}`;
+  return `up to ${money(max as number, true)}${suffix}`;
+}
+
+/** Detail format: "USD 70,000 – 95,000 per year", or "… (period not given)". */
+export function formatSalaryLong(min: number | null, max: number | null, currency: string | null, period: SalaryPeriod = null): string | null {
+  if (min == null && max == null) return null;
+  const cur = currency ?? "";
+  const fmt = (n: number) => n.toLocaleString("en-US");
+  const per = period ? PERIOD_LONG[period] : "(period not given)";
+  let amount: string;
+  if (min != null && max != null && min !== max) amount = `${fmt(min)} – ${fmt(max)}`;
+  else if (min != null && max != null) amount = fmt(min);
+  else if (min != null) amount = `${fmt(min)}+`;
+  else amount = `up to ${fmt(max as number)}`;
+  return `${cur} ${amount} ${per}`.trim();
+}
+
+export function locationText(location: string | null, countries: string | null): string {
+  return countries || location || "— not given";
+}
+
+/** "Today", "Yesterday", "3 days ago", "2 weeks ago", or the date for older posts. */
+export function timeAgo(iso: string | null | undefined): string {
+  if (!iso) return "Date not given";
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return "Date not given";
+  const hours = (Date.now() - d.getTime()) / 3_600_000;
+  if (hours < 1) return "Just now";
+  if (hours < 24) return `${Math.floor(hours)} hour${Math.floor(hours) === 1 ? "" : "s"} ago`;
+  const days = Math.floor(hours / 24);
+  if (days === 1) return "Yesterday";
+  if (days < 14) return `${days} days ago`;
+  if (days < 60) return `${Math.floor(days / 7)} weeks ago`;
+  return formatDate(iso);
+}
+
+export const JOB_TYPE_LABELS: Record<string, string> = {
+  full_time: "Full-time",
+  contract: "Contract",
+  contract_to_hire: "Contract-to-hire",
+  part_time: "Part-time",
+  internship: "Internship",
+  none: "Not specified",
+};
+
+export const WORKPLACE_LABELS: Record<string, string> = { remote: "Remote", hybrid: "Hybrid", onsite: "On-site" };

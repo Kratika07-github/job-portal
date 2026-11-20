@@ -1,0 +1,172 @@
+from datetime import datetime
+
+from pydantic import BaseModel, ConfigDict
+
+
+class JobSummary(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: int
+    source: str
+    title: str | None
+    company: str | None
+    location_raw: str | None
+    countries_allowed: str | None
+    country: str | None
+    employment_type: str | None
+    job_type: str | None = None
+    workplace_type: str | None = None
+    salary_min: float | None
+    salary_max: float | None
+    currency: str | None
+    salary_period: str | None
+    posted_at: datetime | None
+
+
+class JobDetail(JobSummary):
+    source_job_id: str
+    timezones: str | None
+    seniority: str | None
+    tags: str | None
+    description: str | None
+    job_url: str | None
+    apply_url: str | None
+    first_seen_at: datetime
+    last_seen_at: datetime
+
+
+class JobList(BaseModel):
+    items: list[JobSummary]
+    total: int
+    page: int
+    page_size: int
+    pages: int
+
+
+class SourceCount(BaseModel):
+    source: str
+    display_name: str
+    count: int
+
+
+class Completeness(BaseModel):
+    source: str
+    display_name: str
+    total: int
+    fields: dict[str, int]  # field name -> % filled (0-100)
+
+
+class NameCount(BaseModel):
+    name: str
+    count: int
+
+
+class Stats(BaseModel):
+    total_jobs: int
+    unique_companies: int
+    active_sources: int
+    cross_source_duplicates: int
+    last_sync_at: datetime | None
+    by_source: list[SourceCount]
+    completeness: list[Completeness]
+    top_locations: list[NameCount]
+    top_companies: list[NameCount]
+
+
+class SourceOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    name: str
+    display_name: str
+    base_url: str
+    access_method: str
+    enabled: bool
+    status: str
+    last_sync_at: datetime | None
+    last_job_count: int | None
+    last_error: str | None
+    failure_count: int
+    last_new_jobs: int | None = None  # jobs added by the last finished run
+    schedule_hours: float | None = None  # automatic fetch interval (None = by hand only)
+    next_run_at: datetime | None = None
+
+
+class SourcesResponse(BaseModel):
+    sync_running: bool
+    scheduler_on: bool = False
+    sources: list[SourceOut]
+
+
+class SyncStarted(BaseModel):
+    started: bool
+    message: str
+
+
+class AtsBoardOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: int
+    provider: str
+    slug: str
+    company_name: str
+    board_name: str | None
+    status: str
+    verify_reason: str | None
+    discovered_via: str
+    enabled: bool
+    open_jobs: int | None
+    last_checked_at: datetime | None = None
+    discovered_at: datetime
+    last_synced_at: datetime | None
+
+
+class AtsSummary(BaseModel):
+    companies_checked: int
+    companies_found: int
+    hit_rate: float  # percent
+    companies_left: int
+    boards_by_provider: dict[str, int]
+    boards_by_status: dict[str, int]
+    live_by_provider: dict[str, int]  # verified + enabled boards (the ones that are fetched)
+    live_open_jobs: int  # open jobs on those boards at the last check
+    seed_boards_checked: int  # boards checked from the seed lists
+
+
+class TargetOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: int
+    ext_id: str | None
+    name: str
+    company_type: str | None
+    industry: str | None
+    priority: str | None
+    website: str | None
+    career_url: str | None
+    tech_domains: str | None
+    expertise: str | None
+    lists: str | None
+    ats_provider: str | None
+    ats_slug: str | None
+    board_company: str | None
+    ats_match: str
+    ats_note: str | None
+    jobs_total: int
+    jobs_7d: int
+    jobs_2d: int
+    last_posted_at: datetime | None
+    top_titles: str | None
+    job_sources: str | None
+    matched_at: datetime | None
+    career_ats: str | None = None
+    career_page: str | None = None
+
+
+class TargetSummary(BaseModel):
+    total: int
+    by_type: dict[str, int]
+    by_match: dict[str, int]  # confirmed | likely | possible | none
+    by_provider: dict[str, int]
+    hiring_7d: int  # targets with at least one job posted in the last 7 days
+    jobs_7d: int
+    matched_at: datetime | None

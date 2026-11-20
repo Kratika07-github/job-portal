@@ -1,0 +1,147 @@
+"""
+Targets whose careers site runs on a job system we already read (Phenom, Eightfold, SuccessFactors, Workday),
+found by the sitemap test (their job page addresses have that system's shape), but not matched to a board yet.
+
+For each one it tries the system's own job list, checks robots.txt for the addresses that list uses, and says
+whether a board for it is already in ats_boards (and if it is switched off, why).
+
+  python -m app.targets.known_systems            # check only, nothing is saved
+  python -m app.targets.known_systems --add      # add (or switch on) the boards that answer and are allowed
+
+The first candidate that answers is taken for each company.
+"""
+
+from __future__ import annotations
+
+import argparse
+from datetime import datetime, timezone
+
+# company -> [(provider, slug, a list address to check against robots.txt)]
+CANDIDATES: dict[str, list[tuple[str, str]]] = {
+    "GE HealthCare": [("phenom", "careers.gehealthcare.com")],
+    "RTX": [("phenom", "careers.rtx.com")],
+    "NTT DATA": [("phenom", "careers.nttdata.com")],
+    "John Deere": [("eightfold", "johndeere|johndeere.com"), ("eightfold", "deere|johndeere.com"),
+                   ("eightfold", "careers.deere.com|johndeere.com")],
+    "Lumen": [("eightfold", "lumen|lumen.com"), ("eightfold", "careers.lumen.com|lumen.com")],
+    "SAP": [("successfactors", "jobs.sap.com")],
+    "Walmart": [("workday", "walmart|wd5|WalmartExternal")],
+    "American Express": [("eightfold", "aexp|aexp.com"), ("eightfold", "aexp|americanexpress.com"),
+                         ("eightfold", "americanexpress|americanexpress.com"), ("eightfold", "amex|aexp.com"),
+                         ("eightfold", "careers.americanexpress.com|aexp.com"),
+                         ("eightfold", "careers.americanexpress.com|americanexpress.com")],
+    "Hugging Face": [("workable_board", "huggingface")],
+    "Dayforce": [("dayforce", "mydayforce|alljobs")],
+    "Aquent": [("dayforce", "aquent|CANDIDATEPORTAL")],
+    "Oracle": [("oracle", "eeho.fa.us2.oraclecloud.com|CX_45001")],
+}
+
+
+def list_address(provider: str, slug: str) -> str:
+    """The address the connector reads its job list from (what robots.txt must allow)."""
+    from app.ats import dayforce, eightfold, phenom, successfactors, workable_board, workday
+
+    if provider == "dayforce":
+        return dayforce.search_url(slug)
+    if provider == "oracle":
+        from app.ats import oracle
+
+        return oracle.list_url(slug)
+    if provider == "workable_board":
+        return workable_board.feed_url(slug)
+    if provider == "phenom":
+        return f"https://{phenom.host_of(slug)}/widgets"
+    if provider == "eightfold":
+        return eightfold.list_url(slug)
+    if provider == "successfactors":
+        return f"https://{successfactors.host_of(slug)}/search/?q=&sortColumn=referencedate&sortDirection=desc"
+    if provider == "workday":
+        return f"{workday.api_url(slug)}/jobs"
+    raise ValueError(provider)
+
+
+def total(session, provider: str, slug: str) -> int | None:
+    from app.ats import dayforce, eightfold, phenom, successfactors, workable_board, workday
+
+    from app.ats import oracle
+
+    mod = {"oracle": oracle, "dayforce": dayforce, "phenom": phenom, "eightfold": eightfold, "successfactors": successfactors, "workday": workday,
+           "workable_board": workable_board}[provider]
+    try:
+        return mod.site_total(session, slug)
+    except Exception:
+        return None
+
+
+def allowed(session, url: str) -> bool:
+    from urllib.parse import urlparse
+
+    from app.ingest.robots import DEFAULT
+
+    rules = DEFAULT.rules(session, urlparse(url).netloc)
+    return rules.state != "no answer" and rules.allows(url)
+
+
+def main() -> int:
+    from sqlalchemy import select
+
+    from app.config import get_settings
+    from app.db import SessionLocal
+    from app.ingest.connectors import make_session
+    from app.models import AtsBoard, TargetCompany
+    from app.targets.match import refresh_targets
+
+    parser = argparse.ArgumentParser(description="Try targets on job systems we already read (Phenom, Eightfold, ...)")
+    parser.add_argument("--add", action="store_true", help="add or switch on the boards that work (default: check only)")
+    parser.add_argument("--name", help="only this company")
+    args = parser.parse_args()
+    session = make_session(get_settings().user_agent)
+    now = datetime.now(timezone.utc)
+    added = 0
+    with SessionLocal() as db:
+        targets = {t.name.lower(): t for t in db.scalars(select(TargetCompany)).all()}
+        for company, options in CANDIDATES.items():
+            if args.name and args.name.lower() not in company.lower():
+                continue
+            target = targets.get(company.lower())
+            print(f"\n{company}  (target match now: {target.ats_match if target else 'not a target'})")
+            chosen = None
+            for provider, slug in options:
+                existing = db.scalars(select(AtsBoard).where(AtsBoard.provider == provider, AtsBoard.slug == slug)).first()
+                note = (f"board exists: {existing.status}, {'on' if existing.enabled else 'OFF'}"
+                        + (f" ({existing.verify_reason})" if existing.verify_reason else "")) if existing else "no board yet"
+                url = list_address(provider, slug)
+                ok = allowed(session, url)
+                n = total(session, provider, slug) if ok else None
+                state = "robots.txt says no" if not ok else ("no answer" if n is None else f"{n} open jobs")
+                print(f"   {provider:<15} {slug:<40} {state:<20} {note}")
+                if ok and n and chosen is None:
+                    chosen = (provider, slug, n, existing)
+            if not chosen:
+                print("   -> not on these systems; stays for the sitemap connector")
+                continue
+            provider, slug, n, existing = chosen
+            if not args.add:
+                print(f"   -> would use {provider} {slug}")
+                continue
+            name = target.name if target else company
+            if existing:
+                existing.enabled, existing.status, existing.company_name = True, "verified", name
+                existing.verify_reason = "careers site found by the sitemap test (allowed by robots.txt)"
+                existing.open_jobs, existing.last_checked_at = n, now
+            else:
+                db.add(AtsBoard(provider=provider, slug=slug, company_name=name, board_name=None, status="verified",
+                                verify_reason="careers site found by the sitemap test (allowed by robots.txt)",
+                                discovered_via="sitemap_probe", enabled=True, open_jobs=n, last_checked_at=now))
+            added += 1
+            print(f"   -> added: {provider} {slug}")
+        if args.add:
+            db.commit()
+            refresh_targets(db)
+    print(f"\n{'Added / switched on' if args.add else 'Check only. Would add'}: {added if args.add else 'see the -> lines'}"
+          + ("" if args.add else "   (run again with --add to save)"))
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

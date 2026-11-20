@@ -1,0 +1,393 @@
+# Ziventra Job Intelligence (System 1, Phase 1)
+
+Collects jobs from public remote-job APIs (Jobicy, Himalayas, RemoteOK), stores them in
+PostgreSQL, and shows them in a React dashboard.
+
+```
+job_portal/
+├── backend/                 FastAPI + SQLAlchemy + Alembic (Python)
+│   ├── app/
+│   │   ├── main.py          API app (CORS, routers, /health)
+│   │   ├── config.py        settings from backend/.env
+│   │   ├── db.py            database connection
+│   │   ├── models.py        tables: sources, sync_runs, jobs
+│   │   ├── schemas.py       API response shapes
+│   │   ├── routes/          /v1/jobs, /v1/stats, /v1/sources
+│   │   └── ingest/          connectors (Jobicy, Himalayas, RemoteOK), sync service, CLI
+│   ├── alembic/             database migrations
+│   ├── alembic.ini
+│   ├── requirements.txt
+│   └── .env.example
+├── frontend/                React + Vite + TypeScript + Tailwind + TanStack Query
+│   ├── src/
+│   │   ├── pages/           Dashboard, Jobs, JobDetail, Sources
+│   │   ├── components/      Sidebar, FetchButton, UI pieces
+│   │   ├── hooks/useSync.ts
+│   │   ├── api.ts           API calls + types
+│   │   └── lib/format.ts
+│   ├── index.html
+│   ├── package.json
+│   └── vite.config.ts       dev proxy: /v1 -> http://localhost:8000
+├── scripts/
+│   └── fetch_jobs_csv.py    the Day 1 CSV script (kept for reference)
+└── data/raw/                raw API responses (one JSON per source per sync)
+```
+
+## Requirements
+
+- Python 3.10+ (you have 3.12)
+- Node.js 18+ (`node --version`; install the LTS from nodejs.org if missing)
+- PostgreSQL running locally
+
+## 1. Database
+
+```bash
+createdb job_portal
+```
+
+If `createdb` is not found and you use Postgres.app, open Postgres.app → Settings and follow
+"Configure your $PATH", then open a new terminal.
+
+## 2. Backend (terminal 1)
+
+```bash
+cd backend
+python3 -m venv .venv
+source .venv/bin/activate
+pip install -r requirements.txt
+cp .env.example .env            # edit DATABASE_URL only if your Postgres needs a user/password
+alembic upgrade head            # creates the tables and the 3 sources
+python -m app.ingest.cli        # first fetch: jobs go into Postgres (1-3 minutes)
+uvicorn app.main:app --reload --port 8000
+```
+
+API docs: http://localhost:8000/docs
+
+## 3. Frontend (terminal 2)
+
+```bash
+cd frontend
+npm install
+npm run dev
+```
+
+Open http://localhost:5173
+
+## Daily use
+
+- Start the backend (`source .venv/bin/activate` then `uvicorn ...`) and the frontend (`npm run dev`).
+- Click **Fetch latest jobs** on the Dashboard or Sources page, or run `python -m app.ingest.cli`.
+  Jobs already in the database are updated, not duplicated.
+- After a change to how salaries are read, recompute them from stored raw data (no API calls):
+  `python -m app.ingest.backfill` (add `--show-salary-keys` to see which salary fields each source sends).
+
+## Company ATS boards (Greenhouse, Lever, Ashby)
+
+Run inside `backend/` with the venv active.
+
+### 1. Seed lists (main way, thousands of boards)
+
+Put board lists in `data/seeds/` (only these are read):
+
+| File | From | Content |
+|---|---|---|
+| `greenhouse_companies.json`, `lever_companies.json`, `ashby_companies.json` | github.com/Riley-Dorrington/job-board-aggregator (`data/`) | JSON list of board slugs |
+| `datakit_boards.json` | github.com/datakit457/ats-company-slugs (`data/boards.json`) | company, ATS, slug |
+
+```bash
+python -m app.ats.import_seeds --dry-run     # how many boards, no requests
+python -m app.ats.import_seeds               # check every new board (1 request each, ~6 at a time)
+```
+
+Live boards (open jobs > 0) are saved as `verified` and get fetched. Boards with no jobs (`empty`) or
+no board (`not_found`) are saved too, switched off, so they are never checked again. Ctrl+C is safe;
+the next run continues where it stopped.
+
+### 2. Name check (our own companies)
+
+```bash
+python -m app.ats.discover                   # next 100 companies from Himalayas/Jobicy/RemoteOK
+```
+
+### 3. Fetch jobs
+
+```bash
+python -m app.ingest.cli greenhouse lever ashby                  # settings from backend/.env
+python -m app.ingest.cli ashby --max-boards 200                  # only 200 boards this run
+python -m app.ingest.cli greenhouse lever ashby --posted-within 7
+```
+
+Settings in `backend/.env`:
+
+| Setting | Default | Meaning |
+|---|---|---|
+| `ATS_POSTED_WITHIN_DAYS` | 2 | Keep only jobs posted in the last N days (every source, job boards too); older open jobs are skipped. `0` keeps every open job (much more data). |
+| `ATS_MAX_BOARDS` | 0 | Fetch at most N boards per run (0 = all). Least recently fetched boards go first. |
+| `ATS_FETCH_WORKERS` | 6 | Boards fetched at the same time. |
+| `RAW_KEEP_DAYS` | 7 | Raw API files older than this are deleted. |
+| `JOBS_KEEP_DAYS` | 7 | After every fetch, jobs posted more than N days ago are deleted from the database (`0` = keep all). |
+
+Every board is asked on every run, so a job posted today shows up on the next fetch. The APIs have
+no date filter, but Greenhouse, Lever and Ashby return an ETag (a fingerprint of the board): the fetch
+sends it back, and a board that has not changed answers `304` with no body, so nothing is downloaded.
+Only changed boards are downloaded in full, and every board is downloaded in full at least every
+`ATS_ETAG_MAX_AGE_HOURS` (72) anyway. The first fetch after setup downloads everything once to
+collect the ETags. Only the kept jobs are stored.
+Run the fetch daily so a 2-day window does not miss jobs. Greenhouse dates use `first_published`
+(falls back to `updated_at`, which also changes when a job is edited).
+A board that returns 404 is switched off automatically.
+
+### Raw files
+
+Raw API responses are saved as `data/raw/<source>/<time>.json.gz` (gzip). For Greenhouse/Lever/Ashby
+only the kept jobs are saved. Files older than `RAW_KEEP_DAYS` are deleted, and older plain `.json`
+files are compressed, the next time that source is fetched.
+
+## Target companies (Ziventra target lists)
+
+`data/targets/` holds Ziventra's target lists:
+
+| File | Content |
+|---|---|
+| `us_company_intelligence.json` | 233 companies from *Ziventra_US_Company_Intelligence.xlsx* (end clients, staffing primes, SIs, MSPs) |
+| `staffing_vendors_140.json` | 140 US IT staffing vendors, specialists and MSPs with P1/P2/P3 priority |
+
+Companies in both lists are merged (~300 in total). An updated Excel file in the same format can be
+dropped in this folder too (`pip install openpyxl` to read `.xlsx`).
+
+```bash
+python -m app.targets.match              # load the lists, match each company to an ATS board and its jobs
+python -m app.targets.match --discover   # also look for boards of unmatched companies (~1 request per slug)
+```
+
+The match runs again after every fetch, so job counts stay current. Match quality:
+`confirmed` (Greenhouse board name matches), `likely` (slug equals the website domain or full name),
+`possible` (short or generic name: check by hand), `none` (no board on Greenhouse, Lever or Ashby).
+Boards found by `--discover` are only fetched when confirmed; run the fetch afterwards.
+
+Results are on the **Targets** page.
+
+## Workday (target companies)
+
+Big enterprises post on Workday (`*.myworkdayjobs.com`). Each careers site is a board with the slug
+`tenant|wdN|site`, e.g. `nvidia|wd5|NVIDIAExternalCareerSite`. Only target companies are registered.
+
+```bash
+cp /tmp/riley/data/workday_companies.json ../data/seeds/   # list from the Riley-Dorrington repo
+python -m app.targets.workday_sites --dry-run   # which targets are on Workday (no requests)
+python -m app.targets.workday_sites             # pick each company's main site (1 request per site)
+python -m app.ingest.cli workday                # fetch jobs posted in the last ATS_POSTED_WITHIN_DAYS days
+```
+
+Postings come newest first, so paging stops after two pages older than the age limit. The fetch is
+incremental: jobs already stored get no detail request (they are only marked as still open), and when a
+site was fetched in the last 24 hours paging also stops at the jobs already stored. At most
+`WORKDAY_MAX_NEW_PER_SITE` (300) new jobs are taken per site and run. Sites that do not list newest
+first are detected and read up to 1,200 postings. Sites for students, events, internal
+or contractor hiring are skipped. A wrong site can be switched off in `ats_boards` (`enabled=false`).
+
+## SmartRecruiters
+
+Public, documented Posting API (no key). A board is one company ID, e.g. `BoschGroup`.
+
+```bash
+python -m app.ats.smartrecruiters_discover --from-jobs       # IDs from smartrecruiters.com links in stored jobs
+python -m app.ats.smartrecruiters_discover --targets         # guess IDs for target companies without a board
+python -m app.ats.smartrecruiters_discover --add BoschGroup  # add IDs you know
+python -m app.ingest.cli smartrecruiters                     # fetch
+```
+
+More company IDs come from the Common Crawl URL index (a public web archive; no site is scraped):
+
+```bash
+python -m app.ats.commoncrawl_ids smartrecruiters            # last 6 monthly crawls -> data/seeds/cc_smartrecruiters_ids.json
+python -m app.ats.smartrecruiters_discover --from-file ../data/seeds/cc_smartrecruiters_ids.json
+```
+
+The index server is shared and strictly rate-limited: requests go one at a time with a pause, busy
+answers (504/503/429) are retried after a wait, and a crawl that does not answer is skipped and can be
+run again later with `--crawl <ID>`.
+
+A guessed ID is verified when the company name SmartRecruiters reports matches the target. The list
+carries each job's release date, so old jobs and jobs already stored get no detail request. The list comes newest
+first, so paging stops at the first page with nothing recent. `SMARTRECRUITERS_WORKERS` (12) companies
+are fetched at the same time.
+
+## Workable
+
+Workable jobs come from Workable's own public job search, `jobs.workable.com/api/v1/jobs`, which lists
+the jobs of every Workable company: no company list is needed. 20 jobs per page, newest first;
+`day_range` follows `ATS_POSTED_WITHIN_DAYS` (2 -> last 2 days). Paging stops at the first page whose
+jobs are all stored already, so a daily run only reads the new pages. `WORKABLE_LOCATIONS`
+("United States"; comma-separated, "" = every country) and `WORKABLE_DELAY_SECONDS` (2) between pages.
+A 429/403 stops paging and keeps what was read. Targets are matched by company name.
+(The per-company widget `apply.workable.com/api/v1/widget/accounts/{slug}` rate-limits quickly and is not used.)
+
+```bash
+python -m app.ingest.cli workable
+```
+
+## Oracle Recruiting Cloud
+
+Careers sites on Oracle Fusion HCM (JPMorgan Chase, BNY, Honeywell, ...) load their jobs from a public
+JSON API; a board is `host|siteNumber`, e.g. `jpmc.fa.oraclecloud.com|CX_1001`. The list is newest
+first: paging stops at the first page with jobs older than `ATS_POSTED_WITHIN_DAYS` (compared by day:
+the list has no time) or with only stored jobs; only new jobs get a detail request. Boards come from
+the careers-page check below; fetched every 2 hours by the scheduler.
+
+```bash
+python -m app.targets.ats_detect --from-saved   # register Oracle boards found by an earlier check
+python -m app.ingest.cli oracle
+```
+
+## Eightfold
+
+Careers sites on Eightfold (Morgan Stanley, Lockheed Martin, Northrop Grumman, UKG, ...) load their jobs
+from a public JSON API (`/api/pcsx/search`, 10 per page, newest first; details from
+`/api/pcsx/position_details`). A board is `host|domain`, e.g. `morganstanley|morganstanley.com`.
+Paging stops at the first job older than `ATS_POSTED_WITHIN_DAYS` or a page of stored jobs; fetched
+every 2 hours by the scheduler.
+
+```bash
+python -m app.targets.ats_detect --from-saved   # register Eightfold boards found by the careers-page check
+python -m app.ingest.cli eightfold
+```
+
+## Phenom careers sites
+
+Careers sites built on Phenom (TEKsystems, Aerotek, Actalent, Aston Carter, GE HealthCare, RTX, ...) load jobs
+from a public JSON API: POST `https://{host}/widgets` with `ddoKey: refineSearch`, newest first (`postedDate`);
+the full description comes from `ddoKey: jobDetail`. A board is the careers host, e.g. `careers.teksystems.com`.
+`ats_detect` takes `careers.x.com/us/en` / `jobs.x.com/us/en` links as Phenom candidates and checks them with the
+API; when a Phenom site sits in front of Workday/Oracle, the system behind it is used instead.
+
+```bash
+python -m app.targets.ats_detect --system phenom --all   # re-check the targets an earlier run put on Phenom
+python -m app.ingest.cli phenom
+```
+
+## Jibe (iCIMS careers sites)
+
+Many iCIMS customers' iCIMS page forwards to their own careers site built on Jibe (iCIMS's careers-site
+product), which loads its jobs from a public JSON API: `https://{host}/api/jobs?page=1&sortBy=posted_date&descending=true`
+(10 per page, newest first, descriptions and salary included). A board is the careers host, e.g.
+`careers.rivian.com`. `ats_detect` follows the iCIMS page to find it; classic iCIMS pages are not fetchable.
+
+```bash
+python -m app.targets.ats_detect --from-saved   # also turns saved iCIMS targets into Jibe boards when possible
+python -m app.ingest.cli jibe
+```
+
+## Where target companies post their jobs (careers page check)
+
+For targets without a good board, `ats_detect` reads the company's careers pages (career_url from the
+target list, the website, /careers, /jobs and careers links on the home page) and looks for links to
+job systems. Boards on systems we fetch (Workday, Greenhouse, Lever, Ashby, SmartRecruiters, Recruitee)
+are checked and registered as confirmed; the others (Oracle, iCIMS, SuccessFactors, ...) are saved on
+the target (`career_ats`, shown on the Targets page) and counted, to pick the next connector.
+
+```bash
+python -m app.targets.ats_detect --dry-run      # print what each careers page links to
+python -m app.targets.ats_detect                # save it and register the boards we can fetch
+```
+
+Pages are read without JavaScript, so careers pages that build their links in the browser show "not found".
+
+Staffing firms are checked differently: their client jobs are on job-search pages (`/jobs`, `/find-a-job`,
+`/job-search`, ...), which are read first, and a system seen only on their own staff-hiring page
+("corporate/internal careers") is flagged `(staff page)` and not registered. Staffing systems
+(Bullhorn with its corp token, JobDiva with its portal code, Ceipal, PCRecruiter, Avionte, JobAdder, ...)
+are recognised too.
+
+```bash
+python -m app.targets.ats_detect --staffing --all --dry-run
+```
+
+Target lists: a target master export (`company`, `domain`, `website`, `careers_page`, `type`, ...) saved in
+`data/targets/` with "master" in its name is read first, so its websites win.
+
+## Automatic fetching
+
+While the backend runs, a scheduler fetches every source on its own interval (no button needed):
+every hour Workable, We Work Remotely, RemoteOK, Jobicy, Himalayas, Greenhouse, Ashby,
+SmartRecruiters, Recruitee; every 2 hours Lever and Workday. Once a minute it fetches whatever is due,
+together in one run (one fetch at a time; it waits for the Fetch button). Timing comes from
+`sync_runs`, so after a restart or a sleeping Mac the overdue sources run at once. A source whose last
+3 runs failed waits twice its interval. The Sources page shows each source's interval and next run.
+
+| Setting | Default | Meaning |
+|---|---|---|
+| `SCHEDULER_ENABLED` | true | `false` = fetch only with the button or the CLI |
+| `SCHEDULE` | see `app/config.py` | `source=hours,...`; sources not listed are only fetched by hand |
+
+```bash
+python -m app.scheduler --status      # interval, last and next run per source
+python -m app.scheduler --once        # fetch what is due now, then exit
+caffeinate -i uvicorn app.main:app    # macOS: keep the Mac awake while the backend runs
+```
+
+Run the backend as one process (no `--workers`), or each worker would start its own scheduler.
+
+## Old jobs
+
+After every fetch (button or CLI), jobs posted more than `JOBS_KEEP_DAYS` (7) days ago are deleted and
+the target counts are refreshed. A job without a posting date counts from the day it was first seen.
+
+```bash
+python -m app.ingest.cleanup --dry-run      # count per source, delete nothing
+python -m app.ingest.cleanup                # delete now
+```
+
+## We Work Remotely
+
+Public RSS feed of every job on the board (`weworkremotely.com/remote-jobs.rss`), one request, no key.
+WWR asks feed users to link back to WWR, so job and apply links point to the WWR job page. Titles come
+as "Company: Job title" and are split; `region` ("USA Only", "Anywhere in the World") is kept in
+`countries_allowed`. Only jobs from the last `ATS_POSTED_WITHIN_DAYS` days are stored.
+
+```bash
+python -m app.ingest.cli weworkremotely
+```
+
+## Recruitee
+
+Every company lists its published jobs, with descriptions, at `{slug}.recruitee.com/api/offers/`
+(public, no key, no ETag). Jobs already stored are recognised by ID. Recruitee has no cross-company
+search, so companies are found first:
+
+```bash
+python -m app.ats.feed_discover recruitee --from-jobs --targets   # slugs from job links + guesses for targets
+python -m app.ats.commoncrawl_ids recruitee                       # more slugs: data/seeds/cc_recruitee_ids.json
+python -m app.ats.feed_discover recruitee --from-file ../data/seeds/cc_recruitee_ids.json
+python -m app.ingest.cli recruitee                                # fetch
+```
+
+Target names shorter than 4 letters (GTT, TCS) are never confirmed by name alone, on any ATS.
+
+## API
+
+| Method | Path | Purpose |
+|---|---|---|
+| GET | /v1/jobs?q=&source=&location=&has_salary=&page=&page_size= | Job list with filters and pagination |
+| GET | /v1/jobs/{id} | One job with full description |
+| GET | /v1/stats | Dashboard numbers, completeness, top locations and companies |
+| GET | /v1/sources | Source registry and sync status |
+| GET | /v1/ats/summary | Board counts: live per ATS, open jobs, seed boards checked |
+| GET | /v1/ats/boards?status=&provider=&limit= | Boards, most open jobs first (default 100) |
+| GET | /v1/targets?q=&company_type=&priority=&match=&hiring= | Target companies with ATS match and job counts |
+| GET | /v1/targets/summary | Target counts by type, match quality and hiring |
+| POST | /v1/sources/sync | Start fetching all enabled sources in the background |
+
+## Troubleshooting
+
+- **`role "..." does not exist` or password errors**: set `DATABASE_URL` in `backend/.env`, e.g.
+  `postgresql+psycopg://postgres:yourpassword@localhost:5432/job_portal`.
+- **`connection refused`**: Postgres is not running. Start Postgres.app (or `brew services start postgresql@16`).
+- **Dashboard says "Could not load data"**: the backend is not running on port 8000.
+- **A source shows Failed**: open the Sources page to see the error. HTTP 403/429 repeatedly means
+  the API is blocking; add a contact to `USER_AGENT` in `backend/.env`.
+
+## Notes
+
+- No eligibility rules or LLM yet: this phase only collects and shows jobs.
+- Keep `job_url` (link to the original posting) when showing jobs: RemoteOK and Himalayas ask for credit / link-back.

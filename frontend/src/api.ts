@@ -1,0 +1,231 @@
+// Types mirror backend/app/schemas.py
+
+export type JobSummary = {
+  id: number;
+  source: string;
+  title: string | null;
+  company: string | null;
+  location_raw: string | null;
+  countries_allowed: string | null;
+  country: string | null;
+  employment_type: string | null;
+  job_type: "full_time" | "contract" | "contract_to_hire" | "part_time" | "internship" | null;
+  workplace_type: "remote" | "hybrid" | "onsite" | null;
+  salary_min: number | null;
+  salary_max: number | null;
+  currency: string | null;
+  salary_period: "hour" | "day" | "week" | "month" | "year" | null;
+  posted_at: string | null;
+};
+
+export type JobDetail = JobSummary & {
+  source_job_id: string;
+  timezones: string | null;
+  seniority: string | null;
+  tags: string | null;
+  description: string | null;
+  job_url: string | null;
+  apply_url: string | null;
+  first_seen_at: string;
+  last_seen_at: string;
+};
+
+export type JobList = {
+  items: JobSummary[];
+  total: number;
+  page: number;
+  page_size: number;
+  pages: number;
+};
+
+export type NameCount = { name: string; count: number };
+
+export type Stats = {
+  total_jobs: number;
+  unique_companies: number;
+  active_sources: number;
+  cross_source_duplicates: number;
+  last_sync_at: string | null;
+  by_source: { source: string; display_name: string; count: number }[];
+  completeness: { source: string; display_name: string; total: number; fields: Record<string, number> }[];
+  top_locations: NameCount[];
+  top_companies: NameCount[];
+};
+
+export type Source = {
+  name: string;
+  display_name: string;
+  base_url: string;
+  access_method: string;
+  enabled: boolean;
+  status: "never_run" | "running" | "ok" | "failed";
+  last_sync_at: string | null;
+  last_job_count: number | null;
+  last_error: string | null;
+  failure_count: number;
+  last_new_jobs: number | null;
+  schedule_hours: number | null;
+  next_run_at: string | null;
+};
+
+export type SourcesResponse = { sync_running: boolean; scheduler_on: boolean; sources: Source[] };
+
+export type AtsBoard = {
+  id: number;
+  provider: "greenhouse" | "lever" | "ashby" | "workday" | "smartrecruiters" | "oracle" | "eightfold" | "jibe" | "phenom" | "successfactors" | "radancy" | "careerpage" | "sitemap" | "workable_board" | "dayforce" | "recruitee";
+  slug: string;
+  company_name: string;
+  board_name: string | null;
+  status: "verified" | "unverified" | "empty" | "not_found";
+  verify_reason: string | null;
+  discovered_via: string;
+  enabled: boolean;
+  open_jobs: number | null;
+  discovered_at: string;
+  last_synced_at: string | null;
+  last_checked_at: string | null;
+};
+
+export type AtsSummary = {
+  companies_checked: number;
+  companies_found: number;
+  hit_rate: number;
+  companies_left: number;
+  boards_by_provider: Record<string, number>;
+  boards_by_status: Record<string, number>;
+  live_by_provider: Record<string, number>;
+  live_open_jobs: number;
+  seed_boards_checked: number;
+};
+
+export type Target = {
+  id: number;
+  ext_id: string | null;
+  name: string;
+  company_type: string | null;
+  industry: string | null;
+  priority: string | null;
+  website: string | null;
+  career_url: string | null;
+  tech_domains: string | null;
+  expertise: string | null;
+  lists: string | null;
+  ats_provider: string | null;
+  ats_slug: string | null;
+  board_company: string | null;
+  ats_match: "confirmed" | "likely" | "possible" | "none";
+  ats_note: string | null;
+  jobs_total: number;
+  jobs_7d: number;
+  jobs_2d: number;
+  last_posted_at: string | null;
+  top_titles: string | null;
+  job_sources: string | null;
+  matched_at: string | null;
+  career_ats: string | null;
+  career_page: string | null;
+};
+
+export type TargetSummary = {
+  total: number;
+  by_type: Record<string, number>;
+  by_match: Record<string, number>;
+  by_provider: Record<string, number>;
+  hiring_7d: number;
+  jobs_7d: number;
+  matched_at: string | null;
+};
+
+export type TargetFilters = { q?: string; companyType?: string; priority?: string; match?: string; hiring?: boolean };
+
+export type JobFilters = {
+  q?: string;
+  source?: string;
+  location?: string;
+  country?: string;
+  hasSalary?: boolean;
+  jobTypes?: string[]; // full_time, contract, ..., "none" = not specified
+  postedDays?: number; // posted in the last N days
+  remote?: boolean;
+  page: number;
+  pageSize: number;
+};
+
+// Empty = same origin; Vite's dev proxy forwards /v1 to the backend.
+const API_BASE = import.meta.env.VITE_API_URL ?? "";
+
+export class ApiError extends Error {
+  status: number;
+  constructor(status: number, message: string) {
+    super(message);
+    this.status = status;
+  }
+}
+
+/** Fired when the API says the sign-in is missing or over: the app shows the sign-in page. */
+export const SIGNED_OUT_EVENT = "jp:signed-out";
+
+async function request<T>(path: string, init?: RequestInit): Promise<T> {
+  const res = await fetch(`${API_BASE}${path}`, { credentials: "include", ...init });
+  if (!res.ok) {
+    let detail = `${res.status} ${res.statusText}`;
+    try {
+      const body = await res.json();
+      if (body?.detail) detail = String(body.detail);
+    } catch {
+      /* ignore non-JSON errors */
+    }
+    if (res.status === 401 && !path.startsWith("/v1/auth/")) window.dispatchEvent(new Event(SIGNED_OUT_EVENT));
+    throw new ApiError(res.status, detail);
+  }
+  return res.json() as Promise<T>;
+}
+
+export type User = { id: number; email: string; name: string | null };
+
+const postJson = (body: unknown): RequestInit => ({
+  method: "POST",
+  headers: { "Content-Type": "application/json" },
+  body: JSON.stringify(body),
+});
+
+export const fetchMe = () => request<User>("/v1/auth/me");
+export const login = (email: string, password: string) => request<User>("/v1/auth/login", postJson({ email, password }));
+export const signup = (email: string, password: string, name: string) =>
+  request<User>("/v1/auth/signup", postJson({ email, password, name }));
+export const logout = () => request<{ ok: boolean }>("/v1/auth/logout", { method: "POST" });
+
+export function fetchJobs(f: JobFilters): Promise<JobList> {
+  const p = new URLSearchParams();
+  if (f.q) p.set("q", f.q);
+  if (f.source) p.set("source", f.source);
+  if (f.location) p.set("location", f.location);
+  if (f.country) p.set("country", f.country);
+  if (f.hasSalary) p.set("has_salary", "true");
+  if (f.jobTypes && f.jobTypes.length) p.set("job_type", f.jobTypes.join(","));
+  if (f.postedDays) p.set("posted_within_days", String(f.postedDays));
+  if (f.remote) p.set("remote", "true");
+  p.set("page", String(f.page));
+  p.set("page_size", String(f.pageSize));
+  return request<JobList>(`/v1/jobs?${p.toString()}`);
+}
+
+export const fetchJobCountries = () => request<NameCount[]>("/v1/jobs/countries");
+export const fetchJobTypes = () => request<NameCount[]>("/v1/jobs/job-types");
+export const fetchJob = (id: string | number) => request<JobDetail>(`/v1/jobs/${id}`);
+export const fetchStats = () => request<Stats>("/v1/stats");
+export const fetchSources = () => request<SourcesResponse>("/v1/sources");
+export const startSync = () => request<{ started: boolean; message: string }>("/v1/sources/sync", { method: "POST" });
+export const fetchAtsSummary = () => request<AtsSummary>("/v1/ats/summary");
+export const fetchAtsBoards = () => request<AtsBoard[]>("/v1/ats/boards?status=verified&limit=100");
+
+export const fetchTargetSummary = () => request<TargetSummary>("/v1/targets/summary");
+export function fetchTargets(f: TargetFilters): Promise<Target[]> {
+  const p = new URLSearchParams();
+  if (f.q) p.set("q", f.q);
+  if (f.companyType) p.set("company_type", f.companyType);
+  if (f.priority) p.set("priority", f.priority);
+  if (f.match) p.set("match", f.match);
+  if (f.hiring) p.set("hiring", "true");
+  return request<Target[]>(`/v1/targets?${p.toString()}`);
+}
