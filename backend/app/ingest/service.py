@@ -402,6 +402,9 @@ def _sync_one(db: Session, name: str, opts: FetchOptions, log) -> SyncRun:
         raw_path = write_raw(raw_dir, now, raw)
         cleanup_raw(raw_dir, settings.raw_keep_days)
 
+        if not settings.store_job_raw:  # the raw files above keep it for a few days; the database does not
+            for row in rows.values():
+                row["raw"] = None
         new, updated = _upsert_jobs(db, name, list(rows.values()), now)
         if is_ats and seen_again:  # stored jobs still listed: mark them as still open
             for i in range(0, len(seen_again), 1000):

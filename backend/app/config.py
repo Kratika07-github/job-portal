@@ -22,6 +22,7 @@ class Settings(BaseSettings):
     ats_posted_within_days: int = 2  # keep only ATS jobs posted in the last N days (0 = keep every open job)
     ats_max_boards: int = 0  # fetch at most N boards per run, least recently fetched first (0 = all)
     raw_keep_days: int = 7  # raw API files older than this are deleted
+    store_job_raw: bool = True  # keep each job's original JSON in jobs.raw (false on the server: halves the database)
     scheduler_enabled: bool = True  # fetch automatically while the backend runs (see app/scheduler.py)
     schedule: str = (  # source=hours between fetches; sources not listed are only fetched by hand
         "workable=1,weworkremotely=1,remoteok=1,jobicy=1,himalayas=1,"
