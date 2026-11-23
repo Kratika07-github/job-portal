@@ -33,6 +33,7 @@ const SOURCES = [
   { value: "adeccogroup", label: "Adecco Group sites" },
   { value: "judge", label: "Judge Group" },
   { value: "avionte", label: "Avionte" },
+  { value: "amazon", label: "Amazon" },
   { value: "workable", label: "Workable" },
   { value: "recruitee", label: "Recruitee" },
   { value: "weworkremotely", label: "We Work Remotely" },

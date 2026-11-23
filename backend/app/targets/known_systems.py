@@ -46,6 +46,17 @@ CANDIDATES: dict[str, list[tuple[str, str]]] = {
     "The Judge Group": [("judge", "www.judge.com|USA,CAN")],
     # Avionte job board behind jobs.eastridge.com (app/ats/avionte.py)
     "Eastridge": [("avionte", "tpFc-ORp_DE|DYOWkAweRec")],
+    # Group 6 (large employers), seen on their careers pages on 23 Nov 2026
+    "Kroger": [("oracle", "eluq.fa.us2.oraclecloud.com|CX_2001")],
+    "UPS": [("phenom", "www.jobs-ups.com")],
+    # jobs.merck.com is closed outside the US; MSD (Merck outside the US/Canada) lists every job on Workday
+    "Merck": [("workday", "msd|wd5|SearchJobs"), ("phenom", "jobs.msd.com")],
+    "Netflix": [("eightfold", "explore.jobs.netflix.net|netflix.com")],
+    "Charles Schwab": [("radancy", "www.schwabjobs.com")],
+    "Charter Communications": [("radancy", "jobs.spectrum.com")],
+    "DoorDash": [("greenhouse", "doordashusa")],
+    # the job search www.amazon.jobs itself loads, every country (app/ats/amazon.py)
+    "Amazon": [("amazon", "amazon")],
 }
 
 
@@ -75,6 +86,10 @@ def list_address(provider: str, slug: str) -> str:
         from app.ats import avionte
 
         return avionte.board_url(slug)
+    if provider == "amazon":
+        from app.ats import amazon
+
+        return amazon.search_url(slug)
     if provider == "oracle":
         from app.ats import oracle
 
@@ -89,6 +104,14 @@ def list_address(provider: str, slug: str) -> str:
         return f"https://{successfactors.host_of(slug)}/search/?q=&sortColumn=referencedate&sortDirection=desc"
     if provider == "workday":
         return f"{workday.api_url(slug)}/jobs"
+    if provider == "radancy":
+        from app.ats import radancy
+
+        return f"https://{radancy.host_of(slug)}/sitemap.xml"
+    if provider in ("greenhouse", "lever", "ashby"):
+        from app.ats.providers import JOBS_URL
+
+        return JOBS_URL[provider].format(slug=slug)
     raise ValueError(provider)
 
 
@@ -97,9 +120,19 @@ def total(session, provider: str, slug: str) -> int | None:
 
     from app.ats import oracle
 
-    from app.ats import adeccogroup, avionte, cybercoders, healthcaresupport, judge
+    from app.ats import adeccogroup, amazon, avionte, cybercoders, healthcaresupport, judge
 
-    mod = {"adeccogroup": adeccogroup, "avionte": avionte, "judge": judge, "cybercoders": cybercoders, "healthcaresupport": healthcaresupport, "oracle": oracle, "dayforce": dayforce, "phenom": phenom, "eightfold": eightfold, "successfactors": successfactors, "workday": workday,
+    if provider in ("greenhouse", "lever", "ashby"):
+        from app.ats.providers import probe
+
+        try:
+            result = probe(session, provider, slug, with_name=False)
+        except Exception:
+            return None
+        return result.job_count if result.found else None
+    from app.ats import radancy
+
+    mod = {"amazon": amazon, "radancy": radancy, "adeccogroup": adeccogroup, "avionte": avionte, "judge": judge, "cybercoders": cybercoders, "healthcaresupport": healthcaresupport, "oracle": oracle, "dayforce": dayforce, "phenom": phenom, "eightfold": eightfold, "successfactors": successfactors, "workday": workday,
            "workable_board": workable_board}[provider]
     try:
         return mod.site_total(session, slug)

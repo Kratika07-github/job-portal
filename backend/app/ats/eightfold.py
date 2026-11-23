@@ -13,6 +13,14 @@ A site on the company's own address (e.g. careers.deere.com) is written with its
   detail GET https://{host}.eightfold.ai/api/pcsx/position_details?position_id={id}&domain={domain}&hl=en
          -> {"data": {"jobDescription" (HTML), ...}}
 
+Older sites (e.g. Netflix, explore.jobs.netflix.net) answer 403 on /api/pcsx; they are read through the older
+public API instead, which the same careers page loads:
+  list   GET {base}/api/apply/v2/jobs?domain={domain}&start=0&num=10&sort_by=new&query=
+         -> {"count", "positions": [{id, name, location, locations, department, t_create (epoch s),
+             work_location_option, canonicalPositionUrl, type}]}                     (newest first)
+  detail GET {base}/api/apply/v2/jobs/{id}?domain={domain}  -> {job_description (HTML), type, ...}
+Positions from it are turned into the shape above, so the rest of the code is the same.
+
 Paging stops at the first page with a job older than N days, or with only jobs already stored.
 Only new jobs get a detail request.
 """
@@ -78,11 +86,49 @@ def detail_url(slug: str, job_id: str) -> str:
     return f"{base_url(slug)}/api/pcsx/position_details?position_id={job_id}&domain={domain}&hl=en"
 
 
+def v2_list_url(slug: str, start: int = 0) -> str:
+    _, domain = parse_slug(slug)
+    return f"{base_url(slug)}/api/apply/v2/jobs?domain={domain}&start={start}&num=10&sort_by=new&query="
+
+
+def v2_detail_url(slug: str, job_id: str) -> str:
+    _, domain = parse_slug(slug)
+    return f"{base_url(slug)}/api/apply/v2/jobs/{job_id}?domain={domain}"
+
+
+def _from_v2(p: dict) -> dict:
+    """An older-API position in the /api/pcsx shape."""
+    locs = p.get("locations") if isinstance(p.get("locations"), list) else []
+    if not locs and clean_str(p.get("location")):
+        locs = [p.get("location")]
+    return {"id": p.get("id"), "name": p.get("name") or p.get("posting_name"), "locations": locs,
+            "postedTs": p.get("t_create"), "department": p.get("department"),
+            "workLocationOption": p.get("work_location_option"), "positionUrl": p.get("canonicalPositionUrl"),
+            "_v2": True}
+
+
+def _v2_page(session: requests.Session, slug: str, start: int) -> tuple[list[dict], int] | None:
+    resp = _get(session, v2_list_url(slug, start))
+    if resp is None or resp.status_code != 200:
+        return None
+    try:
+        data = resp.json()
+    except ValueError:
+        return None
+    if not isinstance(data, dict) or not isinstance(data.get("positions"), list):
+        return None
+    positions = [_from_v2(p) for p in data["positions"] if isinstance(p, dict) and p.get("id")]
+    return positions, int(data.get("count") or 0)
+
+
 def list_page(session: requests.Session, slug: str, start: int) -> tuple[list[dict], int]:
     resp = _get(session, list_url(slug, start))
     if resp is None:
         raise RuntimeError(f"eightfold/{slug}: network error")
     if resp.status_code in (401, 403, 404, 410):
+        older = _v2_page(session, slug, start)  # older Eightfold sites: /api/apply/v2
+        if older is not None:
+            return older
         raise SiteNotFound(f"eightfold/{slug}: site not found ({resp.status_code})")
     resp.raise_for_status()
     try:
@@ -155,11 +201,17 @@ def fetch_site(session: requests.Session, slug: str, max_age_days: int | None = 
         time.sleep(delay)
     if with_details:
         for job in jobs:
-            resp = _get(session, detail_url(slug, str(job["id"])), retries=2)
+            v2 = bool(job.get("_v2"))
+            url = v2_detail_url(slug, str(job["id"])) if v2 else detail_url(slug, str(job["id"]))
+            resp = _get(session, url, retries=2)
             if resp is not None and resp.status_code == 200:
                 try:
-                    detail = resp.json().get("data")
+                    body = resp.json()
+                    detail = body if v2 else body.get("data")
                     if isinstance(detail, dict):
+                        if v2:
+                            detail = {"jobDescription": detail.get("job_description"),
+                                      "type": None if detail.get("type") == "ATS" else detail.get("type")}
                         job["_detail"] = detail
                 except ValueError:
                     pass

@@ -15,7 +15,7 @@ from app.ats.providers import NORMALISERS as ATS_NORMALISERS
 from app.ats.providers import PROVIDERS as ATS_PROVIDERS
 from app.ingest.countries import country_of
 from app.ingest.job_types import classify as job_type_of
-from app.ats import adeccogroup, avionte, careerpage, cybercoders, dayforce, healthcaresupport, judge, eightfold, jibe, oracle, phenom, radancy, recruitee, sitemap, workable_board, smartrecruiters, successfactors, workday
+from app.ats import adeccogroup, amazon, avionte, careerpage, cybercoders, dayforce, healthcaresupport, judge, eightfold, jibe, oracle, phenom, radancy, recruitee, sitemap, workable_board, smartrecruiters, successfactors, workday
 from app.ats.feed_boards import Blocked, BoardGone
 from app.ats.providers import BoardNotFound, fetch_board_conditional, posted_at
 from app.ingest.connectors import CONNECTORS, FetchOptions, make_session
@@ -27,11 +27,11 @@ FEEDS = {"recruitee": recruitee, "workable_board": workable_board}  # one reques
 SITES = {"oracle": oracle, "eightfold": eightfold, "jibe": jibe, "phenom": phenom,
          "successfactors": successfactors, "radancy": radancy, "careerpage": careerpage,
          "sitemap": sitemap, "dayforce": dayforce, "cybercoders": cybercoders,
-         "healthcaresupport": healthcaresupport, "adeccogroup": adeccogroup, "judge": judge, "avionte": avionte}  # careers sites read newest first, page by page
+         "healthcaresupport": healthcaresupport, "adeccogroup": adeccogroup, "judge": judge, "avionte": avionte, "amazon": amazon}  # careers sites read newest first, page by page
 ALL_ATS = (*ATS_PROVIDERS, "workday", "smartrecruiters", *SITES, *FEEDS)  # boards in ats_boards, fetched board by board
 INCREMENTAL = ("workday", "smartrecruiters", *SITES, *FEEDS)  # stored jobs are recognised by ID (only new ones are stored)
 DAY_FILTERED = (*FEEDS, "oracle", "successfactors", "radancy", "careerpage", "sitemap", "dayforce",
-                "cybercoders", "healthcaresupport", "adeccogroup", "judge", "avionte")  # filtered by date inside the fetch (most of these dates have no time)
+                "cybercoders", "healthcaresupport", "adeccogroup", "judge", "avionte", "amazon")  # filtered by date inside the fetch (most of these dates have no time)
 
 
 SEARCH_SOURCES = ("workable",)  # site-wide searches that stop paging at jobs already stored
@@ -229,7 +229,7 @@ def _fetch_ats(db: Session, provider: str, opts: FetchOptions, log,
                     phenom.SiteNotFound, successfactors.SiteNotFound, radancy.SiteNotFound, careerpage.SiteNotFound,
                     sitemap.SiteNotFound, dayforce.SiteNotFound, cybercoders.SiteNotFound,
                     healthcaresupport.SiteNotFound, adeccogroup.SiteNotFound,
-                    judge.SiteNotFound, avionte.SiteNotFound):
+                    judge.SiteNotFound, avionte.SiteNotFound, amazon.SiteNotFound):
                 board.status, board.enabled = "not_found", False
                 board.last_checked_at = now
                 gone += 1
@@ -341,6 +341,8 @@ def _normalise_ats(provider: str):
             row = judge.norm_judge(job, board.get("company") or "The Judge Group", board.get("slug") or "")
         elif provider == "avionte":
             row = avionte.norm_avionte(job, board.get("company") or "", board.get("slug") or "")
+        elif provider == "amazon":
+            row = amazon.norm_amazon(job, board.get("company") or "Amazon", board.get("slug") or "")
         elif provider == "workable_board":
             row = workable_board.norm_workable_board(job, board.get("company") or "", board.get("slug") or "")
         elif provider == "recruitee":

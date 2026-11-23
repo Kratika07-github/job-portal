@@ -111,6 +111,10 @@ def board_urls(provider: str, slug: str) -> list[tuple[str, str]]:
         from app.ats import avionte
 
         return [("list", avionte.board_url(slug))]
+    if provider == "amazon":
+        from app.ats import amazon
+
+        return [("list", amazon.search_url(slug))]
     if provider == "workable_board":
         from app.ats import workable_board
 
