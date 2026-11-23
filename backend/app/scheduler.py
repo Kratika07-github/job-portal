@@ -34,7 +34,7 @@ from sqlalchemy.orm import Session
 DEFAULT_SCHEDULE = (
     "workable=1,weworkremotely=1,remoteok=1,jobicy=1,himalayas=1,"
     "greenhouse=1,ashby=1,smartrecruiters=1,recruitee=1,"
-    "lever=2,workday=2,oracle=2,eightfold=2,jibe=2,phenom=2,successfactors=2,radancy=2,careerpage=1,sitemap=2,workable_board=1,dayforce=2,cybercoders=2"
+    "lever=2,workday=2,oracle=2,eightfold=2,jibe=2,phenom=2,successfactors=2,radancy=2,careerpage=1,sitemap=2,workable_board=1,dayforce=2,cybercoders=2,healthcaresupport=24,adeccogroup=2,judge=2,avionte=2"
 )
 CHECK_SECONDS = 60
 START_DELAY_SECONDS = 60  # let the backend start before the first fetch

@@ -36,6 +36,16 @@ CANDIDATES: dict[str, list[tuple[str, str]]] = {
     "Nokia": [("oracle", "fa-evmr-saasfaprod1.fa.ocs.oraclecloud.com|CX_1")],
     # the job search www.cybercoders.com itself loads (app/ats/cybercoders.py)
     "CyberCoders": [("cybercoders", "cybercoders")],
+    # the job list on www.healthcaresupport.com/jobs (app/ats/healthcaresupport.py)
+    "HealthCare Support": [("healthcaresupport", "healthcaresupport")],
+    # Adecco Group brand site: the job search www.pdstech.com/job-search loads (app/ats/adeccogroup.py)
+    "PDS Tech Commercial": [("adeccogroup", "www.pdstech.com|pds|US|en-US")],
+    # Akkodis US on the same Adecco Group job search (brand "modis", site "akkodis")
+    "Akkodis": [("adeccogroup", "www.akkodis.com|modis|US|en|akkodis")],
+    # the job search www.judge.com/jobs/ loads (app/ats/judge.py): United States and Canada
+    "The Judge Group": [("judge", "www.judge.com|USA,CAN")],
+    # Avionte job board behind jobs.eastridge.com (app/ats/avionte.py)
+    "Eastridge": [("avionte", "tpFc-ORp_DE|DYOWkAweRec")],
 }
 
 
@@ -49,6 +59,22 @@ def list_address(provider: str, slug: str) -> str:
         from app.ats import cybercoders
 
         return cybercoders.search_url(slug)
+    if provider == "healthcaresupport":
+        from app.ats import healthcaresupport
+
+        return healthcaresupport.page_url(slug, 1)
+    if provider == "adeccogroup":
+        from app.ats import adeccogroup
+
+        return adeccogroup.list_url(slug)
+    if provider == "judge":
+        from app.ats import judge
+
+        return judge.search_url(slug)
+    if provider == "avionte":
+        from app.ats import avionte
+
+        return avionte.board_url(slug)
     if provider == "oracle":
         from app.ats import oracle
 
@@ -71,9 +97,9 @@ def total(session, provider: str, slug: str) -> int | None:
 
     from app.ats import oracle
 
-    from app.ats import cybercoders
+    from app.ats import adeccogroup, avionte, cybercoders, healthcaresupport, judge
 
-    mod = {"cybercoders": cybercoders, "oracle": oracle, "dayforce": dayforce, "phenom": phenom, "eightfold": eightfold, "successfactors": successfactors, "workday": workday,
+    mod = {"adeccogroup": adeccogroup, "avionte": avionte, "judge": judge, "cybercoders": cybercoders, "healthcaresupport": healthcaresupport, "oracle": oracle, "dayforce": dayforce, "phenom": phenom, "eightfold": eightfold, "successfactors": successfactors, "workday": workday,
            "workable_board": workable_board}[provider]
     try:
         return mod.site_total(session, slug)

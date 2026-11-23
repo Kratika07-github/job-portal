@@ -188,7 +188,7 @@ def _xml_text(resp: requests.Response) -> str:
 
 _URL_BLOCK = re.compile(r"<(url|sitemap)\b[^>]*>(.*?)</\1>", re.I | re.S)
 _LOC = re.compile(r"<loc>\s*(?:<!\[CDATA\[)?\s*([^<\s\]]+)", re.I)
-_LASTMOD = re.compile(r"<lastmod>\s*([^<\s]+)\s*</lastmod>", re.I)
+_LASTMOD = re.compile(r"<lastmod>\s*(?:<!\[CDATA\[)?\s*([^<\s\]]+)", re.I)  # Hays: <lastmod><![CDATA[ 2026-11-20T20:23+00:00 ]]>
 
 
 def parse_entries(xml: str) -> list[tuple[str, str | None]]:

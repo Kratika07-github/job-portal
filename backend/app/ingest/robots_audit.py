@@ -95,6 +95,22 @@ def board_urls(provider: str, slug: str) -> list[tuple[str, str]]:
         from app.ats import cybercoders
 
         return [("list", cybercoders.search_url(slug))]
+    if provider == "healthcaresupport":
+        from app.ats import healthcaresupport
+
+        return [("list", healthcaresupport.page_url(slug, 1))]
+    if provider == "adeccogroup":
+        from app.ats import adeccogroup
+
+        return [("list", adeccogroup.list_url(slug)), ("detail", adeccogroup.detail_url(slug, "X"))]
+    if provider == "judge":
+        from app.ats import judge
+
+        return [("list", judge.search_url(slug))]
+    if provider == "avionte":
+        from app.ats import avionte
+
+        return [("list", avionte.board_url(slug))]
     if provider == "workable_board":
         from app.ats import workable_board
 
