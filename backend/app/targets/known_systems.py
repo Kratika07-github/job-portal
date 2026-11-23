@@ -57,6 +57,8 @@ CANDIDATES: dict[str, list[tuple[str, str]]] = {
     "DoorDash": [("greenhouse", "doordashusa")],
     # the job search www.amazon.jobs itself loads, every country (app/ats/amazon.py)
     "Amazon": [("amazon", "amazon")],
+    # Gem job board (jobs.gem.com/groq; Groq left Greenhouse) read through Gem's Job Board API (app/ats/gem.py)
+    "Groq": [("gem", "groq")],
 }
 
 
@@ -90,6 +92,10 @@ def list_address(provider: str, slug: str) -> str:
         from app.ats import amazon
 
         return amazon.search_url(slug)
+    if provider == "gem":
+        from app.ats import gem
+
+        return gem.feed_url(slug)
     if provider == "oracle":
         from app.ats import oracle
 
@@ -120,7 +126,7 @@ def total(session, provider: str, slug: str) -> int | None:
 
     from app.ats import oracle
 
-    from app.ats import adeccogroup, amazon, avionte, cybercoders, healthcaresupport, judge
+    from app.ats import adeccogroup, amazon, avionte, cybercoders, gem, healthcaresupport, judge
 
     if provider in ("greenhouse", "lever", "ashby"):
         from app.ats.providers import probe
@@ -132,7 +138,7 @@ def total(session, provider: str, slug: str) -> int | None:
         return result.job_count if result.found else None
     from app.ats import radancy
 
-    mod = {"amazon": amazon, "radancy": radancy, "adeccogroup": adeccogroup, "avionte": avionte, "judge": judge, "cybercoders": cybercoders, "healthcaresupport": healthcaresupport, "oracle": oracle, "dayforce": dayforce, "phenom": phenom, "eightfold": eightfold, "successfactors": successfactors, "workday": workday,
+    mod = {"amazon": amazon, "gem": gem, "radancy": radancy, "adeccogroup": adeccogroup, "avionte": avionte, "judge": judge, "cybercoders": cybercoders, "healthcaresupport": healthcaresupport, "oracle": oracle, "dayforce": dayforce, "phenom": phenom, "eightfold": eightfold, "successfactors": successfactors, "workday": workday,
            "workable_board": workable_board}[provider]
     try:
         return mod.site_total(session, slug)

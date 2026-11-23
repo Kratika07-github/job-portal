@@ -9,6 +9,7 @@ import Dashboard from "./pages/Dashboard";
 import JobDetailPage from "./pages/JobDetail";
 import Jobs from "./pages/Jobs";
 import LoginPage from "./pages/Login";
+import AdminUsers from "./pages/AdminUsers";
 import Sources from "./pages/Sources";
 import Targets from "./pages/Targets";
 
@@ -75,6 +76,10 @@ export default function App() {
             <Route path="/jobs/:id" element={<JobDetailPage />} />
             <Route path="/targets" element={<Targets />} />
             <Route path="/sources" element={<Sources />} />
+            <Route
+              path="/admin/users"
+              element={me.data.is_admin ? <AdminUsers me={me.data} /> : <p className="text-muted">Only admins can open this page.</p>}
+            />
             <Route path="*" element={<p className="text-muted">Page not found.</p>} />
           </Routes>
         </div>

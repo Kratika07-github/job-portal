@@ -1,14 +1,15 @@
 """
-Sign-in for the portal: email + password, anyone can sign up, everyone has the same access.
+Sign-in for the portal: email + password, anyone can sign up. Admins (users.is_admin, set with
+python -m app.admin) also get the /v1/admin routes; everyone else gets the same access as before.
 
   POST /v1/auth/signup  {email, password, name?}  -> creates the account and signs in
   POST /v1/auth/login   {email, password}         -> signs in
   POST /v1/auth/logout                            -> signs out this browser
-  GET  /v1/auth/me                                -> the signed-in user, or 401
+  GET  /v1/auth/me                                -> the signed-in user (with is_admin), or 401
 
 A signed-in browser holds a random token in an httpOnly cookie; the database keeps only its SHA-256, so a copy
 of the database cannot be used to sign in. Passwords are stored as scrypt hashes (Python standard library).
-Every other /v1 route needs a signed-in user (require_user). Too many wrong passwords for one email in a short
+Every other /v1 route needs a signed-in user (require_user); /v1/admin needs an admin (require_admin). Too many wrong passwords for one email in a short
 time are refused for a while.
 """
 
@@ -36,6 +37,7 @@ EMAIL = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
 MIN_PASSWORD = 8
 MAX_FAILS = 8          # wrong passwords per email ...
 FAIL_WINDOW = 15 * 60  # ... within this many seconds -> wait
+SEEN_EVERY = timedelta(minutes=5)  # users.last_seen_at is written at most this often per user
 _fails: dict[str, list[float]] = {}
 _fails_lock = threading.Lock()
 
@@ -72,6 +74,7 @@ def _start_session(db: Session, user: User, response: Response) -> None:
     db.add(UserSession(token_hash=_token_hash(token), user_id=user.id, created_at=now,
                        expires_at=now + timedelta(days=settings.session_days)))
     user.last_login_at = now
+    user.last_seen_at = now
     db.execute(delete(UserSession).where(UserSession.expires_at < now))  # tidy up old sessions
     db.commit()
     response.set_cookie(COOKIE, token, max_age=settings.session_days * 86400, httponly=True,
@@ -82,9 +85,14 @@ def current_user(db: Session, token: str | None) -> User | None:
     if not token:
         return None
     row = db.scalars(select(UserSession).where(UserSession.token_hash == _token_hash(token))).first()
-    if row is None or row.expires_at < datetime.now(timezone.utc):
+    now = datetime.now(timezone.utc)
+    if row is None or row.expires_at < now:
         return None
-    return db.get(User, row.user_id)
+    user = db.get(User, row.user_id)
+    if user is not None and (user.last_seen_at is None or now - user.last_seen_at > SEEN_EVERY):
+        user.last_seen_at = now  # "last active" on the admin Users page
+        db.commit()
+    return user
 
 
 def require_user(jp_session: str | None = Cookie(default=None), db: Session = Depends(get_db)) -> User:
@@ -92,6 +100,13 @@ def require_user(jp_session: str | None = Cookie(default=None), db: Session = De
     user = current_user(db, jp_session)
     if user is None:
         raise HTTPException(status_code=401, detail="Please sign in")
+    return user
+
+
+def require_admin(user: User = Depends(require_user)) -> User:
+    """Dependency for the admin routes: 403 for a signed-in user who is not an admin."""
+    if not user.is_admin:
+        raise HTTPException(status_code=403, detail="Only admins can open this page")
     return user
 
 
@@ -127,6 +142,11 @@ class UserOut(BaseModel):
     id: int
     email: str
     name: str | None
+    is_admin: bool = False
+
+
+def _out(user: User) -> UserOut:
+    return UserOut(id=user.id, email=user.email, name=user.name, is_admin=bool(user.is_admin))
 
 
 def _clean_email(email: str) -> str:
@@ -144,11 +164,11 @@ def signup(body: SignupIn, response: Response, db: Session = Depends(get_db)) ->
     if db.scalars(select(User).where(User.email == email)).first():
         raise HTTPException(status_code=409, detail="An account with this email already exists. Sign in instead")
     name = (body.name or "").strip()[:120] or None
-    user = User(email=email, name=name, password_hash=hash_password(body.password))
+    user = User(email=email, name=name, password_hash=hash_password(body.password), is_admin=False)
     db.add(user)
     db.flush()
     _start_session(db, user, response)
-    return UserOut(id=user.id, email=user.email, name=user.name)
+    return _out(user)
 
 
 @router.post("/login", response_model=UserOut)
@@ -161,7 +181,7 @@ def login(body: LoginIn, response: Response, db: Session = Depends(get_db)) -> U
         _failed(email)
         raise HTTPException(status_code=401, detail="Email or password is wrong")
     _start_session(db, user, response)
-    return UserOut(id=user.id, email=user.email, name=user.name)
+    return _out(user)
 
 
 @router.post("/logout")
@@ -177,4 +197,4 @@ def logout(response: Response, jp_session: str | None = Cookie(default=None), db
 
 @router.get("/me", response_model=UserOut)
 def me(user: User = Depends(require_user)) -> UserOut:
-    return UserOut(id=user.id, email=user.email, name=user.name)
+    return _out(user)

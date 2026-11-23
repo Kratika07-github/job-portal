@@ -3,7 +3,7 @@ from fastapi.middleware.cors import CORSMiddleware
 
 from app import auth
 from app.config import get_settings
-from app.routes import ats, jobs, sources, stats, targets
+from app.routes import admin, ats, jobs, sources, stats, targets
 
 settings = get_settings()
 
@@ -24,6 +24,7 @@ app.include_router(stats.router, dependencies=signed_in)
 app.include_router(sources.router, dependencies=signed_in)
 app.include_router(ats.router, dependencies=signed_in)
 app.include_router(targets.router, dependencies=signed_in)
+app.include_router(admin.router)  # admins only (require_admin)
 
 
 @app.on_event("startup")

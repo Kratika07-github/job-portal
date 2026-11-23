@@ -1,6 +1,6 @@
 from datetime import datetime, timezone
 
-from sqlalchemy import JSON, DateTime, Float, Index, Integer, String, Text, UniqueConstraint
+from sqlalchemy import JSON, Boolean, DateTime, Float, Index, Integer, String, Text, UniqueConstraint
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Mapped, mapped_column
 
@@ -168,7 +168,7 @@ class TargetCompany(Base):
 
 
 class User(Base):
-    """Someone who can sign in to the portal (email + password; everyone has the same access)."""
+    """Someone who can sign in to the portal (email + password). Admins also see the Admin pages."""
 
     __tablename__ = "users"
 
@@ -177,7 +177,9 @@ class User(Base):
     name: Mapped[str | None] = mapped_column(String(120))
     password_hash: Mapped[str] = mapped_column(String(300), nullable=False)  # scrypt, see app.auth
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=utcnow)
-    last_login_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    last_login_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))  # last time the password was entered
+    last_seen_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))  # last request (kept to ~5 minutes)
+    is_admin: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)  # set with python -m app.admin
 
 
 class UserSession(Base):

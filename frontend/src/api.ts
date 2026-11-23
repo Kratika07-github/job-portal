@@ -72,7 +72,7 @@ export type SourcesResponse = { sync_running: boolean; scheduler_on: boolean; so
 
 export type AtsBoard = {
   id: number;
-  provider: "greenhouse" | "lever" | "ashby" | "workday" | "smartrecruiters" | "oracle" | "eightfold" | "jibe" | "phenom" | "successfactors" | "radancy" | "careerpage" | "sitemap" | "workable_board" | "dayforce" | "cybercoders" | "healthcaresupport" | "adeccogroup" | "judge" | "avionte" | "amazon" | "recruitee";
+  provider: "greenhouse" | "lever" | "ashby" | "workday" | "smartrecruiters" | "oracle" | "eightfold" | "jibe" | "phenom" | "successfactors" | "radancy" | "careerpage" | "sitemap" | "workable_board" | "dayforce" | "cybercoders" | "healthcaresupport" | "adeccogroup" | "judge" | "avionte" | "amazon" | "gem" | "recruitee";
   slug: string;
   company_name: string;
   board_name: string | null;
@@ -181,7 +181,17 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
   return res.json() as Promise<T>;
 }
 
-export type User = { id: number; email: string; name: string | null };
+export type User = { id: number; email: string; name: string | null; is_admin?: boolean };
+
+export type AdminUser = {
+  id: number;
+  email: string;
+  name: string | null;
+  is_admin: boolean;
+  created_at: string;
+  last_login_at: string | null;
+  last_seen_at: string | null;
+};
 
 const postJson = (body: unknown): RequestInit => ({
   method: "POST",
@@ -194,6 +204,7 @@ export const login = (email: string, password: string) => request<User>("/v1/aut
 export const signup = (email: string, password: string, name: string) =>
   request<User>("/v1/auth/signup", postJson({ email, password, name }));
 export const logout = () => request<{ ok: boolean }>("/v1/auth/logout", { method: "POST" });
+export const fetchAdminUsers = () => request<AdminUser[]>("/v1/admin/users");
 
 export function fetchJobs(f: JobFilters): Promise<JobList> {
   const p = new URLSearchParams();

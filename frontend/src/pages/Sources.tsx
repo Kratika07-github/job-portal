@@ -121,6 +121,7 @@ export default function Sources() {
             <MiniStat label="Judge Group" value={s.live_by_provider.judge ?? 0} />
             <MiniStat label="Avionte" value={s.live_by_provider.avionte ?? 0} />
             <MiniStat label="Amazon" value={s.live_by_provider.amazon ?? 0} />
+            <MiniStat label="Gem" value={s.live_by_provider.gem ?? 0} />
             <MiniStat label="Recruitee" value={s.live_by_provider.recruitee ?? 0} />
             <MiniStat label="Open jobs on live boards" value={s.live_open_jobs.toLocaleString()} />
             <MiniStat label="Seed boards checked" value={s.seed_boards_checked} />

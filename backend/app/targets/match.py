@@ -33,6 +33,12 @@ from app.targets.lists import FIELDS, read_targets_dir
 
 REMOTE_BOARD_SOURCES = ("himalayas", "jobicy", "remoteok", "workable", "weworkremotely")  # matched to targets by company name
 
+# Targets whose jobs are listed on their parent company's careers site (stored under the parent's name).
+# Such a target takes the parent's board when it has none of its own; the board and its jobs are not renamed.
+PARENT_SITES = {
+    "Optum": "UnitedHealth Group",  # Optum jobs are on careers.unitedhealthgroup.com
+}
+
 
 def load_targets(db: Session, log=print) -> int:
     """Insert or update targets from data/targets/. Match results are kept."""
@@ -75,7 +81,7 @@ def refresh_targets(db: Session, log=print) -> dict:
         select(Job.source, Job.source_job_id, Job.company, Job.title, Job.posted_at)
     ).all():
         item = (source, title, posted)
-        if source in PROVIDERS or source in ("workday", "smartrecruiters", "recruitee", "oracle", "eightfold", "jibe", "phenom", "successfactors", "radancy", "careerpage", "sitemap", "workable_board", "dayforce", "cybercoders", "healthcaresupport", "adeccogroup", "judge", "avionte", "amazon"):
+        if source in PROVIDERS or source in ("workday", "smartrecruiters", "recruitee", "oracle", "eightfold", "jibe", "phenom", "successfactors", "radancy", "careerpage", "sitemap", "workable_board", "dayforce", "cybercoders", "healthcaresupport", "adeccogroup", "judge", "avionte", "amazon", "gem"):
             by_board.setdefault((source, source_job_id.split(":", 1)[0].lower()), []).append(item)
         elif source in REMOTE_BOARD_SOURCES and company:
             by_company.setdefault(compact(company), []).append(item)
@@ -84,6 +90,11 @@ def refresh_targets(db: Session, log=print) -> dict:
     counts: Counter = Counter()
     for t in targets:
         board, quality, note, _ = best_board(t.name, t.website, boards, index)
+        parent = PARENT_SITES.get(t.name)
+        if board is None and parent:
+            board, quality, note, _ = best_board(parent, None, boards, index)
+            if board is not None:
+                note = f"jobs on the parent company's careers site ({parent})" + (f"; {note}" if note else "")
         t.ats_provider = board["provider"] if board else None
         t.ats_slug = board["slug"] if board else None
         t.board_company = board["company_name"] if board else None

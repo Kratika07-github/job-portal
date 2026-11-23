@@ -34,6 +34,7 @@ const SOURCES = [
   { value: "judge", label: "Judge Group" },
   { value: "avionte", label: "Avionte" },
   { value: "amazon", label: "Amazon" },
+  { value: "gem", label: "Gem" },
   { value: "workable", label: "Workable" },
   { value: "recruitee", label: "Recruitee" },
   { value: "weworkremotely", label: "We Work Remotely" },
