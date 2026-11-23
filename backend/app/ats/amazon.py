@@ -16,6 +16,10 @@ over all 100 pages. So every run reads the whole list the search shows (100 page
 and keeps the jobs whose posted_date (a day, no time) is in the window. It runs every 6 hours (about 400 requests
 a day). Jobs past the 10000th are not reachable this way.
 
+posted_date has no time. When the list's "updated_time" ("43 minutes", "about 4 hours") falls on that day or the
+next, the job's time is taken from it (the time it was last updated, read when the page was fetched); otherwise
+the job keeps midnight UTC of its posted day.
+
 amazon.jobs posts no terms of use and its robots.txt allows the search (checked before every run). Requests are
 spaced by DELAY seconds. A 403/429-wall or a non-JSON answer stops the run (Blocked); it is never worked around.
 """
@@ -131,6 +135,40 @@ def posted_at(job: dict) -> datetime | None:
     return None
 
 
+_AGO = re.compile(r"^(?:about|over|almost|less than)?\s*(a|an|\d+)\s+(minute|hour|day)s?$", re.I)
+_UNIT = {"minute": timedelta(minutes=1), "hour": timedelta(hours=1), "day": timedelta(days=1)}
+
+
+def updated_ago(text) -> timedelta | None:
+    """'43 minutes' / 'about 4 hours' / '2 days' / 'less than a minute' -> how long ago. Months and years: None."""
+    value = (clean_str(text) or "").strip().lower().removesuffix(" ago")
+    if not value:
+        return None
+    if value.startswith("less than a minute"):
+        return timedelta(0)
+    m = _AGO.match(value)
+    if not m:
+        return None
+    count = 1 if m.group(1) in ("a", "an") else int(m.group(1))
+    return count * _UNIT[m.group(2).lower()]
+
+
+def job_time(job: dict) -> datetime | None:
+    """posted_date with the time of the last update when that update is on the posted day or the next."""
+    day = posted_at(job)
+    ago = updated_ago(job.get("updated_time"))
+    try:
+        fetched = datetime.fromisoformat(job.get("_fetched_at"))
+    except (TypeError, ValueError):
+        return day
+    if day is None or ago is None:
+        return day
+    updated = fetched - ago
+    if day <= updated < day + timedelta(days=2) and updated <= datetime.now(timezone.utc):
+        return updated
+    return day
+
+
 def site_total(session: requests.Session, slug: str) -> int | None:
     try:
         check_robots(session, slug)
@@ -160,6 +198,7 @@ def fetch_site(session: requests.Session, slug: str, max_age_days: int | None = 
         if page:
             time.sleep(DELAY)
         batch, count = list_page(session, slug, offset)
+        fetched = datetime.now(timezone.utc)
         total = total or count
         if not batch:
             break
@@ -175,6 +214,7 @@ def fetch_site(session: requests.Session, slug: str, max_age_days: int | None = 
                 seen.append(jid)
                 continue
             if len(jobs) < limit:
+                job["_fetched_at"] = fetched.isoformat()  # reads "updated_time" ("43 minutes") against this
                 jobs.append(job)
     return jobs, total, seen
 
@@ -271,5 +311,5 @@ def norm_amazon(job: dict, company: str = COMPANY, slug: str = "amazon") -> dict
         "description": _description(job),
         "job_url": url,
         "apply_url": url,  # the job page: url_next_step is a sign-in page
-        "posted_at": posted_at(job),
+        "posted_at": job_time(job),
     }
