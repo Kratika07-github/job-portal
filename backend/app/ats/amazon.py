@@ -270,6 +270,6 @@ def norm_amazon(job: dict, company: str = COMPANY, slug: str = "amazon") -> dict
         "tags": _tags(job),
         "description": _description(job),
         "job_url": url,
-        "apply_url": clean_str(job.get("url_next_step")) or url,
+        "apply_url": url,  # the job page: url_next_step is a sign-in page
         "posted_at": posted_at(job),
     }
