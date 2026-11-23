@@ -26,14 +26,16 @@ CANDIDATES: dict[str, list[tuple[str, str]]] = {
     "Lumen": [("eightfold", "lumen|lumen.com"), ("eightfold", "careers.lumen.com|lumen.com")],
     "SAP": [("successfactors", "jobs.sap.com")],
     "Walmart": [("workday", "walmart|wd5|WalmartExternal")],
-    "American Express": [("eightfold", "aexp|aexp.com"), ("eightfold", "aexp|americanexpress.com"),
-                         ("eightfold", "americanexpress|americanexpress.com"), ("eightfold", "amex|aexp.com"),
-                         ("eightfold", "careers.americanexpress.com|aexp.com"),
-                         ("eightfold", "careers.americanexpress.com|americanexpress.com")],
+    # Oracle site seen on the careers page (the Eightfold guesses never answered)
+    "American Express": [("oracle", "egug.fa.us2.oraclecloud.com|CX_1")],
     "Hugging Face": [("workable_board", "huggingface")],
     "Dayforce": [("dayforce", "mydayforce|alljobs")],
     "Aquent": [("dayforce", "aquent|CANDIDATEPORTAL")],
     "Oracle": [("oracle", "eeho.fa.us2.oraclecloud.com|CX_45001")],
+    # jobs.nokia.com is a custom name; the job list answers on the Oracle host behind it
+    "Nokia": [("oracle", "fa-evmr-saasfaprod1.fa.ocs.oraclecloud.com|CX_1")],
+    # the job search www.cybercoders.com itself loads (app/ats/cybercoders.py)
+    "CyberCoders": [("cybercoders", "cybercoders")],
 }
 
 
@@ -43,6 +45,10 @@ def list_address(provider: str, slug: str) -> str:
 
     if provider == "dayforce":
         return dayforce.search_url(slug)
+    if provider == "cybercoders":
+        from app.ats import cybercoders
+
+        return cybercoders.search_url(slug)
     if provider == "oracle":
         from app.ats import oracle
 
@@ -65,7 +71,9 @@ def total(session, provider: str, slug: str) -> int | None:
 
     from app.ats import oracle
 
-    mod = {"oracle": oracle, "dayforce": dayforce, "phenom": phenom, "eightfold": eightfold, "successfactors": successfactors, "workday": workday,
+    from app.ats import cybercoders
+
+    mod = {"cybercoders": cybercoders, "oracle": oracle, "dayforce": dayforce, "phenom": phenom, "eightfold": eightfold, "successfactors": successfactors, "workday": workday,
            "workable_board": workable_board}[provider]
     try:
         return mod.site_total(session, slug)

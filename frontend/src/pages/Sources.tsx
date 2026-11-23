@@ -115,6 +115,7 @@ export default function Sources() {
             <MiniStat label="Careers sitemap" value={s.live_by_provider.sitemap ?? 0} />
             <MiniStat label="Workable (company)" value={s.live_by_provider.workable_board ?? 0} />
             <MiniStat label="Dayforce" value={s.live_by_provider.dayforce ?? 0} />
+            <MiniStat label="CyberCoders" value={s.live_by_provider.cybercoders ?? 0} />
             <MiniStat label="Recruitee" value={s.live_by_provider.recruitee ?? 0} />
             <MiniStat label="Open jobs on live boards" value={s.live_open_jobs.toLocaleString()} />
             <MiniStat label="Seed boards checked" value={s.seed_boards_checked} />

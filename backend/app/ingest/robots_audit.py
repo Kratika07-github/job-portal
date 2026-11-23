@@ -91,6 +91,10 @@ def board_urls(provider: str, slug: str) -> list[tuple[str, str]]:
         from app.ats import dayforce
 
         return [("list", dayforce.search_url(slug))]
+    if provider == "cybercoders":
+        from app.ats import cybercoders
+
+        return [("list", cybercoders.search_url(slug))]
     if provider == "workable_board":
         from app.ats import workable_board
 

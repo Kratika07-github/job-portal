@@ -28,6 +28,7 @@ const SOURCES = [
   { value: "sitemap", label: "Careers sitemap" },
   { value: "workable_board", label: "Workable (company page)" },
   { value: "dayforce", label: "Dayforce" },
+  { value: "cybercoders", label: "CyberCoders" },
   { value: "workable", label: "Workable" },
   { value: "recruitee", label: "Recruitee" },
   { value: "weworkremotely", label: "We Work Remotely" },
