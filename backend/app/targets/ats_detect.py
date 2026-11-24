@@ -14,8 +14,8 @@ and looks for links to known job systems (Workday, Greenhouse, Oracle, iCIMS, ..
                                                     # (after a new connector, e.g. Oracle)
 
 What happens with a detected system:
-  workday, greenhouse, lever, ashby, smartrecruiters, recruitee, oracle, eightfold, jibe, phenom, successfactors
-      -> checked (1 request) and registered
+  workday, greenhouse, lever, ashby, smartrecruiters, recruitee, oracle, eightfold, jibe, phenom, successfactors,
+  paylocity, haley -> checked (1 request) and registered
       as a verified board, so the next fetch brings its jobs
   workable -> nothing to register: Workable jobs already come from the jobs.workable.com search
   icims, taleo, avature, ... -> saved on the target (career_ats) and counted,
@@ -68,7 +68,11 @@ PATTERNS: list[tuple[str, re.Pattern]] = [
     ("bamboohr", re.compile(r"(?<![a-z0-9-])([a-z0-9-]{1,63})\.bamboohr\.com/(?:careers|jobs)", re.I)),
     ("breezy", re.compile(r"(?<![a-z0-9-])([a-z0-9-]{1,63})\.breezy\.hr", re.I)),
     ("jazzhr", re.compile(r"(?<![a-z0-9-])([a-z0-9-]{1,63})\.applytojob\.com", re.I)),
+    ("paylocity", re.compile(r"(?<![a-z0-9-])(\d*recruiting\.paylocity\.com)/Recruiting/Jobs/All/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})", re.I)),
     ("paylocity", re.compile(r"recruiting\.paylocity\.com", re.I)),
+    # Haley Marketing job boards (jobs.akraya.com/index.smpl?arg=jb_search, /rss/rss.smpl, cdn.haleymarketing.com)
+    ("haley", re.compile(r"(?:https?:)?//([a-z0-9][a-z0-9.-]{0,200}\.[a-z]{2,})/(?:index\.smpl\?arg=jb_|rss/rss\.smpl)", re.I)),
+    ("haley", re.compile(r"(index\.smpl\?arg=jb_|rss/rss\.smpl|cdn\.haleymarketing\.com)", re.I)),
     ("adp", re.compile(r"(workforcenow\.adp\.com|myjobs\.adp\.com|recruiting\.adp\.com)", re.I)),
     ("ukg", re.compile(r"(recruiting\d*\.ultipro\.com|\.ukg\.net)", re.I)),
     ("dayforce", re.compile(r"jobs\.dayforcehcm\.com", re.I)),
@@ -109,7 +113,7 @@ PATTERNS: list[tuple[str, re.Pattern]] = [
 JSONLD = re.compile(r'"@type"\s*:\s*"JobPosting"', re.I)
 # systems we can fetch today (a board is registered for them)
 FETCHABLE = ("workday", "greenhouse", "lever", "ashby", "smartrecruiters", "recruitee", "oracle", "eightfold", "jibe", "phenom",
-             "successfactors", "radancy", "icims")  # icims: only when its page forwards to a Jibe careers site (registered as provider "jibe")
+             "successfactors", "radancy", "icims", "paylocity", "haley")  # icims: only when its page forwards to a Jibe careers site (registered as provider "jibe")
 # names in the board slot that are not companies
 BAD_REFS = {"vs-errors", "embed", "js", "api", "v1", "jobs", "careers", "search", "j", "wday", "en-us", "job", "apply", "static",
             "assets", "www", "app", "career"}
@@ -143,6 +147,12 @@ def _refs(system: str, m: re.Match) -> str | None:
         if site.lower() in BAD_REFS:
             return None
         return f"{tenant}|{wd}|{site}"
+    if system == "paylocity":
+        return f"{groups[0]}|{groups[1]}".lower() if len(groups) == 2 else None
+    if system == "haley":
+        host = groups[0].lower()
+        ok = re.fullmatch(r"[a-z0-9][a-z0-9.-]*\.[a-z]{2,}", host) and "haleymarketing" not in host and not host.endswith(".smpl")
+        return host if ok else None
     if system == "oracle" and len(groups) == 2:
         return f"{groups[0].lower()}|{groups[1]}"
     ref = groups[0]
@@ -341,6 +351,9 @@ def board_ref(system: str, ref: str | None, website: str | None, page: str | Non
     The board slug for a detected reference (Eightfold also needs the company's web domain;
     a SuccessFactors board is the careers site the system was seen on, e.g. careers.wipro.com).
     """
+    if system == "haley" and not ref:  # the job board itself (relative links): its host is the board
+        host = urlparse(page if page and "://" in page else f"https://{page or ''}").netloc.lower()
+        return host if host and "haleymarketing" not in host else None
     if system in ("successfactors", "radancy"):
         host = urlparse(page if page and "://" in page else f"https://{page or ''}").netloc.lower()
         if not host or "successfactors" in host or "jobs2web" in host or "talentbrew" in host:
@@ -476,6 +489,15 @@ def _check_board(session: requests.Session, system: str, ref: str) -> tuple[int,
 
         total = successfactors.site_total(session, ref)
         return (total, None) if total is not None else None
+    if system == "paylocity":
+        from app.ats import paylocity
+
+        total = paylocity.site_total(session, ref)
+        return (total, None) if total is not None else None
+    if system == "haley":
+        from app.ats import haley
+
+        return haley.probe(session, ref)
     if system == "jibe":
         total = jibe.site_total(session, ref)
         return (total, None) if total is not None else None

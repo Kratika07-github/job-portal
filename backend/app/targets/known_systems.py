@@ -87,6 +87,12 @@ CANDIDATES: dict[str, list[tuple[str, str]]] = {
     "Apple": [("apple", "en-us|")],
     # Paylocity's own job board on its Paylocity Recruiting site (app/ats/paylocity.py)
     "Paylocity": [("paylocity", "2000recruiting.paylocity.com|e2bcef5a-b6e5-4c5a-8fdd-c4da179dd98c")],
+    # the job list on atlassian.com/company/careers/all-jobs (job pages are disallowed and never opened) (app/ats/atlassian.py)
+    "Atlassian": [("atlassian", "www.atlassian.com")],
+    # Confluent moved its job board to Ashby (jobs.ashbyhq.com/confluent)
+    "Confluent": [("ashby", "confluent")],
+    # a SmartRecruiters careers page named Apex Systems (check its jobs before adding)
+    "Apex Systems": [("smartrecruiters", "ApexSystems3")],
 }
 ADD_ALL = {"KPMG"}  # add every candidate that answers, not only the first
 
@@ -121,6 +127,10 @@ def list_address(provider: str, slug: str) -> str:
         from app.ats import amazon
 
         return amazon.search_url(slug)
+    if provider == "atlassian":
+        from app.ats import atlassian
+
+        return atlassian.list_url(slug)
     if provider == "paylocity":
         from app.ats import paylocity
 
@@ -183,7 +193,7 @@ def total(session, provider: str, slug: str) -> int | None:
 
     from app.ats import oracle
 
-    from app.ats import adeccogroup, amazon, apple, avionte, cybercoders, gdkn, gem, haley, paylocity, healthcaresupport, judge, kpmg, techmahindra
+    from app.ats import adeccogroup, amazon, apple, atlassian, avionte, cybercoders, gdkn, gem, haley, paylocity, healthcaresupport, judge, kpmg, techmahindra
 
     if provider in ("greenhouse", "lever", "ashby"):
         from app.ats.providers import probe
@@ -203,7 +213,7 @@ def total(session, provider: str, slug: str) -> int | None:
         return result[0] if result else None
     from app.ats import radancy
 
-    mod = {"amazon": amazon, "apple": apple, "paylocity": paylocity, "gdkn": gdkn, "gem": gem, "haley": haley, "kpmg": kpmg, "techmahindra": techmahindra, "radancy": radancy, "adeccogroup": adeccogroup, "avionte": avionte, "judge": judge, "cybercoders": cybercoders, "healthcaresupport": healthcaresupport, "oracle": oracle, "dayforce": dayforce, "phenom": phenom, "eightfold": eightfold, "successfactors": successfactors, "workday": workday,
+    mod = {"amazon": amazon, "apple": apple, "atlassian": atlassian, "paylocity": paylocity, "gdkn": gdkn, "gem": gem, "haley": haley, "kpmg": kpmg, "techmahindra": techmahindra, "radancy": radancy, "adeccogroup": adeccogroup, "avionte": avionte, "judge": judge, "cybercoders": cybercoders, "healthcaresupport": healthcaresupport, "oracle": oracle, "dayforce": dayforce, "phenom": phenom, "eightfold": eightfold, "successfactors": successfactors, "workday": workday,
            "workable_board": workable_board}[provider]
     try:
         return mod.site_total(session, slug)

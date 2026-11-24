@@ -15,7 +15,7 @@ from app.ats.providers import NORMALISERS as ATS_NORMALISERS
 from app.ats.providers import PROVIDERS as ATS_PROVIDERS
 from app.ingest.countries import country_of
 from app.ingest.job_types import classify as job_type_of
-from app.ats import adeccogroup, amazon, apple, avionte, gem, gdkn, haley, paylocity, kpmg, techmahindra, careerpage, cybercoders, dayforce, healthcaresupport, judge, eightfold, jibe, oracle, phenom, radancy, recruitee, sitemap, workable_board, smartrecruiters, successfactors, workday
+from app.ats import adeccogroup, amazon, apple, atlassian, avionte, gem, gdkn, haley, paylocity, kpmg, techmahindra, careerpage, cybercoders, dayforce, healthcaresupport, judge, eightfold, jibe, oracle, phenom, radancy, recruitee, sitemap, workable_board, smartrecruiters, successfactors, workday
 from app.ats.feed_boards import Blocked, BoardGone
 from app.ats.providers import BoardNotFound, fetch_board_conditional, posted_at
 from app.ingest.connectors import CONNECTORS, FetchOptions, make_session
@@ -27,12 +27,12 @@ FEEDS = {"recruitee": recruitee, "workable_board": workable_board, "gem": gem, "
 SITES = {"oracle": oracle, "eightfold": eightfold, "jibe": jibe, "phenom": phenom,
          "successfactors": successfactors, "radancy": radancy, "careerpage": careerpage,
          "sitemap": sitemap, "dayforce": dayforce, "cybercoders": cybercoders,
-         "healthcaresupport": healthcaresupport, "adeccogroup": adeccogroup, "judge": judge, "avionte": avionte, "amazon": amazon, "kpmg": kpmg, "techmahindra": techmahindra, "gdkn": gdkn, "apple": apple, "paylocity": paylocity}  # careers sites read newest first, page by page
+         "healthcaresupport": healthcaresupport, "adeccogroup": adeccogroup, "judge": judge, "avionte": avionte, "amazon": amazon, "kpmg": kpmg, "techmahindra": techmahindra, "gdkn": gdkn, "apple": apple, "paylocity": paylocity, "atlassian": atlassian}  # careers sites read newest first, page by page
 ALL_ATS = (*ATS_PROVIDERS, "workday", "smartrecruiters", *SITES, *FEEDS)  # boards in ats_boards, fetched board by board
 INCREMENTAL = ("workday", "smartrecruiters", *SITES, *FEEDS)  # stored jobs are recognised by ID (only new ones are stored)
-REMEMBERING = ("careerpage", "sitemap", "kpmg", "techmahindra", "gdkn")  # boards that keep the job IDs they decided (ats_boards.seen_ids)
+REMEMBERING = ("careerpage", "sitemap", "kpmg", "techmahindra", "gdkn", "atlassian")  # boards that keep the job IDs they decided (ats_boards.seen_ids)
 DAY_FILTERED = (*FEEDS, "oracle", "successfactors", "radancy", "careerpage", "sitemap", "dayforce",
-                "cybercoders", "healthcaresupport", "adeccogroup", "judge", "avionte", "amazon", "kpmg", "techmahindra", "gdkn", "apple", "paylocity")  # filtered by date inside the fetch (most of these dates have no time)
+                "cybercoders", "healthcaresupport", "adeccogroup", "judge", "avionte", "amazon", "kpmg", "techmahindra", "gdkn", "apple", "paylocity", "atlassian")  # filtered by date inside the fetch (most of these dates have no time)
 
 
 SEARCH_SOURCES = ("workable",)  # site-wide searches that stop paging at jobs already stored
@@ -231,7 +231,8 @@ def _fetch_ats(db: Session, provider: str, opts: FetchOptions, log,
                     sitemap.SiteNotFound, dayforce.SiteNotFound, cybercoders.SiteNotFound,
                     healthcaresupport.SiteNotFound, adeccogroup.SiteNotFound,
                     judge.SiteNotFound, avionte.SiteNotFound, amazon.SiteNotFound, kpmg.SiteNotFound, techmahindra.SiteNotFound,
-                    gdkn.SiteNotFound, apple.SiteNotFound, paylocity.SiteNotFound):
+                    gdkn.SiteNotFound, apple.SiteNotFound, paylocity.SiteNotFound,
+                    atlassian.SiteNotFound):
                 board.status, board.enabled = "not_found", False
                 board.last_checked_at = now
                 gone += 1
@@ -316,6 +317,8 @@ def _normalise_ats(provider: str):
             row = smartrecruiters.norm_smartrecruiters(job, board.get("company") or "", board.get("slug") or "")
         elif provider == "techmahindra":
             row = techmahindra.norm_techmahindra(job, board.get("company") or "Tech Mahindra", board.get("slug") or "")
+        elif provider == "atlassian":
+            row = atlassian.norm_atlassian(job, board.get("company") or "Atlassian", board.get("slug") or "")
         elif provider == "paylocity":
             row = paylocity.norm_paylocity(job, board.get("company") or "", board.get("slug") or "")
         elif provider == "apple":

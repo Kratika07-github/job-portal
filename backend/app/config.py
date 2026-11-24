@@ -26,7 +26,7 @@ class Settings(BaseSettings):
     scheduler_enabled: bool = True  # fetch automatically while the backend runs (see app/scheduler.py)
     schedule: str = (  # source=hours between fetches; sources not listed are only fetched by hand
         "workable=1,weworkremotely=1,remoteok=1,jobicy=1,himalayas=1,"
-        "greenhouse=1,ashby=1,smartrecruiters=1,recruitee=1,lever=2,workday=2,oracle=2,eightfold=2,jibe=2,phenom=2,successfactors=2,radancy=2,careerpage=1,sitemap=2,workable_board=1,dayforce=2,cybercoders=2,healthcaresupport=24,adeccogroup=2,judge=2,avionte=2,amazon=6,gem=2,kpmg=6,techmahindra=6,gdkn=6,haley=2,apple=2,paylocity=2"
+        "greenhouse=1,ashby=1,smartrecruiters=1,recruitee=1,lever=2,workday=2,oracle=2,eightfold=2,jibe=2,phenom=2,successfactors=2,radancy=2,careerpage=1,sitemap=2,workable_board=1,dayforce=2,cybercoders=2,healthcaresupport=24,adeccogroup=2,judge=2,avionte=2,amazon=6,gem=2,kpmg=6,techmahindra=6,gdkn=6,haley=2,apple=2,paylocity=2,atlassian=6"
     )
     jobs_keep_days: int = 7  # after every fetch, jobs posted more than N days ago are deleted (0 = keep all)
     ats_etag_max_age_hours: int = 72  # re-download a board in full at least this often, even if unchanged (0 = never skip)
