@@ -39,6 +39,7 @@ const SOURCES = [
   { value: "techmahindra", label: "Tech Mahindra" },
   { value: "gdkn", label: "GDKN" },
   { value: "haley", label: "Haley job boards" },
+  { value: "apple", label: "Apple" },
   { value: "workable", label: "Workable" },
   { value: "recruitee", label: "Recruitee" },
   { value: "weworkremotely", label: "We Work Remotely" },
