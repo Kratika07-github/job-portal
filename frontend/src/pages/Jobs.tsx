@@ -42,6 +42,7 @@ const SOURCES = [
   { value: "apple", label: "Apple" },
   { value: "paylocity", label: "Paylocity boards" },
   { value: "atlassian", label: "Atlassian" },
+  { value: "collabera", label: "Collabera" },
   { value: "workable", label: "Workable" },
   { value: "recruitee", label: "Recruitee" },
   { value: "weworkremotely", label: "We Work Remotely" },
@@ -236,7 +237,7 @@ export default function Jobs() {
       <section aria-label="Filters" className="bg-white border border-line rounded-xl p-4 flex flex-col gap-4">
         <div className="flex flex-wrap items-end gap-4">
           <div className="flex-[2_1_240px] flex flex-col gap-1.5">
-            <label htmlFor="q" className="text-[13px] font-medium text-body">Search title or company</label>
+            <label htmlFor="q" className="text-[13px] font-medium text-body">Search title, skills or company</label>
             <input
               id="q"
               type="search"

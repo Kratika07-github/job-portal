@@ -72,7 +72,8 @@ CANDIDATES: dict[str, list[tuple[str, str]]] = {
     # the IT and BPS lists on careers.techmahindra.com (app/ats/techmahindra.py)
     "Tech Mahindra": [("techmahindra", "careers.techmahindra.com")],
     # staffing firms with SmartRecruiters careers pages (checked through the careers page, not the API)
-    "Collabera": [("smartrecruiters", "Collabera2")],
+    # the 10 newest jobs on collabera.com/job-search/ (the old SmartRecruiters board Collabera2 is dead) (app/ats/collabera.py)
+    "Collabera": [("collabera", "www.collabera.com")],
     "Eliassen Group": [("smartrecruiters", "EliassenGroup1")],
     "Epitec": [("smartrecruiters", "EpitecInc")],
     "Pyramid Consulting": [("smartrecruiters", "PyramidConsulting1")],
@@ -127,6 +128,10 @@ def list_address(provider: str, slug: str) -> str:
         from app.ats import amazon
 
         return amazon.search_url(slug)
+    if provider == "collabera":
+        from app.ats import collabera
+
+        return collabera.list_url(slug)
     if provider == "atlassian":
         from app.ats import atlassian
 
@@ -193,7 +198,7 @@ def total(session, provider: str, slug: str) -> int | None:
 
     from app.ats import oracle
 
-    from app.ats import adeccogroup, amazon, apple, atlassian, avionte, cybercoders, gdkn, gem, haley, paylocity, healthcaresupport, judge, kpmg, techmahindra
+    from app.ats import adeccogroup, amazon, apple, atlassian, avionte, collabera, cybercoders, gdkn, gem, haley, paylocity, healthcaresupport, judge, kpmg, techmahindra
 
     if provider in ("greenhouse", "lever", "ashby"):
         from app.ats.providers import probe
@@ -213,7 +218,7 @@ def total(session, provider: str, slug: str) -> int | None:
         return result[0] if result else None
     from app.ats import radancy
 
-    mod = {"amazon": amazon, "apple": apple, "atlassian": atlassian, "paylocity": paylocity, "gdkn": gdkn, "gem": gem, "haley": haley, "kpmg": kpmg, "techmahindra": techmahindra, "radancy": radancy, "adeccogroup": adeccogroup, "avionte": avionte, "judge": judge, "cybercoders": cybercoders, "healthcaresupport": healthcaresupport, "oracle": oracle, "dayforce": dayforce, "phenom": phenom, "eightfold": eightfold, "successfactors": successfactors, "workday": workday,
+    mod = {"amazon": amazon, "apple": apple, "atlassian": atlassian, "collabera": collabera, "paylocity": paylocity, "gdkn": gdkn, "gem": gem, "haley": haley, "kpmg": kpmg, "techmahindra": techmahindra, "radancy": radancy, "adeccogroup": adeccogroup, "avionte": avionte, "judge": judge, "cybercoders": cybercoders, "healthcaresupport": healthcaresupport, "oracle": oracle, "dayforce": dayforce, "phenom": phenom, "eightfold": eightfold, "successfactors": successfactors, "workday": workday,
            "workable_board": workable_board}[provider]
     try:
         return mod.site_total(session, slug)

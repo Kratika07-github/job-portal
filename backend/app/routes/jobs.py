@@ -1,4 +1,5 @@
 import math
+import re
 from datetime import datetime, timedelta, timezone
 
 from fastapi import APIRouter, Depends, HTTPException, Query
@@ -12,6 +13,26 @@ from app.schemas import JobDetail, JobList, JobSummary, NameCount
 router = APIRouter(prefix="/v1/jobs", tags=["jobs"])
 
 
+_SQUASH = r"[\s_/-]+"  # spaces, hyphens, underscores, slashes: "service now" = "ServiceNow" = "Service-Now"
+
+
+def _squashed(column):
+    """The column in lower case without spaces, hyphens, underscores and slashes (SQL side)."""
+    return func.regexp_replace(func.lower(func.coalesce(column, "")), _SQUASH, "", "g")
+
+
+def _search_condition(q: str):
+    """Title, company or skills/tags contain the words, written with or without spaces or hyphens."""
+    text = q.strip()
+    like = f"%{text}%"
+    squashed = re.sub(_SQUASH, "", text.lower())
+    conditions = [Job.title.ilike(like), Job.company.ilike(like), Job.tags.ilike(like)]
+    if squashed:
+        conditions += [func.strpos(_squashed(Job.title), squashed) > 0,
+                       func.strpos(_squashed(Job.tags), squashed) > 0]
+    return or_(*conditions)
+
+
 def _remote_condition():
     """A job counts as remote when its source says so, or its location or title says "remote"."""
     return or_(Job.workplace_type == "remote", Job.location_raw.ilike("%remote%"),
@@ -20,7 +41,7 @@ def _remote_condition():
 
 @router.get("", response_model=JobList)
 def list_jobs(
-    q: str | None = Query(None, description="Search in title and company"),
+    q: str | None = Query(None, description="Search in title, company and skills/tags (spaces and hyphens ignored)"),
     source: str | None = Query(None, description="jobicy | himalayas | remoteok"),
     location: str | None = Query(None, description="Text match on location or allowed countries"),
     country: str | None = Query(None, description="Country name as listed by /v1/jobs/countries; 'unknown' = not known"),
@@ -34,9 +55,8 @@ def list_jobs(
     db: Session = Depends(get_db),
 ) -> JobList:
     filters = []
-    if q:
-        like = f"%{q.strip()}%"
-        filters.append(or_(Job.title.ilike(like), Job.company.ilike(like)))
+    if q and q.strip():
+        filters.append(_search_condition(q))
     if source:
         filters.append(Job.source == source)
     if location:

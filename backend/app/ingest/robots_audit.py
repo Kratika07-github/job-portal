@@ -115,6 +115,10 @@ def board_urls(provider: str, slug: str) -> list[tuple[str, str]]:
         from app.ats import amazon
 
         return [("list", amazon.search_url(slug))]
+    if provider == "collabera":
+        from app.ats import collabera
+
+        return [("list", collabera.list_url(slug)), ("job", collabera.job_url(1))]
     if provider == "atlassian":
         from app.ats import atlassian
 
