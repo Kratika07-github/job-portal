@@ -81,6 +81,8 @@ CANDIDATES: dict[str, list[tuple[str, str]]] = {
     "LanceSoft": [("workable_board", "lancesoftlatam")],
     # the paged job table on www.gdkn.com/Career (app/ats/gdkn.py)
     "GDKN": [("gdkn", "www.gdkn.com")],
+    # Haley Marketing job board (jobs.akraya.com), read from its RSS feed (app/ats/haley.py)
+    "Akraya": [("haley", "jobs.akraya.com")],
 }
 ADD_ALL = {"KPMG"}  # add every candidate that answers, not only the first
 
@@ -115,6 +117,10 @@ def list_address(provider: str, slug: str) -> str:
         from app.ats import amazon
 
         return amazon.search_url(slug)
+    if provider == "haley":
+        from app.ats import haley
+
+        return haley.feed_url(slug)
     if provider == "gem":
         from app.ats import gem
 
@@ -165,7 +171,7 @@ def total(session, provider: str, slug: str) -> int | None:
 
     from app.ats import oracle
 
-    from app.ats import adeccogroup, amazon, avionte, cybercoders, gdkn, gem, healthcaresupport, judge, kpmg, techmahindra
+    from app.ats import adeccogroup, amazon, avionte, cybercoders, gdkn, gem, haley, healthcaresupport, judge, kpmg, techmahindra
 
     if provider in ("greenhouse", "lever", "ashby"):
         from app.ats.providers import probe
@@ -185,7 +191,7 @@ def total(session, provider: str, slug: str) -> int | None:
         return result[0] if result else None
     from app.ats import radancy
 
-    mod = {"amazon": amazon, "gdkn": gdkn, "gem": gem, "kpmg": kpmg, "techmahindra": techmahindra, "radancy": radancy, "adeccogroup": adeccogroup, "avionte": avionte, "judge": judge, "cybercoders": cybercoders, "healthcaresupport": healthcaresupport, "oracle": oracle, "dayforce": dayforce, "phenom": phenom, "eightfold": eightfold, "successfactors": successfactors, "workday": workday,
+    mod = {"amazon": amazon, "gdkn": gdkn, "gem": gem, "haley": haley, "kpmg": kpmg, "techmahindra": techmahindra, "radancy": radancy, "adeccogroup": adeccogroup, "avionte": avionte, "judge": judge, "cybercoders": cybercoders, "healthcaresupport": healthcaresupport, "oracle": oracle, "dayforce": dayforce, "phenom": phenom, "eightfold": eightfold, "successfactors": successfactors, "workday": workday,
            "workable_board": workable_board}[provider]
     try:
         return mod.site_total(session, slug)

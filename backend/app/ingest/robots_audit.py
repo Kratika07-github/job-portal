@@ -115,6 +115,10 @@ def board_urls(provider: str, slug: str) -> list[tuple[str, str]]:
         from app.ats import amazon
 
         return [("list", amazon.search_url(slug))]
+    if provider == "haley":
+        from app.ats import haley
+
+        return [("list", haley.feed_url(slug))]
     if provider == "gem":
         from app.ats import gem
 

@@ -15,7 +15,7 @@ from app.ats.providers import NORMALISERS as ATS_NORMALISERS
 from app.ats.providers import PROVIDERS as ATS_PROVIDERS
 from app.ingest.countries import country_of
 from app.ingest.job_types import classify as job_type_of
-from app.ats import adeccogroup, amazon, avionte, gem, gdkn, kpmg, techmahindra, careerpage, cybercoders, dayforce, healthcaresupport, judge, eightfold, jibe, oracle, phenom, radancy, recruitee, sitemap, workable_board, smartrecruiters, successfactors, workday
+from app.ats import adeccogroup, amazon, avionte, gem, gdkn, haley, kpmg, techmahindra, careerpage, cybercoders, dayforce, healthcaresupport, judge, eightfold, jibe, oracle, phenom, radancy, recruitee, sitemap, workable_board, smartrecruiters, successfactors, workday
 from app.ats.feed_boards import Blocked, BoardGone
 from app.ats.providers import BoardNotFound, fetch_board_conditional, posted_at
 from app.ingest.connectors import CONNECTORS, FetchOptions, make_session
@@ -23,7 +23,7 @@ from app.ingest.rawstore import cleanup_raw, write_raw
 from app.models import AtsBoard, Job, Source, SyncRun
 
 _sync_lock = threading.Lock()
-FEEDS = {"recruitee": recruitee, "workable_board": workable_board, "gem": gem}  # one request per company lists every job
+FEEDS = {"recruitee": recruitee, "workable_board": workable_board, "gem": gem, "haley": haley}  # one request per company lists every job
 SITES = {"oracle": oracle, "eightfold": eightfold, "jibe": jibe, "phenom": phenom,
          "successfactors": successfactors, "radancy": radancy, "careerpage": careerpage,
          "sitemap": sitemap, "dayforce": dayforce, "cybercoders": cybercoders,
@@ -353,6 +353,8 @@ def _normalise_ats(provider: str):
             row = amazon.norm_amazon(job, board.get("company") or "Amazon", board.get("slug") or "")
         elif provider == "gem":
             row = gem.norm_gem(job, board.get("company") or "", board.get("slug") or "")
+        elif provider == "haley":
+            row = haley.norm_haley(job, board.get("company") or "", board.get("slug") or "")
         elif provider == "workable_board":
             row = workable_board.norm_workable_board(job, board.get("company") or "", board.get("slug") or "")
         elif provider == "recruitee":

@@ -125,6 +125,7 @@ export default function Sources() {
             <MiniStat label="KPMG US" value={s.live_by_provider.kpmg ?? 0} />
             <MiniStat label="Tech Mahindra" value={s.live_by_provider.techmahindra ?? 0} />
             <MiniStat label="GDKN" value={s.live_by_provider.gdkn ?? 0} />
+            <MiniStat label="Haley boards" value={s.live_by_provider.haley ?? 0} />
             <MiniStat label="Recruitee" value={s.live_by_provider.recruitee ?? 0} />
             <MiniStat label="Open jobs on live boards" value={s.live_open_jobs.toLocaleString()} />
             <MiniStat label="Seed boards checked" value={s.seed_boards_checked} />

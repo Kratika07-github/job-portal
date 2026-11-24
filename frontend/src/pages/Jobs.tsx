@@ -38,6 +38,7 @@ const SOURCES = [
   { value: "kpmg", label: "KPMG US" },
   { value: "techmahindra", label: "Tech Mahindra" },
   { value: "gdkn", label: "GDKN" },
+  { value: "haley", label: "Haley job boards" },
   { value: "workable", label: "Workable" },
   { value: "recruitee", label: "Recruitee" },
   { value: "weworkremotely", label: "We Work Remotely" },
