@@ -8,7 +8,8 @@ whether a board for it is already in ats_boards (and if it is switched off, why)
   python -m app.targets.known_systems            # check only, nothing is saved
   python -m app.targets.known_systems --add      # add (or switch on) the boards that answer and are allowed
 
-The first candidate that answers is taken for each company.
+The first candidate that answers is taken for each company, except for the companies in ADD_ALL: every
+candidate that answers is added (one company with several job sites, e.g. KPMG US and KPMG Global Services).
 """
 
 from __future__ import annotations
@@ -59,7 +60,29 @@ CANDIDATES: dict[str, list[tuple[str, str]]] = {
     "Amazon": [("amazon", "amazon")],
     # Gem job board (jobs.gem.com/groq; Groq left Greenhouse) read through Gem's Job Board API (app/ats/gem.py)
     "Groq": [("gem", "groq")],
+    # SmartRecruiters careers pages (careers.smartrecruiters.com/Perficient2 lists Perficient jobs)
+    "Perficient": [("smartrecruiters", "Perficient"), ("smartrecruiters", "Perficient2")],
+    # KPMG US (kpmguscareers.com, app/ats/kpmg.py) and KPMG Global Services in India (Oracle).
+    # KPMG in India's own portal (kpmgindia.talentrecruit.com) answers 403: not read.
+    "KPMG": [("kpmg", "www.kpmguscareers.com"), ("oracle", "ejgk.fa.em2.oraclecloud.com|CX_3R")],
+    # career.globant.com job pages have the SuccessFactors career-site shape (/job/<title>/<id>)
+    "Globant": [("successfactors", "career.globant.com")],
+    # jobs.hexaware.com loads its jobs from this Oracle site
+    "Hexaware": [("oracle", "fa-etqo-saasfaprod1.fa.ocs.oraclecloud.com|CX_1")],
+    # the IT and BPS lists on careers.techmahindra.com (app/ats/techmahindra.py)
+    "Tech Mahindra": [("techmahindra", "careers.techmahindra.com")],
+    # staffing firms with SmartRecruiters careers pages (checked through the careers page, not the API)
+    "Collabera": [("smartrecruiters", "Collabera2")],
+    "Eliassen Group": [("smartrecruiters", "EliassenGroup1")],
+    "Epitec": [("smartrecruiters", "EpitecInc")],
+    "Pyramid Consulting": [("smartrecruiters", "PyramidConsulting1")],
+    "US Tech Solutions": [("smartrecruiters", "USTechSolutions2")],
+    # LanceSoft's Latin America board on Workable (a small board)
+    "LanceSoft": [("workable_board", "lancesoftlatam")],
+    # the paged job table on www.gdkn.com/Career (app/ats/gdkn.py)
+    "GDKN": [("gdkn", "www.gdkn.com")],
 }
+ADD_ALL = {"KPMG"}  # add every candidate that answers, not only the first
 
 
 def list_address(provider: str, slug: str) -> str:
@@ -96,6 +119,22 @@ def list_address(provider: str, slug: str) -> str:
         from app.ats import gem
 
         return gem.feed_url(slug)
+    if provider == "smartrecruiters":
+        from app.ats import smartrecruiters
+
+        return f"{smartrecruiters.CAREERS}/{slug}"
+    if provider == "kpmg":
+        from app.ats import kpmg
+
+        return kpmg.list_url(slug, 2)
+    if provider == "techmahindra":
+        from app.ats import techmahindra
+
+        return techmahindra.list_url(slug)
+    if provider == "gdkn":
+        from app.ats import gdkn
+
+        return gdkn.list_url(slug)
     if provider == "oracle":
         from app.ats import oracle
 
@@ -126,7 +165,7 @@ def total(session, provider: str, slug: str) -> int | None:
 
     from app.ats import oracle
 
-    from app.ats import adeccogroup, amazon, avionte, cybercoders, gem, healthcaresupport, judge
+    from app.ats import adeccogroup, amazon, avionte, cybercoders, gdkn, gem, healthcaresupport, judge, kpmg, techmahindra
 
     if provider in ("greenhouse", "lever", "ashby"):
         from app.ats.providers import probe
@@ -136,9 +175,17 @@ def total(session, provider: str, slug: str) -> int | None:
         except Exception:
             return None
         return result.job_count if result.found else None
+    if provider == "smartrecruiters":
+        from app.ats import smartrecruiters
+
+        try:
+            result = smartrecruiters.probe_company(session, slug)
+        except Exception:
+            return None
+        return result[0] if result else None
     from app.ats import radancy
 
-    mod = {"amazon": amazon, "gem": gem, "radancy": radancy, "adeccogroup": adeccogroup, "avionte": avionte, "judge": judge, "cybercoders": cybercoders, "healthcaresupport": healthcaresupport, "oracle": oracle, "dayforce": dayforce, "phenom": phenom, "eightfold": eightfold, "successfactors": successfactors, "workday": workday,
+    mod = {"amazon": amazon, "gdkn": gdkn, "gem": gem, "kpmg": kpmg, "techmahindra": techmahindra, "radancy": radancy, "adeccogroup": adeccogroup, "avionte": avionte, "judge": judge, "cybercoders": cybercoders, "healthcaresupport": healthcaresupport, "oracle": oracle, "dayforce": dayforce, "phenom": phenom, "eightfold": eightfold, "successfactors": successfactors, "workday": workday,
            "workable_board": workable_board}[provider]
     try:
         return mod.site_total(session, slug)
@@ -179,6 +226,7 @@ def main() -> int:
             target = targets.get(company.lower())
             print(f"\n{company}  (target match now: {target.ats_match if target else 'not a target'})")
             chosen = None
+            working = []
             for provider, slug in options:
                 existing = db.scalars(select(AtsBoard).where(AtsBoard.provider == provider, AtsBoard.slug == slug)).first()
                 note = (f"board exists: {existing.status}, {'on' if existing.enabled else 'OFF'}"
@@ -188,26 +236,28 @@ def main() -> int:
                 n = total(session, provider, slug) if ok else None
                 state = "robots.txt says no" if not ok else ("no answer" if n is None else f"{n} open jobs")
                 print(f"   {provider:<15} {slug:<40} {state:<20} {note}")
-                if ok and n and chosen is None:
-                    chosen = (provider, slug, n, existing)
+                if ok and n:
+                    working.append((provider, slug, n, existing))
+                    if chosen is None:
+                        chosen = working[-1]
             if not chosen:
                 print("   -> not on these systems; stays for the sitemap connector")
                 continue
-            provider, slug, n, existing = chosen
-            if not args.add:
-                print(f"   -> would use {provider} {slug}")
-                continue
-            name = target.name if target else company
-            if existing:
-                existing.enabled, existing.status, existing.company_name = True, "verified", name
-                existing.verify_reason = "careers site found by the sitemap test (allowed by robots.txt)"
-                existing.open_jobs, existing.last_checked_at = n, now
-            else:
-                db.add(AtsBoard(provider=provider, slug=slug, company_name=name, board_name=None, status="verified",
-                                verify_reason="careers site found by the sitemap test (allowed by robots.txt)",
-                                discovered_via="sitemap_probe", enabled=True, open_jobs=n, last_checked_at=now))
-            added += 1
-            print(f"   -> added: {provider} {slug}")
+            for provider, slug, n, existing in (working if company in ADD_ALL else [chosen]):
+                if not args.add:
+                    print(f"   -> would use {provider} {slug}")
+                    continue
+                name = target.name if target else company
+                if existing:
+                    existing.enabled, existing.status, existing.company_name = True, "verified", name
+                    existing.verify_reason = "careers site found by the sitemap test (allowed by robots.txt)"
+                    existing.open_jobs, existing.last_checked_at = n, now
+                else:
+                    db.add(AtsBoard(provider=provider, slug=slug, company_name=name, board_name=None, status="verified",
+                                    verify_reason="careers site found by the sitemap test (allowed by robots.txt)",
+                                    discovered_via="sitemap_probe", enabled=True, open_jobs=n, last_checked_at=now))
+                added += 1
+                print(f"   -> added: {provider} {slug}")
         if args.add:
             db.commit()
             refresh_targets(db)

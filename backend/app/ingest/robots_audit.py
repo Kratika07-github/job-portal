@@ -119,6 +119,18 @@ def board_urls(provider: str, slug: str) -> list[tuple[str, str]]:
         from app.ats import gem
 
         return [("list", gem.feed_url(slug))]
+    if provider == "gdkn":
+        from app.ats import gdkn
+
+        return [("list", gdkn.list_url(slug)), ("job", gdkn.job_url("1"))]
+    if provider == "techmahindra":
+        from app.ats import techmahindra
+
+        return [(kind, techmahindra.list_url(slug, kind)) for kind in techmahindra.LISTS]
+    if provider == "kpmg":
+        from app.ats import kpmg
+
+        return [("list", kpmg.list_url(slug, 2)), ("job", kpmg.job_url("1"))]
     if provider == "workable_board":
         from app.ats import workable_board
 

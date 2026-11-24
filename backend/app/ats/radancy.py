@@ -135,7 +135,10 @@ def _job_posting(page_html: str) -> dict | None:
         try:
             data = json.loads(block.strip())
         except ValueError:
-            continue
+            try:  # raw line breaks or tabs inside strings (seen on kpmguscareers.com)
+                data = json.loads(block.strip(), strict=False)
+            except ValueError:
+                continue
         items = data if isinstance(data, list) else data.get("@graph", [data]) if isinstance(data, dict) else []
         for item in items:
             if isinstance(item, dict) and str(item.get("@type", "")).lower() == "jobposting":

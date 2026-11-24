@@ -15,7 +15,7 @@ from app.ats.providers import NORMALISERS as ATS_NORMALISERS
 from app.ats.providers import PROVIDERS as ATS_PROVIDERS
 from app.ingest.countries import country_of
 from app.ingest.job_types import classify as job_type_of
-from app.ats import adeccogroup, amazon, avionte, gem, careerpage, cybercoders, dayforce, healthcaresupport, judge, eightfold, jibe, oracle, phenom, radancy, recruitee, sitemap, workable_board, smartrecruiters, successfactors, workday
+from app.ats import adeccogroup, amazon, avionte, gem, gdkn, kpmg, techmahindra, careerpage, cybercoders, dayforce, healthcaresupport, judge, eightfold, jibe, oracle, phenom, radancy, recruitee, sitemap, workable_board, smartrecruiters, successfactors, workday
 from app.ats.feed_boards import Blocked, BoardGone
 from app.ats.providers import BoardNotFound, fetch_board_conditional, posted_at
 from app.ingest.connectors import CONNECTORS, FetchOptions, make_session
@@ -27,11 +27,12 @@ FEEDS = {"recruitee": recruitee, "workable_board": workable_board, "gem": gem}  
 SITES = {"oracle": oracle, "eightfold": eightfold, "jibe": jibe, "phenom": phenom,
          "successfactors": successfactors, "radancy": radancy, "careerpage": careerpage,
          "sitemap": sitemap, "dayforce": dayforce, "cybercoders": cybercoders,
-         "healthcaresupport": healthcaresupport, "adeccogroup": adeccogroup, "judge": judge, "avionte": avionte, "amazon": amazon}  # careers sites read newest first, page by page
+         "healthcaresupport": healthcaresupport, "adeccogroup": adeccogroup, "judge": judge, "avionte": avionte, "amazon": amazon, "kpmg": kpmg, "techmahindra": techmahindra, "gdkn": gdkn}  # careers sites read newest first, page by page
 ALL_ATS = (*ATS_PROVIDERS, "workday", "smartrecruiters", *SITES, *FEEDS)  # boards in ats_boards, fetched board by board
 INCREMENTAL = ("workday", "smartrecruiters", *SITES, *FEEDS)  # stored jobs are recognised by ID (only new ones are stored)
+REMEMBERING = ("careerpage", "sitemap", "kpmg", "techmahindra", "gdkn")  # boards that keep the job IDs they decided (ats_boards.seen_ids)
 DAY_FILTERED = (*FEEDS, "oracle", "successfactors", "radancy", "careerpage", "sitemap", "dayforce",
-                "cybercoders", "healthcaresupport", "adeccogroup", "judge", "avionte", "amazon")  # filtered by date inside the fetch (most of these dates have no time)
+                "cybercoders", "healthcaresupport", "adeccogroup", "judge", "avionte", "amazon", "kpmg", "techmahindra", "gdkn")  # filtered by date inside the fetch (most of these dates have no time)
 
 
 SEARCH_SOURCES = ("workable",)  # site-wide searches that stop paging at jobs already stored
@@ -162,7 +163,7 @@ def _fetch_ats(db: Session, provider: str, opts: FetchOptions, log,
     }
     known = _known_ids(db, provider) if provider in INCREMENTAL else {}
     recent = {b.slug for b in boards if b.last_synced_at and start - b.last_synced_at < timedelta(hours=24)}
-    memory = {b.slug: set((b.seen_ids or "").split()) for b in boards} if provider in ("careerpage", "sitemap") else {}
+    memory = {b.slug: set((b.seen_ids or "").split()) for b in boards} if provider in REMEMBERING else {}
     patterns = {b.slug: b.url_pattern for b in boards} if provider == "sitemap" else {}
     blocked = threading.Event()  # set when the site refuses us (Cloudflare 403): stop asking it this run
 
@@ -188,7 +189,7 @@ def _fetch_ats(db: Session, provider: str, opts: FetchOptions, log,
                 return site_jobs, total, seen, None, False
             if provider in SITES:  # newest first, like Workday: stops at old or stored jobs
                 max_age = opts.ats_posted_within_days if opts.ats_posted_within_days > 0 else None
-                extra = {"remembered": memory.get(slug, set())} if provider in ("careerpage", "sitemap") else {}
+                extra = {"remembered": memory.get(slug, set())} if provider in REMEMBERING else {}
                 if provider == "sitemap":
                     extra["pattern"] = patterns.get(slug)
                 site_jobs, total, seen = SITES[provider].fetch_site(
@@ -229,7 +230,8 @@ def _fetch_ats(db: Session, provider: str, opts: FetchOptions, log,
                     phenom.SiteNotFound, successfactors.SiteNotFound, radancy.SiteNotFound, careerpage.SiteNotFound,
                     sitemap.SiteNotFound, dayforce.SiteNotFound, cybercoders.SiteNotFound,
                     healthcaresupport.SiteNotFound, adeccogroup.SiteNotFound,
-                    judge.SiteNotFound, avionte.SiteNotFound, amazon.SiteNotFound):
+                    judge.SiteNotFound, avionte.SiteNotFound, amazon.SiteNotFound, kpmg.SiteNotFound, techmahindra.SiteNotFound,
+                    gdkn.SiteNotFound):
                 board.status, board.enabled = "not_found", False
                 board.last_checked_at = now
                 gone += 1
@@ -281,7 +283,7 @@ def _fetch_ats(db: Session, provider: str, opts: FetchOptions, log,
                         continue
                 jobs.append({**job, "_board": {"slug": board.slug, "company": board.company_name}})
             seen_again.extend(f"{board.slug}:{k}" for k in seen_ids)
-            if provider in ("careerpage", "sitemap"):
+            if provider in REMEMBERING:
                 listed_now = SITES[provider].LAST_LISTED.pop(board.slug, None)
                 if listed_now is not None:
                     board.seen_ids = "\n".join(listed_now)[:600000]
@@ -312,6 +314,12 @@ def _normalise_ats(provider: str):
             row = workday.norm_workday(job, board.get("company") or "", board.get("slug") or "")
         elif provider == "smartrecruiters":
             row = smartrecruiters.norm_smartrecruiters(job, board.get("company") or "", board.get("slug") or "")
+        elif provider == "techmahindra":
+            row = techmahindra.norm_techmahindra(job, board.get("company") or "Tech Mahindra", board.get("slug") or "")
+        elif provider == "gdkn":
+            row = gdkn.norm_gdkn(job, board.get("company") or "GDKN", board.get("slug") or "")
+        elif provider == "kpmg":
+            row = kpmg.norm_kpmg(job, board.get("company") or "KPMG", board.get("slug") or "")
         elif provider == "careerpage":
             row = careerpage.norm_careerpage(job, board.get("company") or "", board.get("slug") or "")
         elif provider == "sitemap":

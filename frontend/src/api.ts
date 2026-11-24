@@ -72,7 +72,7 @@ export type SourcesResponse = { sync_running: boolean; scheduler_on: boolean; so
 
 export type AtsBoard = {
   id: number;
-  provider: "greenhouse" | "lever" | "ashby" | "workday" | "smartrecruiters" | "oracle" | "eightfold" | "jibe" | "phenom" | "successfactors" | "radancy" | "careerpage" | "sitemap" | "workable_board" | "dayforce" | "cybercoders" | "healthcaresupport" | "adeccogroup" | "judge" | "avionte" | "amazon" | "gem" | "recruitee";
+  provider: "greenhouse" | "lever" | "ashby" | "workday" | "smartrecruiters" | "oracle" | "eightfold" | "jibe" | "phenom" | "successfactors" | "radancy" | "careerpage" | "sitemap" | "workable_board" | "dayforce" | "cybercoders" | "healthcaresupport" | "adeccogroup" | "judge" | "avionte" | "amazon" | "gem" | "kpmg" | "techmahindra" | "gdkn" | "recruitee";
   slug: string;
   company_name: string;
   board_name: string | null;
