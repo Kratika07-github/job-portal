@@ -2,6 +2,7 @@ import { Link } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
 
 import { fetchJob } from "../api";
+import Description from "./Description";
 import { Chip, ErrorBox, Loading } from "./ui";
 import { formatSalaryLong, JOB_TYPE_LABELS, timeAgo, WORKPLACE_LABELS } from "../lib/format";
 
@@ -84,7 +85,7 @@ export default function JobPanel({ id }: { id: number }) {
         <div className="flex flex-col gap-2.5">
           <h3 className="m-0 text-base font-semibold">Description</h3>
           {j.description ? (
-            <div className="text-[15px] leading-relaxed text-body whitespace-pre-line break-words">{j.description}</div>
+            <div className="text-[15px] leading-relaxed text-body whitespace-pre-line break-words"><Description text={j.description} source={j.source} /></div>
           ) : (
             <p className="m-0 text-sm text-muted">No description was given. Open the original posting for the details.</p>
           )}

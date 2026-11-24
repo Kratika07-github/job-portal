@@ -37,6 +37,8 @@ JOB_BOARD_URLS = {
     "jobicy": ["https://jobicy.com/api/v2/remote-jobs?count=50"],
     "remoteok": ["https://remoteok.com/api"],
     "weworkremotely": ["https://weworkremotely.com/remote-jobs.rss"],
+    "workingnomads": ["https://www.workingnomads.com/api/exposed_jobs/"],
+    "hnhiring": ["https://hn.algolia.com/api/v1/search_by_date?tags=story,author_whoishiring&hitsPerPage=20"],
 }
 
 

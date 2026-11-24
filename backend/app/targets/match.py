@@ -31,7 +31,7 @@ from app.models import AtsBoard, Job, TargetCompany
 from app.targets.keys import MIN_DOMAIN, best_board, build_board_index, compact, domain_key, job_stats, target_keys
 from app.targets.lists import FIELDS, read_targets_dir
 
-REMOTE_BOARD_SOURCES = ("himalayas", "jobicy", "remoteok", "workable", "weworkremotely")  # matched to targets by company name
+REMOTE_BOARD_SOURCES = ("himalayas", "jobicy", "remoteok", "workable", "weworkremotely", "workingnomads", "hnhiring")  # matched to targets by company name
 
 # Targets whose jobs are listed on their parent company's careers site (stored under the parent's name).
 # Such a target takes the parent's board when it has none of its own; the board and its jobs are not renamed.

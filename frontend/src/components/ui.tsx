@@ -61,6 +61,8 @@ const SOURCE_TONES: Record<string, string> = {
   workable: "bg-[#E8F1FD] text-[#1D4E89]",
   recruitee: "bg-[#FCEFF4] text-[#8A1C4A]",
   weworkremotely: "bg-[#EEF4FF] text-[#2A3E7A]",
+  workingnomads: "bg-[#E7F6F3] text-[#1F6B5C]",
+  hnhiring: "bg-[#FFF0E5] text-[#B34700]",
 };
 
 const SOURCE_NAMES: Record<string, string> = {
@@ -100,6 +102,8 @@ const SOURCE_NAMES: Record<string, string> = {
   workable: "Workable",
   recruitee: "Recruitee",
   weworkremotely: "We Work Remotely",
+  workingnomads: "Working Nomads",
+  hnhiring: "HN Who is hiring",
 };
 
 export function sourceName(source: string): string {

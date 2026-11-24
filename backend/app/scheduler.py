@@ -5,7 +5,8 @@ keep coming in while the backend is running; no button needed.
 Every source has its own interval in hours (SCHEDULE in backend/.env), by default:
   every hour:    workable, weworkremotely, remoteok, jobicy, himalayas, greenhouse, ashby,
                  smartrecruiters, recruitee
-  every 2 hours: lever, workday (they have blocked or may block frequent requests)
+  every 2 hours: lever, workday (they have blocked or may block frequent requests), workingnomads
+  every 4 hours: hnhiring
 
 Once a minute the scheduler checks which sources are due (last run started at least their interval
 ago, from sync_runs, so a restart or a sleeping Mac catches up at once) and fetches them together in
@@ -32,11 +33,12 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 DEFAULT_SCHEDULE = (
-    "workable=1,weworkremotely=1,remoteok=1,jobicy=1,himalayas=1,"
+    "workable=1,weworkremotely=1,workingnomads=2,hnhiring=4,remoteok=1,jobicy=1,himalayas=1,"
     "greenhouse=1,ashby=1,smartrecruiters=1,recruitee=1,"
     "lever=2,workday=2,oracle=2,eightfold=2,jibe=2,phenom=2,successfactors=2,radancy=2,careerpage=1,sitemap=2,workable_board=1,dayforce=2,cybercoders=2,healthcaresupport=24,adeccogroup=2,judge=2,avionte=2,amazon=6,gem=2,kpmg=6,techmahindra=6,gdkn=6,haley=2,apple=2,paylocity=2,atlassian=6,collabera=1"
 )
 CHECK_SECONDS = 60
+STUCK_CHECK_SECONDS = 3600  # once an hour: mark runs stuck in "running" for 3+ hours as interrupted
 START_DELAY_SECONDS = 60  # let the backend start before the first fetch
 SLACK = timedelta(minutes=5)  # a source started 55+ minutes ago counts as due for a 1-hour interval
 FAILS_FOR_BACKOFF = 3
@@ -169,11 +171,17 @@ class Scheduler:
     def _loop(self) -> None:
         if self._stop.wait(START_DELAY_SECONDS):
             return
+        last_stuck_check = time.monotonic()
         while not self._stop.is_set():
             try:
                 run_due(self.schedule)
             except Exception as exc:  # never let the thread die
                 _log(f"[scheduler] error: {exc.__class__.__name__}: {exc}")
+            if time.monotonic() - last_stuck_check >= STUCK_CHECK_SECONDS:  # runs "running" for 3+ hours
+                last_stuck_check = time.monotonic()
+                from app.ingest.service import mark_interrupted_runs
+
+                mark_interrupted_runs(log=_log)
             self._stop.wait(CHECK_SECONDS)
 
 

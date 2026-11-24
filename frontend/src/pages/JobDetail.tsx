@@ -2,6 +2,7 @@ import { Link, useParams } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
 
 import { fetchJob } from "../api";
+import Description from "../components/Description";
 import { Card, Chip, ErrorBox, Loading, SectionTitle } from "../components/ui";
 import { formatDate, formatDateTime, formatSalaryLong, JOB_TYPE_LABELS } from "../lib/format";
 
@@ -63,7 +64,7 @@ export default function JobDetailPage() {
             <Card className="flex-[2_1_480px] min-w-0 flex flex-col gap-3.5">
               <SectionTitle>Job description</SectionTitle>
               {j.description ? (
-                <div className="text-[15px] leading-relaxed text-body whitespace-pre-line">{j.description}</div>
+                <div className="text-[15px] leading-relaxed text-body whitespace-pre-line break-words"><Description text={j.description} source={j.source} /></div>
               ) : (
                 <p className="m-0 text-sm text-muted">No description was given. Open the original posting for the details.</p>
               )}

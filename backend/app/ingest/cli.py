@@ -10,6 +10,8 @@ Fetch jobs from the terminal and store them in the database.
   python -m app.ingest.cli workable                         # jobs.workable.com search (WORKABLE_LOCATIONS)
   python -m app.ingest.cli recruitee                        # one request per Recruitee company
   python -m app.ingest.cli weworkremotely                   # We Work Remotely RSS feed
+  python -m app.ingest.cli workingnomads                    # Working Nomads public API
+  python -m app.ingest.cli hnhiring                         # HN "Who is hiring?" threads
 
 Without options the ATS settings in backend/.env apply
 (ATS_POSTED_WITHIN_DAYS, ATS_MAX_BOARDS, ATS_FETCH_WORKERS).

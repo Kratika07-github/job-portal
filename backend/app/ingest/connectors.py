@@ -345,10 +345,36 @@ def norm_weworkremotely(job: dict) -> dict:
     return norm(job)
 
 
+def fetch_workingnomads(session: requests.Session, opts: FetchOptions) -> tuple[Any, list[dict]]:
+    from app.ingest.workingnomads import fetch_workingnomads as fetch
+
+    return fetch(session, opts)
+
+
+def norm_workingnomads(job: dict) -> dict:
+    from app.ingest.workingnomads import norm_workingnomads as norm
+
+    return norm(job)
+
+
+def fetch_hnhiring(session: requests.Session, opts: FetchOptions) -> tuple[Any, list[dict]]:
+    from app.ingest.hnhiring import fetch_hnhiring as fetch
+
+    return fetch(session, opts)
+
+
+def norm_hnhiring(job: dict) -> dict:
+    from app.ingest.hnhiring import norm_hnhiring as norm
+
+    return norm(job)
+
+
 CONNECTORS: dict[str, tuple[Callable, Callable]] = {
     "jobicy": (fetch_jobicy, norm_jobicy),
     "himalayas": (fetch_himalayas, norm_himalayas),
     "remoteok": (fetch_remoteok, norm_remoteok),
     "workable": (fetch_workable, norm_workable),  # jobs.workable.com search: every Workable company at once
     "weworkremotely": (fetch_weworkremotely, norm_weworkremotely),  # public RSS feed
+    "workingnomads": (fetch_workingnomads, norm_workingnomads),  # public JSON API (/api/exposed_jobs/)
+    "hnhiring": (fetch_hnhiring, norm_hnhiring),  # HN "Who is hiring?" threads (HN Search API)
 }

@@ -460,6 +460,7 @@ def _sync_one(db: Session, name: str, opts: FetchOptions, log) -> SyncRun:
                 )
 
         run.status = "ok"
+        run.error = None  # e.g. "interrupted" written by another machine's restart while this run went on
         run.finished_at = datetime.now(timezone.utc)
         run.jobs_fetched = len(rows)
         run.jobs_new = new
@@ -552,23 +553,32 @@ def run_sync(source_names: list[str] | None = None, log=print, overrides: dict |
         _sync_lock.release()
 
 
+STUCK_AFTER = timedelta(hours=3)
+
+
 def mark_interrupted_runs(log=print) -> int:
     """
-    At backend start no fetch of this process can be running: runs still marked "running" were cut
-    off by a restart. Mark them (and their sources) as failed so the pages stop showing "Running".
+    Runs still marked "running" that started more than 3 hours ago were cut off (a restart, a closed
+    laptop): mark them (and their sources) as failed so the pages stop showing "Running".
+    Younger runs are left alone: the database is shared, so a run that is "running" may be going on
+    on another machine (the Mac while the server restarts). Called at backend start and every hour.
     """
     try:
         with SessionLocal() as db:
-            runs = db.scalars(select(SyncRun).where(SyncRun.status == "running")).all()
             now = datetime.now(timezone.utc)
+            old = now - STUCK_AFTER
+            runs = db.scalars(select(SyncRun).where(SyncRun.status == "running", SyncRun.started_at < old)).all()
             for run in runs:
                 run.status, run.finished_at = "failed", now
                 run.error = "interrupted (backend restarted)"
+            busy = set(db.scalars(select(SyncRun.source).where(SyncRun.status == "running",
+                                                               SyncRun.started_at >= old)).all())
             for src in db.scalars(select(Source).where(Source.status == "running")).all():
-                src.status, src.last_error = "failed", "interrupted (backend restarted)"
+                if src.name not in busy:
+                    src.status, src.last_error = "failed", "interrupted (backend restarted)"
             db.commit()
             if runs:
-                log(f"[startup] {len(runs)} fetch run(s) cut off by a restart marked as interrupted")
+                log(f"[runs] {len(runs)} fetch run(s) stuck in 'running' for 3+ hours marked as interrupted")
             return len(runs)
     except Exception as exc:  # never block the backend start
         log(f"[startup] could not check old runs: {exc}")

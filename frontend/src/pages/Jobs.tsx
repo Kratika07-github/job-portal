@@ -46,6 +46,8 @@ const SOURCES = [
   { value: "workable", label: "Workable" },
   { value: "recruitee", label: "Recruitee" },
   { value: "weworkremotely", label: "We Work Remotely" },
+  { value: "workingnomads", label: "Working Nomads" },
+  { value: "hnhiring", label: "HN Who is hiring" },
 ];
 
 const POSTED = [
