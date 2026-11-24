@@ -40,6 +40,7 @@ const SOURCES = [
   { value: "gdkn", label: "GDKN" },
   { value: "haley", label: "Haley job boards" },
   { value: "apple", label: "Apple" },
+  { value: "paylocity", label: "Paylocity boards" },
   { value: "workable", label: "Workable" },
   { value: "recruitee", label: "Recruitee" },
   { value: "weworkremotely", label: "We Work Remotely" },

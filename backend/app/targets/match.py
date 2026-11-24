@@ -81,7 +81,7 @@ def refresh_targets(db: Session, log=print) -> dict:
         select(Job.source, Job.source_job_id, Job.company, Job.title, Job.posted_at)
     ).all():
         item = (source, title, posted)
-        if source in PROVIDERS or source in ("workday", "smartrecruiters", "recruitee", "oracle", "eightfold", "jibe", "phenom", "successfactors", "radancy", "careerpage", "sitemap", "workable_board", "dayforce", "cybercoders", "healthcaresupport", "adeccogroup", "judge", "avionte", "amazon", "gem", "kpmg", "techmahindra", "gdkn", "haley", "apple"):
+        if source in PROVIDERS or source in ("workday", "smartrecruiters", "recruitee", "oracle", "eightfold", "jibe", "phenom", "successfactors", "radancy", "careerpage", "sitemap", "workable_board", "dayforce", "cybercoders", "healthcaresupport", "adeccogroup", "judge", "avionte", "amazon", "gem", "kpmg", "techmahindra", "gdkn", "haley", "apple", "paylocity"):
             by_board.setdefault((source, source_job_id.split(":", 1)[0].lower()), []).append(item)
         elif source in REMOTE_BOARD_SOURCES and company:
             by_company.setdefault(compact(company), []).append(item)

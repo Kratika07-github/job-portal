@@ -45,6 +45,7 @@ MAX_CHILD_SITEMAPS = 40
 MAX_PAGES_PER_RUN = 400
 FIRST_RUN_SAMPLE = 5
 OLD_IN_A_ROW = 8
+MAX_COUNTER_DIGITS = 12  # longer numeric IDs are not counters (no "newest ID first")
 XML_ACCEPT = "application/xml,text/xml,application/gzip,*/*;q=0.8"
 HTML_ACCEPT = "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8"
 
@@ -308,7 +309,8 @@ def fetch_site(session: requests.Session, slug: str, max_age_days: int | None = 
         if cutoff_day is not None:
             candidates = [k for k in candidates if not (mods[k] and mods[k].date() < cutoff_day)]
         candidates.sort(key=lambda k: mods[k] or datetime.min.replace(tzinfo=timezone.utc), reverse=True)
-    numeric = bool(candidates) and all(k.isdigit() for k in candidates)
+    # job IDs that count up (1234567) are newest first when sorted; long IDs (Meta's 16-digit object IDs) are not
+    numeric = bool(candidates) and all(k.isdigit() and len(k) <= MAX_COUNTER_DIGITS for k in candidates)
     if not real_lastmod and numeric:
         candidates.sort(key=int, reverse=True)
     newest_first = real_lastmod or numeric
@@ -316,6 +318,7 @@ def fetch_site(session: requests.Session, slug: str, max_age_days: int | None = 
     now = datetime.now(timezone.utc)
     jobs: list[dict] = []
     opened = dated = undated = empty = old_in_a_row = 0
+    oldest_so_far: datetime | None = None
     for i, key in enumerate(candidates):
         if max_new is not None and len(jobs) >= max_new:
             break
@@ -348,6 +351,9 @@ def fetch_site(session: requests.Session, slug: str, max_age_days: int | None = 
             jobs.append(job)
             continue
         dated += 1
+        if newest_first and not real_lastmod and oldest_so_far is not None and when - oldest_so_far > timedelta(days=1):
+            newest_first = False  # a newer job after an older one: the IDs are not in date order, read on
+        oldest_so_far = when if oldest_so_far is None else min(oldest_so_far, when)
         if cutoff_day is not None and when.date() < cutoff_day:
             old_in_a_row += 1
             if newest_first and not real_lastmod and old_in_a_row >= OLD_IN_A_ROW:
