@@ -1,5 +1,5 @@
 import { useEffect } from "react";
-import { Route, Routes, useLocation } from "react-router-dom";
+import { Route, Routes, useLocation, useNavigate } from "react-router-dom";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 
 import { ApiError, fetchMe, logout, SIGNED_OUT_EVENT, type User } from "./api";
@@ -10,11 +10,13 @@ import JobDetailPage from "./pages/JobDetail";
 import Jobs from "./pages/Jobs";
 import LoginPage from "./pages/Login";
 import AdminUsers from "./pages/AdminUsers";
+import ResetPasswordPage from "./pages/ResetPassword";
 import Sources from "./pages/Sources";
 import Targets from "./pages/Targets";
 
 export default function App() {
   const { pathname } = useLocation();
+  const navigate = useNavigate();
   const wide = pathname === "/jobs"; // the jobs list + detail view needs the room
   const queryClient = useQueryClient();
   const me = useQuery({
@@ -53,6 +55,9 @@ export default function App() {
     }
   };
 
+  // The link from the "forgot password" email works signed in or not.
+  if (pathname === "/reset-password") return <ResetPasswordPage onDone={() => navigate("/", { replace: true })} />;
+
   if (me.isLoading) {
     return <p className="m-0 p-10 text-sm text-muted">Loading…</p>;
   }
@@ -71,14 +76,14 @@ export default function App() {
       <main className="flex-[999_1_560px] min-w-0 box-border px-10 pt-8 pb-12">
         <div className={`${wide ? "max-w-[1440px]" : "max-w-[1040px]"} mx-auto flex flex-col gap-6`}>
           <Routes>
-            <Route path="/" element={<Dashboard />} />
+            <Route path="/" element={<Dashboard user={me.data} />} />
             <Route path="/jobs" element={<Jobs />} />
             <Route path="/jobs/:id" element={<JobDetailPage />} />
             <Route path="/targets" element={<Targets />} />
-            <Route path="/sources" element={<Sources />} />
+            <Route path="/sources" element={me.data.is_admin ? <Sources /> : <AdminOnly />} />
             <Route
               path="/admin/users"
-              element={me.data.is_admin ? <AdminUsers me={me.data} /> : <p className="text-muted">Only admins can open this page.</p>}
+              element={me.data.is_admin ? <AdminUsers me={me.data} /> : <AdminOnly />}
             />
             <Route path="*" element={<p className="text-muted">Page not found.</p>} />
           </Routes>
@@ -86,4 +91,8 @@ export default function App() {
       </main>
     </div>
   );
+}
+
+function AdminOnly() {
+  return <p className="m-0 p-4 rounded-lg bg-white border border-line text-sm text-muted">Only admins can open this page.</p>;
 }

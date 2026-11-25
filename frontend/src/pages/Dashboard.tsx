@@ -1,10 +1,12 @@
 import { useQuery } from "@tanstack/react-query";
 
-import { fetchStats, type NameCount } from "../api";
+import { fetchAdminUsers, fetchStats, fetchTargetSummary, type User } from "../api";
 import FetchButton from "../components/FetchButton";
+import { RankedBars, StatCard } from "../components/stats";
 import { Card, ErrorBox, Loading, PageHeader, SectionTitle, StatusPill } from "../components/ui";
 import { useSync } from "../hooks/useSync";
 import { formatDateTime } from "../lib/format";
+import UserDashboard from "./UserDashboard";
 
 const FIELD_LABELS: Record<string, string> = {
   company: "Company",
@@ -24,38 +26,17 @@ function cellClass(v: number): string {
   return "bg-[#FEF3E7] text-[#9A3412]";
 }
 
-function StatCard({ label, value, hint }: { label: string; value: string | number; hint: string }) {
-  return (
-    <div className="bg-white border border-line rounded-xl p-5 flex flex-col gap-2">
-      <span className="text-[13px] text-muted font-medium">{label}</span>
-      <span className="font-display text-[32px] font-semibold leading-none">{value}</span>
-      <span className="text-xs text-muted">{hint}</span>
-    </div>
-  );
+/** Admins get the full operations view; everyone else gets the job-seeker view. */
+export default function Dashboard({ user }: { user: User }) {
+  return user.is_admin ? <AdminDashboard /> : <UserDashboard user={user} />;
 }
 
-function RankedBars({ items, emptyText }: { items: NameCount[]; emptyText: string }) {
-  if (items.length === 0) return <p className="m-0 text-sm text-muted">{emptyText}</p>;
-  const max = Math.max(...items.map((i) => i.count));
-  return (
-    <ol className="m-0 p-0 list-none flex flex-col gap-3">
-      {items.map((i) => (
-        <li key={i.name} className="flex flex-col gap-1">
-          <div className="flex justify-between gap-3 text-sm">
-            <span className="font-medium truncate" title={i.name}>{i.name}</span>
-            <span className="text-muted shrink-0">{i.count}</span>
-          </div>
-          <div className="h-2 rounded-full bg-line-soft overflow-hidden">
-            <div className="h-full rounded-full bg-brand" style={{ width: `${Math.round((i.count / max) * 100)}%` }} />
-          </div>
-        </li>
-      ))}
-    </ol>
-  );
-}
+const WEEK = 7 * 24 * 3_600_000;
 
-export default function Dashboard() {
+function AdminDashboard() {
   const stats = useQuery({ queryKey: ["stats"], queryFn: fetchStats });
+  const users = useQuery({ queryKey: ["admin-users"], queryFn: fetchAdminUsers });
+  const targets = useQuery({ queryKey: ["target-summary"], queryFn: fetchTargetSummary });
   const { sources, running, start, startError } = useSync();
 
   const s = stats.data;
@@ -65,7 +46,7 @@ export default function Dashboard() {
   return (
     <>
       <PageHeader
-        title="Dashboard"
+        title="Admin dashboard"
         subtitle={s ? `Last sync: ${formatDateTime(s.last_sync_at)}` : "Overview of collected jobs"}
         action={<FetchButton running={running} onClick={start} />}
       />
@@ -92,6 +73,17 @@ export default function Dashboard() {
             <StatCard label="Unique companies" value={s.unique_companies} hint="input for ATS discovery" />
             <StatCard label="Active sources" value={s.active_sources} hint="enabled in the registry" />
             <StatCard label="Cross-source duplicates" value={s.cross_source_duplicates} hint="same company + title" />
+          </section>
+
+          <section aria-label="Users and targets" className="grid grid-cols-[repeat(auto-fit,minmax(200px,1fr))] gap-4">
+            <StatCard label="Users" value={users.data?.length ?? "—"} hint={`${users.data?.filter((u) => u.is_admin).length ?? 0} admins`} />
+            <StatCard
+              label="Active this week"
+              value={users.data?.filter((u) => u.last_seen_at && Date.now() - new Date(u.last_seen_at).getTime() < WEEK).length ?? "—"}
+              hint="users seen in the last 7 days"
+            />
+            <StatCard label="Targets hiring" value={targets.data ? `${targets.data.hiring_7d} / ${targets.data.total}` : "—"} hint="with a job in the last 7 days" />
+            <StatCard label="Target jobs (7 days)" value={targets.data?.jobs_7d ?? "—"} hint="posted by target companies" />
           </section>
 
           <div className="flex flex-wrap gap-4">
