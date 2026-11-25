@@ -1,0 +1,663 @@
+"""
+Rule-based Job Intelligence extraction (Agent 2). Fixed order from the plan:
+structured ATS fields (source "api") -> rules / regex / ontology (source "rule") -> [LLM later, only for empty fields].
+A rule never invents a value: what the JD does not say stays None ("unknown"). Restrictions are only ever
+recorded as present (with the quote that says so); their absence is unknown, never "no restriction".
+
+    extract(JobInput(...)) -> dict  (the Job Intelligence Object; see FIELDS in app/intel/schema.py)
+
+Every filled field is {"value": ..., "source": "api" | "rule", "evidence": "<exact text from the JD>" | None}.
+Standard library only.
+"""
+
+from __future__ import annotations
+
+import re
+from dataclasses import dataclass
+from datetime import datetime
+
+from app.intel import ontology
+from app.intel.clean import clean_text, split_sections
+
+RULES_VERSION = "rules-9"
+
+
+@dataclass
+class JobInput:
+    title: str | None = None
+    company: str | None = None
+    description: str | None = None
+    location_raw: str | None = None
+    countries_allowed: str | None = None
+    workplace_type: str | None = None   # remote | hybrid | onsite (from the source)
+    job_type: str | None = None         # full_time | contract | contract_to_hire | part_time | internship
+    employment_type: str | None = None
+    seniority: str | None = None
+    salary_min: float | None = None
+    salary_max: float | None = None
+    currency: str | None = None
+    salary_period: str | None = None
+    tags: str | None = None
+    posted_at: datetime | None = None
+    source: str | None = None           # e.g. remoteok: a remote-only board
+
+
+def _f(value, source: str, evidence: str | None = None) -> dict:
+    return {"value": value, "source": source, "evidence": evidence}
+
+
+def _quote(text: str, start: int, end: int, width: int = 90) -> str:
+    """The line around a match, trimmed: the exact words that support a value."""
+    ls = text.rfind("\n", 0, start) + 1
+    le = text.find("\n", end)
+    le = len(text) if le == -1 else le
+    a, b = max(ls, start - width), min(le, end + width)
+    q = text[a:b].strip(" -•\t")
+    return ("…" if a > ls else "") + q + ("…" if b < le else "")
+
+
+def _first(pattern: re.Pattern, text: str):
+    m = pattern.search(text)
+    return (m, _quote(text, m.start(), m.end())) if m else (None, None)
+
+
+# ---------------------------------------------------------------- role
+
+ROLE_FAMILIES: list[tuple[str, re.Pattern]] = [  # first match on the title wins
+    ("servicenow", re.compile(r"servicenow|service now|\bitsm\b|\bitom\b|\bcmdb\b|\bhrsd\b", re.I)),
+    ("salesforce", re.compile(r"salesforce|\bsfdc\b|\bcpq\b|mulesoft|vlocity|omnistudio|marketing cloud|sales cloud|service cloud|"
+                              r"experience cloud|commerce cloud|pardot", re.I)),
+    ("sap", re.compile(r"\bsap\b|s/?4\s?hana|\babap\b|successfactors|\bariba\b", re.I)),
+    ("microsoft_dynamics_power", re.compile(r"dynamics|\bd365\b|power platform|power apps|powerapps|power automate|sharepoint", re.I)),
+    ("enterprise_apps", re.compile(r"workday|oracle (?:ebs|fusion|cloud|hcm|financials|erp|apps|r12)|\berp\b|peoplesoft|netsuite|"
+                                   r"jd ?edwards|\bjde\b|\binfor\b|guidewire|duck creek|pega|appian|outsystems|mendix|"
+                                   r"mainframe|cobol|\bas/?400\b|epic (?:analyst|consultant|certified)|cerner|veeva|murex|"
+                                   r"temenos|kronos|\bukg\b|adp (?:workforce|consultant)|coupa|anaplan|blue ?yonder|kinaxis|"
+                                   r"manhattan (?:wms|scale)|siebel|hyperion|\bepm\b|onestream|blackline|ivalua|"
+                                   r"shopify|bloomreach|magento|adobe (?:commerce|experience manager)|\baem\b|sitecore|optimizely|"
+                                   r"contentful|commercetools|bigcommerce", re.I)),
+    ("qa_testing", re.compile(r"\bqa\b|quality (?:assurance|engineer)|\btest(?:er|ing)?\b|\bsdet\b|automation engineer", re.I)),
+    ("data_science_ai", re.compile(r"machine learning|\bml\b|\bai\b|data scien|(?:applied|ml|ai|machine learning|nlp|decision|quantitative) scientist|\bllm\b|genai|generative|nlp|computer vision|deep learning", re.I)),
+    ("data_engineering", re.compile(r"data engineer|\betl\b|data warehouse|big data|data platform|analytics engineer|databricks|snowflake|\bbi\b|business intelligence|data analyst|power bi|tableau", re.I)),
+    ("devops_cloud", re.compile(r"devops|\bsre\b|site reliability|cloud|platform engineer|infrastructure|kubernetes|\baws\b|azure|\bgcp\b|devsecops", re.I)),
+    ("it_support_infra", re.compile(r"help ?desk|service desk|desktop support|it support|systems? administrator|database administrator|\bdba\b|"
+                                    r"linux administrator|windows administrator|sysadmin|\bnetwork(?:ing)?\b|lan/?wan|wireless|\bnoc\b|"
+                                    r"it technician|data cent(?:er|re) tech|moveit|managed file transfer|\bmft\b|citrix|vmware|active directory|"
+                                    r"windows server|microsoft windows|\badministrator\s*l\d|oracle (?:administration|dba|exadata|db\b|database)|"
+                                    r"storage (?:engineer|admin)|telecom|voip|unified communications", re.I)),
+    ("security", re.compile(r"secur|cyber|\bsoc\b|penetration|\biam\b|identity|zscaler|palo alto|fortinet|crowdstrike|firewall|"
+                            r"\bdlp\b|privacy|data protection|\bdpo\b|it compliance|it risk|it audit|\bgrc\b", re.I)),
+    ("software_engineering", re.compile(r"software|developer|seniorengineer|\brpa\b|uipath|automation anywhere|blue prism|firmware|embedded|"
+                                        r"applications? development|application developer|\bengineer|programmer|full[- ]?stack|front[- ]?end|back[- ]?end|\bweb\b|mobile|\bios\b|android|\.net|java|python|react|node|golang|architect", re.I)),
+    ("business_analysis", re.compile(r"business analyst|systems analyst|functional (?:consultant|analyst)|product owner", re.I)),
+    ("project_delivery", re.compile(r"project (?:manager|management|coordinator|lead)|program(?:me)? (?:manager|coordinator)|scrum master|"
+                                    r"agile coach|delivery manager|\bpmo\b|release manager", re.I)),
+    ("product_design", re.compile(r"product manager|\bux\b|ui designer|product design|designer|\bartist\b|animator|motion design", re.I)),
+]
+NON_TECH = re.compile(  # jobs Ziventra does not staff; whole words only ("Device Driver Engineer" is not a driver)
+    r"\b(?:nurse|nursing|rn|lpn|cna|physician|doctor|surgeon|therapist|therapy|pharmacist|pharmacy|dental|dentist|"
+    r"medical (?:assistant|coder|biller|records)|clinical (?:research|nurse|coordinator)|caregiver|patient|veterinar\w*|"
+    r"phlebotom\w*|radiolog\w*|sonograph\w*|psychologist|counselor|social worker|"
+    r"driver|courier|delivery (?:driver|associate|specialist|person)|warehouse|forklift|picker|packer|material handler|loader|"
+    r"cashier|retail|store|merchandis\w*|barista|cook|chef|server|bartender|dishwasher|housekeep\w*|janitor|custodian|"
+    r"cleaner|landscap\w*|groundskeeper|security (?:guard|officer)|guard|"
+    r"electrician|plumber|hvac|mechanic|welder|machinist|carpenter|painter|assembler|technician|installer|"
+    r"production (?:worker|associate|supervisor|operator)|operator|laborer|construction|foreman|"
+    r"sales|account (?:executive|manager|director|representative)|business development|bdr|sdr|"
+    r"customer success|customer service|customer support representative|call center|"
+    r"marketing|brand|communications|public relations|content (?:writer|strategist|marketing)|copywriter|social media|"
+    r"recruiter|recruiting|talent acquisition|sourcer|human resources|hr|payroll|benefits|people partner|"
+    r"accountant|accounting|bookkeep\w*|controller|auditor|audit|tax|treasury|financial (?:analyst|advisor|planner)|"
+    r"accounts (?:payable|receivable)|billing|collections|underwriter|claims|actuar\w*|loan officer|banker|teller|"
+    r"attorney|lawyer|counsel|paralegal|legal|compliance officer|"
+    r"teacher|tutor|professor|instructor|lecturer|principal teacher|admissions|"
+    r"receptionist|administrative|admin assistant|executive assistant|office manager|secretary|clerk|data entry|"
+    r"real estate|property manager|leasing|insurance agent|travel|hospitality|front desk|concierge|event|"
+    r"buyer|procurement|purchasing|planner|scheduler|dispatcher|logistics coordinator|"
+    r"operations (?:manager|associate|coordinator|supervisor|specialist)|supply chain (?:analyst|planner|manager|coordinator)|"
+    r"graphic designer|interior designer|fashion|photographer|videographer|journalist|editor|"
+    r"strategy|chief of staff|(?:business )?unit head|head of (?:strategy|finance|marketing|sales|people|hr|operations|visitor|growth|partnerships)|"
+    r"general manager|personal assistant|executive (?:admin|partner)|founder'?s (?:associate|office)|special officer|"
+    r"inventory|shipping|receiving|child ?care|educator|early (?:childhood|learning)|oosh|substitute|care assistant|support worker|"
+    r"non-?voice|voice process|process (?:associate|manager|excellence|governance)|bpo|back office|kyc|aml|custody|settlements?|"
+    r"reconciliation|record to report|invoice to pay|procure to pay|p2p|order to cash|relationship manager|client manager|banking|"
+    r"wealth|lending|capital markets?|equity|brokerage|trading|trader|derivatives|fx|foreign exchange|structurer|fincrime|"
+    r"financial crime|payment integrity|risk control|market risk|credit risk|business consulting|regulatory|assurance|valuation|"
+    r"parthenon|deal desk|compensation|planning analyst|customer experience|client services|service (?:representative|section)|"
+    r"sales operations?|channel (?:manager|account)|partner manager|alliance|key accounts?|district manager|"
+    r"branch (?:director|manager)|hospital manager|shift supervisor|team leader|supervisor|host|baker|gardener|caretaker|livestock|"
+    r"referee|athletic trainer|upholstery|sewing|avionics|aircraft|placard|crane|rigging|grinder|machine operator|cdl|truck|"
+    r"preconstruction|estimation|tendering|campaigns?|media relations|advocacy|gift officer|fundraising|development assistant|"
+    r"law clerk|litigation|instructional designer|medical writer|coding specialist|dialysis|mri|x-?ray|ultrasound|chemist|"
+    r"laborator\w*|immunoassay|assay|radiation protection|environmental|inspection|safety|loss control|flowback|stewardship|"
+    r"export|import|customs|freight|merchant|sourcing|catering|virtual assistant|lead generation|employee relations|"
+    r"onboarding operations|commercial (?:support|banking|associate|strategic)|financial (?:reporting|manager)|finance|"
+    r"program director|business (?:specialist|supervisor|services|support|partner|execution|operations|consultant)|"
+    r"services and payments|operations (?:executive|lead|head|team member|support)|operation support|claims handler|"
+    r"apprentice|assistant manager|marketer|gtm|go[- ]to[- ]market|demand gen|biddable|advertising|enablement|"
+    r"customer support|support specialist|field support representative|resource optimization|condition monitor|quality sector|"
+    r"optometrist|optician|fulfil?l?ment|bar staff|meat cutter|butcher|performance market\w*)\b",
+    re.I,
+)
+# "Marketing Cloud Developer", "Retail Software Engineer", "Sales Engineer": a builder word keeps it technical.
+TECH_GUARD = re.compile(r"\b(?:developers?|engineers?|engineering|programmers?|architects?|devops|sre|scientists?|"
+                        r"administrators?|dba|sdet|desktop|help ?desk|service desk|it (?:technician|support)|"
+                        r"data cent(?:er|re) technician|network technician|technical support|systems analyst|"
+                        r"applications? (?:analyst|developer|development)|technical (?:lead|specialist|consultant|architect))\b", re.I)
+# A named business platform keeps a domain word technical ("SAP Finance Consultant", "Workday Payroll Analyst"),
+# unless the title is a sales role ("Oracle Account Executive").
+PLATFORM_GUARD = re.compile(r"\b(?:sap|oracle|workday|dynamics|d365|servicenow|netsuite|peoplesoft|kronos|ukg|coupa|ariba|anaplan|"
+                            r"blackline|hyperion|guidewire|s/?4\s?hana)\b", re.I)
+SALES_TITLE = re.compile(r"\b(?:sales|account (?:executive|manager|director|representative)|business development|recruit\w*)\b", re.I)
+# Engineers who are not IT: kept apart so they never count as tech.
+OTHER_ENGINEERING = re.compile(
+    r"\b(?:mechanical|civil|electrical|structural|chemical|process|manufacturing|industrial|mechatronics|aerospace|"
+    r"biomedical|environmental|geotechnical|petroleum|mining|nuclear|hvac|piping|plumbing|validation|packaging|"
+    r"facilities|field service|rf|asic|fpga|pcb|hardware|analog|power systems|controls?)\s+(?:design\s+)?engineer", re.I)
+# Tech titles that name no stack: the skills decide, else "tech_other" (tech, family unknown).
+GENERIC_TECH = re.compile(
+    r"\b(?:technical lead|tech lead|technology lead|track lead|tower lead|development lead|chief technology officer|cto|"
+    r"head of (?:engineering|technology|it|software|platform|data)|(?:vp|director),? (?:of )?engineering|engineering director|"
+    r"lead engineer|member of technical staff|mts|programmer analyst|"
+    r"technology analyst|technical analyst|it (?:consultant|analyst|specialist|manager|lead|engineer)|"
+    r"technical (?:consultant|specialist|architect|manager)|solutions? (?:architect|engineer|consultant)|"
+    r"sde|swe|software development engineer|associate consultant|senior consultant|consultant|"
+    r"developer|engineer|specialist|analyst|associate|lead)\b", re.I)
+SPECIFIC_SOFTWARE = re.compile(
+    r"\b(?:java|python|\.net|c#|react|angular|node|front[- ]?end|back[- ]?end|full[- ]?stack|mobile|ios|android|golang|"
+    r"ruby|php|scala|rust|c\+\+|web|ui|embedded|firmware|game)\b", re.I)
+PRODUCT_ROLE = re.compile(r"\b(?:product (?:manager|owner|lead|director|head|management)|head of product|"
+                          r"(?:vp|director),? (?:of )?product|chief product officer|cpo)\b", re.I)
+PLATFORM_TITLE = re.compile(r"salesforce|servicenow|\bsap\b|dynamics|\bd365\b|workday", re.I)
+PLATFORM_ONLY = {"servicenow", "salesforce", "sap", "microsoft_dynamics_power"}
+TECH_FAMILIES = {"servicenow", "salesforce", "sap", "microsoft_dynamics_power", "qa_testing", "data_science_ai",
+                 "data_engineering", "devops_cloud", "security", "software_engineering", "it_support_infra", "tech_other",
+                 "enterprise_apps"}
+
+PLATFORM_FAMILY = {"servicenow": "servicenow", "salesforce": "salesforce", "sap": "sap", "microsoft": "microsoft_dynamics_power",
+                   "data": "data_engineering", "software": "software_engineering", "cloud": "devops_cloud", "qa": "qa_testing",
+                   "ai": "data_science_ai", "security": "security"}
+
+SENIORITY: list[tuple[str, re.Pattern]] = [
+    ("intern", re.compile(r"\bintern(ship)?\b|\bco-?op\b|apprentice", re.I)),
+    ("executive", re.compile(r"\b(?:vp|vice president|director|head of|chief|cto|cio)\b", re.I)),
+    ("manager", re.compile(r"\bmanager\b|\bmgr\b", re.I)),
+    ("architect", re.compile(r"\barchitect\b", re.I)),
+    ("lead", re.compile(r"\b(?:lead|principal|staff)\b", re.I)),
+    ("senior", re.compile(r"\b(?:senior|sr\.?|iii|iv)\b", re.I)),
+    ("junior", re.compile(r"\b(?:junior|jr\.?|entry[- ]level|associate|graduate|i)\b(?!-)", re.I)),
+    ("mid", re.compile(r"\b(?:mid[- ]level|intermediate|ii)\b", re.I)),
+]
+
+
+def _skills_family(mandatory: list[str]) -> str | None:
+    """Family from the JD's mandatory skills: 2+ skills, or 1 skill of a named platform (ServiceNow, Salesforce, SAP, Dynamics)."""
+    if not mandatory:
+        return None
+    fam = PLATFORM_FAMILY.get(ontology.platforms_of(mandatory)[0])
+    if fam in PLATFORM_ONLY or len(mandatory) >= 2:
+        return fam
+    return None
+
+
+def role_family(title: str, skill_ids: list[str], mandatory: list[str] | None = None) -> tuple[str | None, str | None]:
+    """
+    (family, evidence). Order:
+      1. not IT work: non_tech ("Registered Nurse", "Cloud Sales Manager") or other_engineering ("Mechanical Engineer"),
+         unless a builder word keeps it technical ("Marketing Cloud Developer")
+      2. a title that names the area (ServiceNow, SAP, QA, Data Engineer, DevOps, Java Developer ...); a plain
+         "Developer" / "Engineer" with a named platform in its mandatory skills goes to that platform
+      3. a title that names no stack ("Technical Lead", "Senior Consultant"): the mandatory skills decide,
+         else tech_other for clearly technical titles
+      4. any other title: the mandatory skills decide; otherwise unknown (None), never a guess
+    """
+    t = title or ""
+    mandatory = mandatory if mandatory is not None else skill_ids
+    if OTHER_ENGINEERING.search(t):
+        return "other_engineering", t
+    if PRODUCT_ROLE.search(t) and not PLATFORM_TITLE.search(t):  # "Product Manager AI Stockbroking": AI is the domain
+        return "product_design", t
+    if NON_TECH.search(t) and not TECH_GUARD.search(t) and not (PLATFORM_GUARD.search(t) and not SALES_TITLE.search(t)):
+        return "non_tech", t
+    skills_fam = _skills_family(mandatory)
+    for fam, pat in ROLE_FAMILIES:
+        if pat.search(t):
+            if (fam == "software_engineering" and skills_fam and skills_fam != fam and not SPECIFIC_SOFTWARE.search(t)
+                    and (skills_fam in PLATFORM_ONLY or len(mandatory) >= 3)):
+                return skills_fam, f"{t} | skills: {', '.join(mandatory[:4])}"
+            return fam, t
+    if skills_fam:
+        return skills_fam, f"{t} | skills: {', '.join(mandatory[:4])}"
+    if GENERIC_TECH.search(t) and re.search(r"\b(?:technical|tech|technology|it|software|sde|swe|mts|programmer|developer|engineer)\b", t, re.I):
+        return "tech_other", t
+    return None, None
+
+
+# Role names that contain a level word but are not a level: "Product Manager", "Tech Lead" (a "Senior Product Manager" is senior).
+ROLE_NAME_LEVEL_WORDS = re.compile(
+    r"\b(?:product|project|program|programme|account|delivery|release|scrum|engagement|property|case|office|store|channel|"
+    r"category|community|customer success|success|partner|relationship|campaigns?|brand|marketing|sales|operations|"
+    r"hospital|branch|district|general|portfolio|change|asset|facilities|payroll|benefits) manager\b|"
+    r"\b(?:product|tech|technical|track|tower|development|test|qa|project|program|team) lead\b", re.I)
+
+
+def seniority_from_title(title: str) -> str | None:
+    t = ROLE_NAME_LEVEL_WORDS.sub(" ", title or "")
+    for level, pat in SENIORITY:
+        if pat.search(t):
+            return level
+    return None
+
+
+# ---------------------------------------------------------------- skills by section
+
+PREFERRED_HEAD = re.compile(r"nice[- ]to[- ]have|preferred|bonus|plus|desired|desirable|good to have|optional", re.I)
+REQUIRED_HEAD = re.compile(r"requirement|qualification|must[- ]have|required|what you (?:bring|need|have)|who you are|"
+                           r"skills|experience|you have|you bring|minimum|basic", re.I)
+PREFERRED_LINE = re.compile(r"\b(?:preferred|nice[- ]to[- ]have|a plus|is a plus|are a plus|bonus|desired|good to have|ideally)\b", re.I)
+REQUIRED_LINE = re.compile(r"\b(?:must|required|mandatory|need to have|minimum of|at least|strong (?:experience|knowledge|background))\b", re.I)
+
+
+def skills_by_level(title: str, text: str) -> dict[str, dict[str, str]]:
+    """{"mandatory": {id: quote}, "preferred": {...}, "mentioned": {...}}; a skill sits in its strongest bucket."""
+    out: dict[str, dict[str, str]] = {"mandatory": {}, "preferred": {}, "mentioned": {}}
+    for sid, phrase in ontology.find_skills(title or "").items():
+        out["mandatory"][sid] = title
+    # context for ambiguous words comes from the whole JD
+    all_found = ontology.find_skills((title or "") + "\n" + text)
+    for head, body in split_sections(text):
+        sect = "preferred" if PREFERRED_HEAD.search(head) else "mandatory" if REQUIRED_HEAD.search(head) else "mentioned"
+        for line in body.split("\n"):
+            if not line.strip():
+                continue
+            level = sect
+            if PREFERRED_LINE.search(line):
+                level = "preferred"
+            elif sect == "mentioned" and REQUIRED_LINE.search(line):
+                level = "mandatory"
+            for sid in all_found:
+                m = ontology.match_skill(sid, line)
+                if not m:
+                    continue
+                q = _quote(line, m.start(), m.end())
+                if sid in out["mandatory"]:
+                    continue
+                if level == "mandatory":
+                    out["preferred"].pop(sid, None)
+                    out["mentioned"].pop(sid, None)
+                    out["mandatory"][sid] = q
+                elif level == "preferred" and sid not in out["preferred"]:
+                    out["mentioned"].pop(sid, None)
+                    out["preferred"][sid] = q
+                elif level == "mentioned" and sid not in out["preferred"]:
+                    out["mentioned"].setdefault(sid, q)
+    return out
+
+
+# ---------------------------------------------------------------- experience
+
+NUM_WORDS = {"one": 1, "two": 2, "three": 3, "four": 4, "five": 5, "six": 6, "seven": 7, "eight": 8, "nine": 9, "ten": 10,
+             "twelve": 12, "fifteen": 15}
+_N = r"(\d{1,2}|" + "|".join(NUM_WORDS) + r")"
+YEARS = re.compile(_N + r"\s*(?:\+|plus)?\s*(?:(?:-|–|to)\s*" + _N + r"\s*)?\+?\s*(?:years?|yrs?)\b(?:\s*of)?", re.I)
+EXPERIENCE_WORD = re.compile(r"experience|exp\.|background|working with|hands-on", re.I)
+
+
+def _num(s: str | None) -> int | None:
+    if s is None:
+        return None
+    return int(s) if s.isdigit() else NUM_WORDS.get(s.lower())
+
+
+def experience(text: str, known: list[str] | None = None) -> tuple[dict | None, dict[str, dict]]:
+    """(total {min, max, evidence} or None, {skill_id: {min, evidence}}).
+    known = skill ids already found in the whole JD (so "5 years Apex" counts without "Salesforce" on the same line)."""
+    known = known or []
+
+    def skills_in(fragment: str) -> list[str]:
+        return [sid for sid in known if ontology.match_skill(sid, fragment)]
+
+    total = None
+    per_skill: dict[str, dict] = {}
+    for line in text.split("\n"):
+        matches = list(YEARS.finditer(line))
+        for i, m in enumerate(matches):
+            lo, hi = _num(m.group(1)), _num(m.group(2))
+            if lo is None or lo > 30 or (hi is not None and hi > 40):
+                continue
+            stop = matches[i + 1].start() if i + 1 < len(matches) else m.end() + 80
+            tail = line[m.end(): min(stop, m.end() + 80)]
+            q = _quote(line, m.start(), m.end())
+            clause = re.split(r"[.;]\s|[.;]$", tail)[0][:80]  # up to the next years match, sentence end or 80 chars
+            skills_here = skills_in(clause)  # "4+ years of ServiceNow Discovery and Service Mapping": every skill named
+            if not skills_here and not EXPERIENCE_WORD.search(line):
+                continue
+            if not skills_here:
+                skills_here = skills_in(tail) if EXPERIENCE_WORD.search(tail) else []
+            if skills_here:
+                for sid in skills_here:
+                    per_skill.setdefault(sid, {"min": lo, "max": hi, "evidence": q})
+            elif total is None:
+                total = {"min": lo, "max": hi, "evidence": q}
+    return total, per_skill
+
+
+# ---------------------------------------------------------------- work model, engagement, restrictions
+
+REMOTE = re.compile(r"\b(?:fully remote|100% remote|remote[- ]first|work from (?:home|anywhere)|this (?:role|position|job) is (?:fully )?remote|"
+                    r"remote\s*(?:\(|-|–|,|/|$)|remote (?:role|position|job|opportunity|work|working|friendly|only|option|eligible|ok|based)|"
+                    r"work(?:ing)? remotely|telework\w*|telecommut\w*|\bwfh\b|home[- ]based (?:role|position|job))|"
+                    r"\(remote\)|^remote\b", re.I | re.M)
+HYBRID = re.compile(r"\bhybrid\b(?!\s+(?:cloud|apps?|mobile|infrastructure|environments?|integration|it|solutions?|architecture|"
+                    r"model(?:ing)?|storage|networks?|work ?loads?))|\b\d\s*(?:-\s*\d\s*)?days? (?:a|per) week (?:in|at) (?:the |our )?office", re.I)
+ONSITE = re.compile(r"\b(?:on[- ]?site|in[- ]office|in the office \d|office-based|in person)\b", re.I)
+# Structured location / tags text ("Remote - US", "Bangalore (Hybrid)", "Austin, TX - On-site"): looser words are safe here.
+LOC_REMOTE = re.compile(r"\b(?:remote|anywhere|wfh|work from home|telecommut\w*|home[- ]based|virtual|distributed)\b", re.I)
+LOC_HYBRID = re.compile(r"\b(?:hybrid|flex(?:ible)? (?:location|work))\b", re.I)
+LOC_ONSITE = re.compile(r"\b(?:on[- ]?site|in[- ]office|office[- ]based|in person)\b", re.I)
+REMOTE_ONLY_BOARDS = {"remoteok", "weworkremotely", "jobicy", "himalayas", "workingnomads"}
+
+ANYWHERE = re.compile(r"\b(?:anywhere in the world|work from anywhere|remote[- ]?(?:-|,)?\s*(?:worldwide|global|anywhere)|"
+                      r"worldwide|globally remote|any country|any location)\b", re.I)
+INDIA_OK = re.compile(r"\b(?:including india|india (?:is )?(?:ok|accepted|welcome)|candidates? (?:from|in|based in) india|"
+                      r"\bindia\b(?: or |, )|apac|asia)\b", re.I)
+COUNTRY_ONLY = re.compile(r"\b(?:remote\s*[-–(,]?\s*)?(us|u\.s\.|usa|united states|canada|uk|united kingdom|europe|eu|emea|latam|"
+                          r"mexico|germany|india|australia)\s*(?:only|based only|residents only)\b|"
+                          r"\b(?:must (?:be )?(?:located|based|reside|live) in|open (?:only )?to candidates in|only (?:open to|hiring in))\s+(?:the\s+)?"
+                          r"([A-Z][A-Za-z .]{1,40}?)(?=[,.;)\n]| and | or |$)", re.I)
+
+ENGAGEMENT: list[tuple[str, re.Pattern]] = [
+    ("contract_to_hire", re.compile(r"contract[- ]to[- ](?:hire|perm)|\bc2h\b|temp[- ]to[- ]perm|right[- ]to[- ]hire", re.I)),
+    ("freelance", re.compile(r"\bfreelanc|\bindependent contractor|\b1099\b", re.I)),
+    ("contract", re.compile(r"\bcontract(?:or)?\b(?! to)|\bc2c\b|corp[- ]to[- ]corp|\bw-?2 contract|\bfixed[- ]term|\bconsulting engagement|"
+                            r"\b\d{1,2}\s*(?:\+\s*)?(?:months?|mos?)\b.{0,20}\b(?:contract|assignment|project)", re.I)),
+    ("internship", re.compile(r"\binternship\b|\bintern\b", re.I)),
+    ("part_time", re.compile(r"\bpart[-_ ]?time\b", re.I)),
+    ("permanent", re.compile(r"\bfull[-_ ]?time\b|\bpermanent\b|\bfte\b|\bdirect hire\b|\bw-?2 employee", re.I)),
+]
+# The source's own employment type / tags ("FULL_TIME", "Regular", "Temporary", "Contractor"): mapped, source "api".
+EMPLOYMENT_FIELD: list[tuple[str, re.Pattern]] = [
+    ("contract_to_hire", re.compile(r"contract to (?:hire|perm)|temp to perm|\bc2h\b", re.I)),
+    ("internship", re.compile(r"\bintern(?:ship)?\b|\bco ?op\b|apprentice", re.I)),
+    ("part_time", re.compile(r"\bpart ?time\b", re.I)),
+    ("freelance", re.compile(r"\bfreelanc|independent contractor|\b1099\b", re.I)),
+    ("contract", re.compile(r"\bcontract(?:or)?\b|\btemporary\b|\btemp\b|fixed ?term|\bseasonal\b|\bc2c\b", re.I)),
+    ("permanent", re.compile(r"\bfull ?time\b|\bfulltime\b|\bpermanent\b|\bregular\b|\bfte\b|direct hire|\bsalaried\b", re.I)),
+]
+SENIORITY_NUMBER = re.compile(r"\b(?:engineer|developer|analyst|consultant|administrator|specialist|scientist|programmer|architect|tester)"
+                              r"\s*[-,]?\s*(1|2|3|4)\b", re.I)
+SENIORITY_IN_JD = re.compile(r"\bthis is an? (entry|junior|mid|senior)[- ]level\b|"
+                             r"\b(entry|junior|mid|senior)[- ]level (?:role|position|opportunity|candidate|engineer|developer|analyst|consultant)\b|"
+                             r"\b(new grad(?:uate)?s?|recent graduates?|graduate program)\b", re.I)
+API_ENGAGEMENT = {"full_time": "permanent", "contract": "contract", "contract_to_hire": "contract_to_hire",
+                  "part_time": "part_time", "internship": "internship"}
+
+RESTRICTIONS: dict[str, re.Pattern] = {
+    "us_citizenship": re.compile(r"\bu\.?s\.? citizen(?:ship)?s?\b|\bmust be (?:a )?(?:united states|us) citizen|citizens? only\b", re.I),
+    "green_card_or_citizen": re.compile(r"\bgreen card\b|\bgc holders?\b|\b(?:usc|gc)\s*/\s*(?:gc|usc)\b|permanent residents?\b", re.I),
+    "work_authorization": re.compile(r"authori[sz]ed to work in (?:the )?(?:u\.?s\.?|united states|us|canada|uk|united kingdom)|"
+                                     r"work authori[sz]ation|right to work in", re.I),
+    "no_sponsorship": re.compile(r"(?:no|not|unable to|cannot|can't|will not|won't|do not|does not) (?:\w+ )?(?:offer |provide )?(?:visa )?sponsor|"
+                                 r"without (?:the need for )?(?:visa )?sponsorship|sponsorship (?:is )?not (?:available|offered)", re.I),
+    "security_clearance": re.compile(r"security clearance|\bclearance (?:is )?required|active (?:secret|top secret|ts|clearance)|\bts/sci\b|"
+                                     r"\btop secret\b|\bsecret clearance\b|public trust|\bdod clearance", re.I),
+    "w2_only": re.compile(r"\bw-?2 only\b|\bonly w-?2\b|\bw-?2 candidates only|\bno c2c\b.{0,20}\bw-?2", re.I),
+    "no_c2c": re.compile(r"\bno c2c\b|\bno corp[- ]to[- ]corp\b|\bc2c (?:is )?not (?:accepted|allowed|available)|not (?:open to|accepting) c2c", re.I),
+    "no_agencies": re.compile(r"\bno (?:agencies|third[- ]part(?:y|ies)|recruiters|staffing (?:agencies|firms)|vendors)\b|"
+                              r"not (?:accepting|working with) (?:agencies|third[- ]part(?:y|ies)|recruiters|vendors)|principals only|"
+                              r"unsolicited (?:resumes|candidates) from (?:agencies|recruiters)", re.I),
+    "local_only": re.compile(r"\blocals? only\b|\blocal candidates only\b|must be local\b|only local candidates", re.I),
+    "onsite_required": re.compile(r"\b(?:on[- ]?site|in[- ]office) (?:is )?(?:required|mandatory)\b|\b\d\s*days? (?:a|per) week (?:on[- ]?site|in (?:the )?office)\b", re.I),
+}
+# Contracting terms that are open (not restrictions): stored apart so Agent 3 can read both sides.
+OPENNESS: dict[str, re.Pattern] = {
+    "c2c_accepted": re.compile(r"\bc2c (?:is )?(?:ok|okay|accepted|allowed|available|fine)\b|corp[- ]to[- ]corp (?:is )?(?:ok|accepted|allowed)|"
+                               r"\b(?:w-?2|1099)\s*/\s*c2c\b|\bc2c\s*/\s*(?:w-?2|1099)\b|\b(?<!no )(?:on|via|through)\s+c2c\b", re.I),
+    "vendors_welcome": re.compile(r"(?:vendors?|partners?|agencies) (?:are )?welcome|offshore (?:delivery )?partners?|"
+                                  r"implementation partners? (?:welcome|accepted)|subcontract", re.I),
+    "india_mentioned": re.compile(r"\bindia\b", re.I),
+}
+
+
+def restrictions(text: str) -> tuple[dict[str, dict], dict[str, dict]]:
+    found, open_terms = {}, {}
+    for key, pat in RESTRICTIONS.items():
+        m, q = _first(pat, text)
+        if m:
+            found[key] = {"value": True, "source": "rule", "evidence": q}
+    for key, pat in OPENNESS.items():
+        m, q = _first(pat, text)
+        if m:
+            open_terms[key] = {"value": True, "source": "rule", "evidence": q}
+    return found, open_terms
+
+
+# ---------------------------------------------------------------- commercial, timeline, capacity
+
+MONEY = r"(?:[$£€]|usd|inr|cad|gbp|eur)\s?(\d{1,3}(?:,\d{3})*(?:\.\d+)?)\s?(k)?"
+RATE = re.compile(MONEY + r"(?:\s*(?:-|–|to)\s*" + MONEY + r")?\s*(?:/|per\s*|an?\s*)?\s*(hour|hr|h|day|week|month|year|yr|annum|annually)?\b", re.I)
+DURATION = re.compile(r"\b(\d{1,2})\s*(?:\+\s*)?(months?|mos?|weeks?|years?)\b(?:[^.\n]{0,25})?\b(?:contract|assignment|project|engagement|duration|extension)|"
+                      r"\bduration\s*[:\-]\s*(\d{1,2})\s*(months?|weeks?|years?)", re.I)
+START = re.compile(r"\b(?:immediate(?:ly)? start|start(?:ing)? (?:asap|immediately)|asap start|start date\s*[:\-]\s*[^\n.;]{3,30}|"
+                   r"available to start (?:immediately|asap))", re.I)
+POSITIONS = re.compile(r"\b(?:hiring|seeking|looking for|need|openings? for|recruiting)\s+(\d{1,2}|" + "|".join(NUM_WORDS) +
+                       r")\s+(?:\w+\s+){0,3}?(?:positions?|openings?|roles?|resources?|consultants?|developers?|engineers?|candidates?|people|testers?|analysts?)\b|"
+                       r"\b(\d{1,2}|" + "|".join(NUM_WORDS) + r")\s+(?:open\s+)?(?:positions|openings|vacancies|headcount)\b|"
+                       r"\b(?:positions|openings|headcount)\s*[:\-]\s*(\d{1,2})\b", re.I)
+REQUISITION = re.compile(
+    r"\b(?:req(?:uisition)?|job|posting|position)\s*(?:id|#|no\.?|number|code|ref(?:erence)?)\s*[:#]?\s*([A-Z0-9][A-Z0-9_-]{2,24})\b", re.I)
+MULTI_LOCATION = re.compile(
+    r"\b(?:multiple|various|several|many) (?:us )?(?:locations|offices|cities|sites)\b|any of (?:the following|our|these) (?:locations|offices|cities)|"
+    r"\blocations?\s*:\s*[A-Z][^\n]{2,80}(?:;|\bor\b|,[^\n]{2,40},)|open to (?:candidates|applicants) in (?:any of )?(?:our )?(?:offices|locations)", re.I)
+MULTIPLE = re.compile(r"\bmultiple (?:positions|openings|roles|resources|hires)\b|\bseveral (?:positions|openings)\b", re.I)
+
+PERIOD = {"hour": "hour", "hr": "hour", "h": "hour", "day": "day", "week": "week", "month": "month", "year": "year", "yr": "year",
+          "annum": "year", "annually": "year"}
+
+
+def _money(v: str | None, k: str | None) -> float | None:
+    if v is None:
+        return None
+    n = float(v.replace(",", ""))
+    return n * 1000 if k else n
+
+
+def text_simhash(text: str) -> str | None:
+    """64-bit SimHash of the JD's 3-word shingles (hex). Two JDs that differ in a few words are a few bits apart.
+    None for JDs under 200 characters: too short to tell templates from real copies."""
+    import hashlib
+
+    words = re.findall(r"[a-z0-9]+", text.lower())[:800]
+    if len(" ".join(words)) < 200:
+        return None
+    acc = [0] * 64
+    for i in range(len(words) - 2):
+        h = int.from_bytes(hashlib.blake2b(" ".join(words[i:i + 3]).encode(), digest_size=8).digest(), "big")
+        for b in range(64):
+            acc[b] += 1 if (h >> b) & 1 else -1
+    return f"{sum(1 << b for b in range(64) if acc[b] > 0):016x}"
+
+
+def commercial_from_text(text: str) -> dict | None:
+    for m in RATE.finditer(text):
+        lo, hi = _money(m.group(1), m.group(2)), _money(m.group(3), m.group(4))
+        period = PERIOD.get((m.group(5) or "").lower())
+        if period is None and lo is not None and lo >= 20000:
+            period = "year"
+        if period is None or lo is None or lo < 5:
+            continue
+        cur_m = re.match(r"[$£€]|usd|inr|cad|gbp|eur", m.group(0), re.I)
+        sym = cur_m.group(0).lower() if cur_m else ""
+        currency = {"$": "USD", "£": "GBP", "€": "EUR"}.get(sym, sym.upper() or None)
+        return {"min": lo, "max": hi, "currency": currency, "period": period, "evidence": _quote(text, m.start(), m.end())}
+    return None
+
+
+def capacity(text: str) -> tuple[dict | None, dict | None]:
+    """(explicit positions {value, evidence}, hint {value: "multiple", evidence}); never a guess."""
+    m, q = _first(POSITIONS, text)
+    if m:
+        n = _num(next(g for g in m.groups() if g))
+        if n and 1 <= n <= 50:
+            return {"value": n, "evidence": q}, None
+    m, q = _first(MULTIPLE, text)
+    return None, ({"value": "multiple", "evidence": q} if m else None)
+
+
+# ---------------------------------------------------------------- the whole object
+
+def extract(job: JobInput) -> dict:
+    title = (job.title or "").strip()
+    text = clean_text(job.description)
+    full = title + "\n" + text
+    out: dict = {"rules_version": RULES_VERSION, "description_chars": len(text)}
+
+    # skills first: role family can fall back on them
+    levels = skills_by_level(title, text)
+    skill_ids = list(levels["mandatory"]) + list(levels["preferred"]) + list(levels["mentioned"])
+    out["skills"] = {lvl: [{"id": sid, "label": ontology.BY_ID[sid].label, "evidence": q} for sid, q in items.items()]
+                     for lvl, items in levels.items()}
+    out["certifications"] = []
+    heads = {}  # certification -> heading of the section it is written under
+    for head, body in split_sections(text):
+        for cid in ontology.find_certifications(body):
+            heads.setdefault(cid, head)
+    for cid, phrase in ontology.find_certifications(full).items():
+        at = full.lower().find(phrase.lower())
+        q = _quote(full, at, at + len(phrase))
+        head = heads.get(cid, "")
+        if PREFERRED_LINE.search(q) or PREFERRED_HEAD.search(head):
+            level = "preferred"
+        elif REQUIRED_LINE.search(q) or REQUIRED_HEAD.search(head):
+            level = "mandatory"
+        else:
+            level = "mentioned"
+        out["certifications"].append({"id": cid, "label": ontology.CERTIFICATIONS[cid][0], "level": level, "evidence": q})
+
+    fam, ev = role_family(title, skill_ids, list(levels["mandatory"]))
+    out["role_family"] = _f(fam, "rule", ev) if fam else _f(None, None)
+    out["is_tech"] = None if fam is None else fam in TECH_FAMILIES
+    plats = ontology.platforms_of(skill_ids)
+    specs = []
+    for sid in list(levels["mandatory"]) + list(levels["preferred"]):
+        sk = ontology.BY_ID[sid]
+        if sk.spec and f"{sk.platform}:{sk.spec}" not in specs:
+            specs.append(f"{sk.platform}:{sk.spec}")
+    out["platforms"] = plats
+    out["specializations"] = specs
+
+    # seniority: the source's field, then the title ("Engineer 2" too), then tags, then an explicit JD phrase
+    out["seniority"] = _f(None, None)
+    if job.seniority:
+        lvl = seniority_from_title(job.seniority)
+        out["seniority"] = _f(lvl or job.seniority.strip().lower(), "api", job.seniority)
+    elif seniority_from_title(title):
+        out["seniority"] = _f(seniority_from_title(title), "rule", title)
+    elif SENIORITY_NUMBER.search(title):
+        n = SENIORITY_NUMBER.search(title).group(1)
+        out["seniority"] = _f({"1": "junior", "2": "mid", "3": "senior", "4": "senior"}[n], "rule", title)
+    elif job.tags and seniority_from_title(job.tags) and seniority_from_title(job.tags) != "junior":
+        out["seniority"] = _f(seniority_from_title(job.tags), "api", job.tags)  # "i" / "associate" in tags is too loose
+    else:
+        m, q = _first(SENIORITY_IN_JD, text)
+        if m:
+            word = (m.group(1) or m.group(2) or "").lower()
+            out["seniority"] = _f(word if word in ("junior", "mid", "senior") else "junior", "rule", q)
+
+    total, per_skill = experience(text, skill_ids)
+    out["experience_years"] = _f({"min": total["min"], "max": total["max"]}, "rule", total["evidence"]) if total else _f(None, None)
+    out["skill_experience"] = {sid: {"min": v["min"], "max": v["max"], "evidence": v["evidence"]} for sid, v in per_skill.items()}
+
+    # work model, in order: the source's field, the location text, the tags, the title + JD text, a remote-only board.
+    # Hybrid before remote before onsite: "Remote or Hybrid" is recorded as hybrid (the stricter reading for Agent 03).
+    wm = _f(job.workplace_type, "api", job.workplace_type) if job.workplace_type else None
+    for field_text in (job.location_raw, job.tags):
+        if wm is None and field_text:
+            for name, pat in (("hybrid", LOC_HYBRID), ("remote", LOC_REMOTE), ("onsite", LOC_ONSITE)):
+                if pat.search(field_text):
+                    wm = _f(name, "api", field_text)
+                    break
+    if wm is None:
+        for name, pat in (("hybrid", HYBRID), ("remote", REMOTE), ("onsite", ONSITE)):
+            m, q = _first(pat, full)
+            if m:
+                wm = _f(name, "rule", q)
+                break
+    if wm is None and (job.source or "").lower() in REMOTE_ONLY_BOARDS:
+        wm = _f("remote", "api", f"source {job.source} lists remote jobs only")
+    out["work_model"] = wm or _f(None, None)
+
+    countries = []
+    if job.countries_allowed:
+        countries.append({"value": job.countries_allowed, "source": "api", "evidence": job.countries_allowed})
+    for pat, label in ((ANYWHERE, "anywhere"), (INDIA_OK, "india")):
+        m, q = _first(pat, full)
+        if m:
+            countries.append({"value": label, "source": "rule", "evidence": q})
+    for m in COUNTRY_ONLY.finditer(full):
+        name = (m.group(1) or m.group(2) or "").strip()
+        if name:
+            countries.append({"value": f"only:{name}", "source": "rule", "evidence": _quote(full, m.start(), m.end())})
+    out["eligible_countries"] = countries
+
+    # engagement, in order: the source's job type, its employment type / tags text, the title + JD text, a stated duration
+    eng = _f(API_ENGAGEMENT[job.job_type], "api", job.employment_type or job.job_type) if job.job_type in API_ENGAGEMENT else None
+    for field_text in (job.employment_type, job.tags):
+        if eng is None and field_text:
+            norm = field_text.replace("_", " ").replace("-", " ")
+            for name, pat in EMPLOYMENT_FIELD:
+                if pat.search(norm):
+                    eng = _f(name, "api", field_text)
+                    break
+    if eng is None:
+        for name, pat in ENGAGEMENT:
+            m, q = _first(pat, full)
+            if m:
+                eng = _f(name, "rule", q)
+                break
+    if eng is None:
+        m, q = _first(DURATION, text)  # "Duration: 6 months" is a contract even when the word is missing
+        if m:
+            eng = _f("contract", "rule", q)
+    out["engagement"] = eng or _f(None, None)
+
+    found, open_terms = restrictions(full)
+    out["restrictions"] = found
+    out["contracting_open"] = open_terms
+
+    if job.salary_min is not None or job.salary_max is not None:
+        out["commercial"] = _f({"min": job.salary_min, "max": job.salary_max, "currency": job.currency, "period": job.salary_period},
+                               "api", None)
+    else:
+        c = commercial_from_text(text)
+        out["commercial"] = _f({k: c[k] for k in ("min", "max", "currency", "period")}, "rule", c["evidence"]) if c else _f(None, None)
+
+    m, q = _first(DURATION, text)
+    if m:
+        n, unit = (m.group(1), m.group(2)) if m.group(1) else (m.group(3), m.group(4))
+        unit = unit.lower().rstrip("s")
+        unit = "month" if unit in ("month", "mo") else unit
+        out["duration"] = _f({"value": int(n), "unit": unit}, "rule", q)
+    else:
+        out["duration"] = _f(None, None)
+    m, q = _first(START, text)
+    out["start"] = _f(m.group(0), "rule", q) if m else _f(None, None)
+    out["published_at"] = _f(job.posted_at.isoformat() if job.posted_at else None, "api" if job.posted_at else None)
+
+    out["requisition_id"] = _f(None, None)
+    for m in REQUISITION.finditer(full):
+        if any(ch.isdigit() for ch in m.group(1)):  # "Job ID: R-12345", not "Job code: senior"
+            out["requisition_id"] = _f(m.group(1), "rule", _quote(full, m.start(), m.end()))
+            break
+
+    # for dedup: the JD says it is open in several places, and a fingerprint of the JD text (near-identical JDs)
+    m, q = _first(MULTI_LOCATION, full + "\n" + (job.location_raw or ""))
+    loc_list = bool(job.location_raw and (";" in job.location_raw or re.search(r"\s(?:/|\||or)\s", job.location_raw)
+                                         or len(re.findall(r",\s*[A-Z]{2}\b", job.location_raw)) >= 2))
+    out["multi_location"] = (_f(True, "rule", q) if m else _f(True, "api", job.location_raw) if loc_list else _f(None, None))
+    out["text_simhash"] = text_simhash(text)
+
+    explicit, hint = capacity(full)
+    out["positions_explicit"] = _f(explicit["value"], "rule", explicit["evidence"]) if explicit else _f(None, None)
+    out["positions_hint"] = hint  # "multiple" when said, never turned into a number
+    return out

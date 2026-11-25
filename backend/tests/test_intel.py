@@ -1,0 +1,340 @@
+"""
+Agent 2 rule tests (no database, standard library only):
+
+    cd backend
+    python -m unittest tests.test_intel -v
+"""
+
+import unittest
+
+from app.intel import ontology
+from app.intel.clean import clean_text, split_sections
+from app.intel.rules import JobInput, extract
+
+
+def run(title="", jd="", **kw):
+    return extract(JobInput(title=title, description=jd, **kw))
+
+
+def skill_ids(obj, level):
+    return [s["id"] for s in obj["skills"][level]]
+
+
+class CleanTests(unittest.TestCase):
+    def test_html_and_boilerplate_removed(self):
+        text = clean_text("<p>Build APIs in <b>Python</b>.</p><p>Acme is an equal opportunity employer.</p>"
+                          "<h3>Benefits</h3><ul><li>401k</li><li>Free lunch</li></ul><h3>Requirements</h3><ul><li>SQL</li></ul>")
+        self.assertIn("Build APIs in Python.", text)
+        self.assertNotIn("equal opportunity", text)
+        self.assertNotIn("401k", text)
+        self.assertIn("- SQL", text)
+
+    def test_sections(self):
+        heads = [h for h, _ in split_sections("Intro\nRequirements:\n- Java\nNice to have\n- Kotlin")]
+        self.assertEqual(heads, ["", "Requirements", "Nice to have"])
+
+    def test_empty(self):
+        self.assertEqual(clean_text(None), "")
+
+
+class OntologyTests(unittest.TestCase):
+    def test_context_words_need_their_platform(self):
+        self.assertNotIn("sn_discovery", ontology.find_skills("Product discovery workshops with customers"))
+        self.assertIn("sn_discovery", ontology.find_skills("ServiceNow Discovery and Service Mapping"))
+        self.assertNotIn("sf_apex", ontology.find_skills("Reach the apex of your career"))
+
+    def test_react_english_vs_technology(self):
+        self.assertNotIn("react", ontology.find_skills("React to incidents quickly"))
+        self.assertIn("react", ontology.find_skills("Front end in React and TypeScript"))
+
+    def test_symbols(self):
+        found = ontology.find_skills("C#, .NET Core, CI/CD, S/4HANA, Node.js")
+        for sid in ("csharp", "dotnet", "ci_cd", "sap_s4hana", "nodejs"):
+            self.assertIn(sid, found)
+
+    def test_itom_required_itsm_only_is_missing(self):
+        res = ontology.compare_skills(["sn_discovery"], {"sn_itsm": True})
+        self.assertEqual(res["sn_discovery"]["level"], "missing_mandatory")
+        self.assertTrue(res["sn_discovery"]["platform_overlap"])
+
+    def test_match_levels(self):
+        res = ontology.compare_skills(["sf_revenue_cloud", "sn_cmdb", "python", "sf_lwc"],
+                                      {"sf_cpq": True, "sn_csdm": True, "python": False, "sf_aura": True})
+        self.assertEqual(res["sf_revenue_cloud"]["level"], "equivalent")
+        self.assertEqual(res["sn_cmdb"]["level"], "adjacent")
+        self.assertEqual(res["python"]["level"], "unverified")
+        self.assertEqual(res["sf_lwc"]["level"], "adjacent")
+
+
+class OntologyIntegrityTests(unittest.TestCase):
+    def test_ids_unique_and_references_exist(self):
+        ids = [sk.id for sk in ontology.SKILLS]
+        self.assertEqual(len(ids), len(set(ids)))
+        for sk in ontology.SKILLS:
+            for ref in sk.equivalent + sk.adjacent + sk.needs_context:
+                self.assertIn(ref, ontology.BY_ID, f"{sk.id} -> {ref}")
+            if sk.spec:
+                self.assertIn(f"{sk.platform}:{sk.spec}", ontology.SPECIALIZATIONS, sk.id)
+
+    def test_specializations_point_at_real_skills_and_certs(self):
+        for key, spec in ontology.SPECIALIZATIONS.items():
+            for sid in spec["core"] + spec["related"]:
+                self.assertIn(sid, ontology.BY_ID, f"{key}: {sid}")
+            for cid in spec["certs"]:
+                self.assertIn(cid, ontology.CERTIFICATIONS, f"{key}: {cid}")
+
+    def test_v2_skills_found(self):
+        found = ontology.find_skills("SAP S/4HANA with SAP MDG, SAP WM, Power Pages, Copilot Studio, Logic Apps, "
+                                     "Microsoft Fabric, Apache Iceberg, ArgoCD, Helm charts on Kubernetes, Grafana, Redux, Flutter")
+        for sid in ("sap_mdg", "sap_wm", "power_pages", "copilot_studio", "logic_apps", "ms_fabric", "lakehouse_formats",
+                    "argocd", "helm", "observability", "redux", "flutter"):
+            self.assertIn(sid, found)
+
+    def test_v2_english_words_not_skills(self):
+        found = ontology.find_skills("At the helm of a team; we concur; tip of the iceberg; meat packer; EMR charting for nurses")
+        for sid in ("helm", "sap_concur", "lakehouse_formats", "emr"):
+            self.assertNotIn(sid, found)
+
+    def test_v2_certifications(self):
+        found = ontology.find_certifications("MB-310 and PL-200 preferred; CKAD; SnowPro Core; AWS Certified DevOps Engineer")
+        for cid in ("mb_310", "pl_200", "ckad", "snowpro", "aws_devops_pro"):
+            self.assertIn(cid, found)
+
+
+class LifecycleTests(unittest.TestCase):
+    def test_transitions(self):
+        from app.intel.lifecycle import next_state
+        self.assertEqual(next_state(None, "extracted"), "normalized")
+        self.assertEqual(next_state("normalized", "classified"), "classified")
+        self.assertEqual(next_state("classified", "seen_again"), "active")
+        self.assertEqual(next_state("active", "rebuilt"), "updated")  # JD changed: needs a new classification
+        self.assertEqual(next_state("updated", "classified"), "classified")
+        self.assertIsNone(next_state("normalized", "seen_again"))  # not classified yet: stays normalized
+
+    def test_history_kept_and_capped(self):
+        from datetime import datetime, timezone
+
+        from app.intel.lifecycle import HISTORY_MAX, last_time, record
+        data = {"x": 1}
+        t = datetime(2026, 11, 25, tzinfo=timezone.utc)
+        for i in range(HISTORY_MAX + 5):
+            data = record(data, "updated", f"r{i}", t)
+        data = record(data, "classified", "agent03", t)
+        self.assertEqual(len(data["lifecycle"]), HISTORY_MAX)
+        self.assertEqual(data["lifecycle"][-1]["state"], "classified")
+        self.assertEqual(last_time(data, "classified"), t)
+        self.assertEqual(data["x"], 1)
+
+
+class ExtractTests(unittest.TestCase):
+    def test_nothing_invented_for_empty_job(self):
+        obj = run("", "")
+        for key in ("role_family", "seniority", "work_model", "engagement", "experience_years", "commercial",
+                    "duration", "positions_explicit"):
+            self.assertIsNone(obj[key]["value"], key)
+        self.assertEqual(obj["restrictions"], {})
+        self.assertIsNone(obj["is_tech"])
+
+    def test_mandatory_vs_preferred(self):
+        obj = run("Data Engineer", "Requirements:\n- 5+ years of experience with Spark and SQL\nNice to have\n- dbt\n- Airflow is a plus")
+        self.assertIn("spark", skill_ids(obj, "mandatory"))
+        self.assertIn("sql", skill_ids(obj, "mandatory"))
+        self.assertIn("dbt", skill_ids(obj, "preferred"))
+        self.assertIn("airflow", skill_ids(obj, "preferred"))
+        self.assertEqual(obj["role_family"]["value"], "data_engineering")
+
+    def test_total_and_skill_years(self):
+        obj = run("Developer", "Requirements:\n- 8+ years of IT experience, 3+ years of Salesforce Apex")
+        self.assertEqual(obj["experience_years"]["value"]["min"], 8)
+        self.assertEqual(obj["skill_experience"]["sf_apex"]["min"], 3)
+
+    def test_years_right_before_a_skill(self):
+        obj = run("Salesforce Developer", "Requirements:\n- 5 years Apex and LWC")
+        self.assertEqual(obj["skill_experience"]["sf_apex"]["min"], 5)
+        self.assertIsNone(obj["experience_years"]["value"])  # not a total
+
+    def test_years_cover_every_skill_in_the_clause(self):
+        obj = run("ServiceNow Developer", "Requirements:\n- 7+ years of IT experience, 4+ years of ServiceNow Discovery and Service Mapping")
+        self.assertEqual(obj["experience_years"]["value"]["min"], 7)
+        for sid in ("sn_discovery", "sn_service_mapping"):
+            self.assertEqual(obj["skill_experience"][sid]["min"], 4, sid)
+
+    def test_years_stop_at_sentence_end(self):
+        obj = run("Developer", "Requirements:\n- 3 years of Java experience. Kubernetes is used by the team")
+        self.assertEqual(obj["skill_experience"]["java"]["min"], 3)
+        self.assertNotIn("kubernetes", obj["skill_experience"])
+
+    def test_certification_level_from_section(self):
+        obj = run("Salesforce Developer", "Requirements:\n- Apex\nPreferred:\n- Platform Developer II")
+        self.assertEqual(obj["certifications"][0]["level"], "preferred")
+        obj = run("ServiceNow Admin", "Requirements:\n- ServiceNow CSA certification")
+        self.assertEqual(obj["certifications"][0]["level"], "mandatory")
+
+    def test_us_only_restrictions(self):
+        obj = run("Java Developer", "Remote (US only). Must be a US citizen with active Secret clearance. W2 only, no C2C. No agencies.")
+        r = obj["restrictions"]
+        for key in ("us_citizenship", "security_clearance", "w2_only", "no_c2c", "no_agencies"):
+            self.assertIn(key, r)
+            self.assertTrue(r[key]["evidence"])
+        self.assertIn("only:US", [c["value"] for c in obj["eligible_countries"]])
+
+    def test_no_restriction_is_unknown_not_false(self):
+        obj = run("Python Developer", "Build services in Python.")
+        self.assertEqual(obj["restrictions"], {})  # absence is not recorded as "no restriction"
+
+    def test_india_and_anywhere(self):
+        obj = run("Salesforce Developer", "Remote anywhere, including India. Independent contractors welcome.")
+        values = [c["value"] for c in obj["eligible_countries"]]
+        self.assertIn("anywhere", values)
+        self.assertIn("india", values)
+        self.assertEqual(obj["engagement"]["value"], "freelance")
+
+    def test_api_fields_win_over_rules(self):
+        obj = run("Engineer", "This is a contract role, fully remote.", workplace_type="hybrid", job_type="full_time")
+        self.assertEqual(obj["work_model"], {"value": "hybrid", "source": "api", "evidence": "hybrid"})
+        self.assertEqual(obj["engagement"]["value"], "permanent")
+        self.assertEqual(obj["engagement"]["source"], "api")
+
+    def test_work_model_from_location_tags_and_board(self):
+        self.assertEqual(run("Engineer", "", location_raw="Bangalore (Hybrid)")["work_model"]["value"], "hybrid")
+        wm = run("Engineer", "", location_raw="Remote - US")["work_model"]
+        self.assertEqual((wm["value"], wm["source"], wm["evidence"]), ("remote", "api", "Remote - US"))
+        self.assertEqual(run("Engineer", "", tags="On-site, Full-time")["work_model"]["value"], "onsite")
+        self.assertEqual(run("Engineer", "Build APIs.", source="remoteok")["work_model"]["value"], "remote")
+        self.assertIsNone(run("Engineer", "Build APIs.", location_raw="Austin, TX")["work_model"]["value"])  # silent: unknown
+
+    def test_hybrid_cloud_is_not_hybrid_work(self):
+        self.assertIsNone(run("Cloud Engineer", "Design hybrid cloud solutions on AWS and Azure.")["work_model"]["value"])
+        self.assertEqual(run("Engineer", "You will be 3 days a week in the office.")["work_model"]["value"], "hybrid")
+        self.assertEqual(run("Engineer", "We are happy for you to work remotely.")["work_model"]["value"], "remote")
+
+    def test_engagement_from_employment_type_and_tags(self):
+        for et, want in (("FULL_TIME", "permanent"), ("Regular", "permanent"), ("Temporary", "contract"),
+                         ("Contractor", "contract"), ("Part-Time", "part_time"), ("Internship", "internship")):
+            eng = run("Engineer", "", employment_type=et)["engagement"]
+            self.assertEqual((eng["value"], eng["source"]), (want, "api"), et)
+        self.assertEqual(run("Engineer", "", tags="contract, remote")["engagement"]["value"], "contract")
+        self.assertEqual(run("Engineer", "Duration: 6 months")["engagement"]["value"], "contract")
+
+    def test_seniority_more_sources(self):
+        self.assertEqual(run("Software Engineer 2")["seniority"]["value"], "mid")
+        self.assertEqual(run("Data Analyst 3")["seniority"]["value"], "senior")
+        self.assertEqual(run("Engineer", "", tags="Senior, Remote")["seniority"]["value"], "senior")
+        self.assertEqual(run("Engineer", "This is a mid-level position on the payments team.")["seniority"]["value"], "mid")
+        self.assertEqual(run("Engineer", "Open to new grads.")["seniority"]["value"], "junior")
+        self.assertIsNone(run("Engineer", "You will present to senior-level executives.")["seniority"]["value"])
+
+    def test_contract_to_hire_and_duration(self):
+        obj = run("QA Engineer", "12 month contract-to-hire. Duration: 12 months")
+        self.assertEqual(obj["engagement"]["value"], "contract_to_hire")
+        self.assertEqual(obj["duration"]["value"], {"value": 12, "unit": "month"})
+        self.assertEqual(obj["role_family"]["value"], "qa_testing")
+
+    def test_rate(self):
+        obj = run("Developer", "Pay: $65 - $75 per hour on C2C")
+        self.assertEqual(obj["commercial"]["value"], {"min": 65.0, "max": 75.0, "currency": "USD", "period": "hour"})
+        self.assertIn("c2c_accepted", obj["contracting_open"])
+
+    def test_positions_explicit_vs_unknown(self):
+        self.assertEqual(run("Dev", "We are hiring 4 Java developers.")["positions_explicit"]["value"], 4)
+        obj = run("Dev", "Multiple openings available.")
+        self.assertIsNone(obj["positions_explicit"]["value"])
+        self.assertEqual(obj["positions_hint"]["value"], "multiple")
+
+    def test_non_tech(self):
+        obj = run("Registered Nurse", "Full-time, on-site.")
+        self.assertEqual(obj["role_family"]["value"], "non_tech")
+        self.assertFalse(obj["is_tech"])
+
+    def test_non_tech_wins_over_tech_words(self):
+        for title in ("Cloud Sales Manager", "Technical Recruiter", "Account Executive, Data Platform"):
+            self.assertEqual(run(title)["role_family"]["value"], "non_tech", title)
+        self.assertEqual(run("Salesforce Developer")["role_family"]["value"], "salesforce")
+
+    def test_role_family_table(self):
+        from app.intel.rules import role_family
+        cases = {
+            "Senior Technical Lead": "tech_other", "Member of Technical Staff": "tech_other",
+            "Mechanical Engineer": "other_engineering", "Device Driver Engineer": "software_engineering",
+            "Marketing Cloud Developer": "salesforce", "Delivery Manager": "project_delivery",
+            "Desktop Support Technician": "it_support_infra", "HVAC Technician": "non_tech",
+            "Network Engineer": "it_support_infra", "IT Recruiter": "non_tech", "Workday HCM Analyst": "enterprise_apps",
+            "Guidewire Developer": "enterprise_apps", "Applied Scientist": "data_science_ai",
+            "Scientist, Chemistry": None, "Senior Consultant": None, "Operations Manager": "non_tech",
+        }
+        for title, fam in cases.items():
+            self.assertEqual(role_family(title, [], [])[0], fam, title)
+
+    def test_titles_from_real_unknown_list(self):
+        from app.intel.rules import role_family
+        cases = {  # from unknown_titles.csv (25 Nov), HCLTech / Wipro / Citi / EY / Bjak ...
+            "Track Lead - Network LAN/WAN": "it_support_infra", "Tower Lead - Oracle Administration,PostgreSQL,MYSQL, MS SQL": "it_support_infra",
+            "Development Lead - Advanced RPA": "software_engineering", "Zscaler - L4": "security",
+            "MOVEit Automation & Transfer Specialist": "it_support_infra", "ADMINISTRATOR L2": "it_support_infra",
+            "Applications Development - Vice President": "software_engineering", "Chief Technology Officer": "tech_other",
+            "Head of Firmware": "software_engineering", "IT Compliance Manager - Privacy": "security",
+            "Data Center Technician - Kenilworth, NJ": "it_support_infra", "Commerce digital Consultant Shopify": "enterprise_apps",
+            "Chief of Staff": "non_tech", "Business Unit Head - Stock Trading App": "non_tech", "KYC Operations Analyst 2": "non_tech",
+            "Senior Consultant - Business Consulting Risk - FS - CNS - RISK - PROCESS & CONTROLS - Mumbai": "non_tech",
+            "Diploma Child Care Educator | BFS Kiama Downs Early Learning": "non_tech", "Analyst (Non-Voice)": "non_tech",
+            "Dispatcher": "non_tech", "Senior Relationship Manager (VP) - Corporate Banking": "non_tech",
+            "SAP Finance Consultant": "sap", "Oracle Account Executive": "non_tech", "Technical Support Specialist": "tech_other",
+            "Consultant": None, "Research Scientist": None,
+        }
+        for title, fam in cases.items():
+            self.assertEqual(role_family(title, [], [])[0], fam, title)
+
+    def test_product_titles_with_ai_domain(self):
+        from app.intel.rules import role_family
+        for title in ("Product Manager AI Stockbroking", "Product Owner Technical AI Finance", "Product Lead AI Neobank"):
+            self.assertEqual(role_family(title, [], [])[0], "product_design", title)
+        self.assertEqual(role_family("Product Engineer", [], [])[0], "software_engineering")
+        self.assertEqual(role_family("Salesforce Product Owner", [], [])[0], "salesforce")
+        self.assertEqual(role_family("AI Engineer", [], [])[0], "data_science_ai")
+
+    def test_role_names_are_not_seniority(self):
+        from app.intel.rules import seniority_from_title
+        for title in ("Product Manager", "Project Manager", "Product Lead", "Tech Lead", "Technical Lead"):
+            self.assertIsNone(seniority_from_title(title), title)
+        self.assertEqual(seniority_from_title("Senior Product Manager"), "senior")
+        self.assertEqual(seniority_from_title("Engineering Manager"), "manager")
+        self.assertEqual(seniority_from_title("Manager, Data Platform"), "manager")
+        self.assertEqual(seniority_from_title("Team Lead - Support"), None)
+        self.assertEqual(seniority_from_title("Lead Data Engineer"), "lead")
+
+    def test_more_non_tech_from_gaps(self):
+        from app.intel.rules import role_family
+        for title in ("Independent Optometrist", "Fulfillment Associate", "Performance Marketer", "Bar staff", "Meat Cutter"):
+            self.assertEqual(role_family(title, [], [])[0], "non_tech", title)
+        self.assertEqual(role_family("SME - Wireless Networking", [], [])[0], "it_support_infra")
+        self.assertEqual(role_family("SeniorEngineer - Microsoft Windows/Servers", [], [])[0], "it_support_infra")
+
+    def test_generic_tech_title_takes_skills(self):
+        obj = run("Senior Technical Lead", "Requirements:\n- Java, Spring Boot and microservices")
+        self.assertEqual(obj["role_family"]["value"], "software_engineering")
+        obj = run("Senior Technical Lead", "Requirements:\n- SAP ABAP on S/4HANA")
+        self.assertEqual(obj["role_family"]["value"], "sap")
+        obj = run("Developer", "Requirements:\n- Salesforce Apex and LWC")
+        self.assertEqual(obj["role_family"]["value"], "salesforce")
+        self.assertIn("skills:", obj["role_family"]["evidence"])
+
+    def test_any_title_with_platform_skills(self):
+        obj = run("Senior Consultant", "Requirements:\n- ServiceNow ITSM implementation")
+        self.assertEqual(obj["role_family"]["value"], "servicenow")
+        self.assertTrue(obj["is_tech"])
+
+    def test_generic_title_uses_skills(self):
+        obj = run("Senior Consultant", "Requirements:\n- SAP S/4HANA FICO configuration\n- SAP BTP")
+        self.assertEqual(obj["role_family"]["value"], "sap")
+        self.assertEqual(obj["seniority"]["value"], "senior")
+
+    def test_every_filled_rule_field_has_evidence(self):
+        obj = run("Senior ServiceNow Developer", "6 month contract. $70/hr. Hiring 2 developers. Remote.\nRequirements:\n- 5 years ITSM")
+        for key in ("role_family", "seniority", "engagement", "commercial", "duration", "positions_explicit", "work_model", "experience_years"):
+            f = obj[key]
+            if f["value"] is not None and f["source"] == "rule":
+                self.assertTrue(f["evidence"], key)
+
+
+if __name__ == "__main__":
+    unittest.main()
