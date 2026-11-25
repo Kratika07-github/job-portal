@@ -8,7 +8,7 @@ import sqlalchemy as sa
 from alembic import op
 
 revision = "0043_personio_teamtailor"
-down_revision = "0042_hnhiring_source"
+down_revision = "0043_password_resets"
 branch_labels = None
 depends_on = None
 

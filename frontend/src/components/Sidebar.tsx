@@ -41,16 +41,16 @@ export default function Sidebar({ user, onSignOut }: { user: User; onSignOut: ()
           </svg>
           Targets
         </NavLink>
-        <NavLink to="/sources" className={linkClass}>
-          <svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-            <ellipse cx="12" cy="5" rx="8" ry="3" /><path d="M4 5v6c0 1.7 3.6 3 8 3s8-1.3 8-3V5" /><path d="M4 11v6c0 1.7 3.6 3 8 3s8-1.3 8-3v-6" />
-          </svg>
-          Sources
-        </NavLink>
       </div>
       {user.is_admin ? (
         <div className="flex flex-col gap-1">
           <span className="px-3 pb-1 text-[11px] font-semibold uppercase tracking-wider text-muted">Admin</span>
+          <NavLink to="/sources" className={linkClass}>
+            <svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+              <ellipse cx="12" cy="5" rx="8" ry="3" /><path d="M4 5v6c0 1.7 3.6 3 8 3s8-1.3 8-3V5" /><path d="M4 11v6c0 1.7 3.6 3 8 3s8-1.3 8-3v-6" />
+            </svg>
+            Sources
+          </NavLink>
           <NavLink to="/admin/users" className={linkClass}>
             <svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
               <path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2" /><circle cx="9" cy="7" r="4" />

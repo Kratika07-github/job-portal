@@ -221,6 +221,10 @@ export const login = (email: string, password: string) => request<User>("/v1/aut
 export const signup = (email: string, password: string, name: string) =>
   request<User>("/v1/auth/signup", postJson({ email, password, name }));
 export const logout = () => request<{ ok: boolean }>("/v1/auth/logout", { method: "POST" });
+export const forgotPassword = (email: string) =>
+  request<{ ok: boolean; message: string }>("/v1/auth/forgot-password", postJson({ email }));
+export const resetPassword = (token: string, password: string) =>
+  request<{ ok: boolean; message: string }>("/v1/auth/reset-password", postJson({ token, password }));
 export const fetchAdminUsers = () => request<AdminUser[]>("/v1/admin/users");
 
 export function fetchJobs(f: JobFilters): Promise<JobList> {
