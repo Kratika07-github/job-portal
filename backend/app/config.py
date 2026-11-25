@@ -42,6 +42,15 @@ class Settings(BaseSettings):
     session_cookie_secure: bool = False  # True when the site runs on https (set it on the server)
     session_cookie_samesite: str = "lax"  # "none" when the frontend and the API are on different sites (+ secure)
 
+    # "Forgot password" emails (app/mailer.py). With no SMTP_HOST the reset link is printed in the backend log instead.
+    app_url: str = "http://localhost:5173"  # the frontend address; reset links point here
+    smtp_host: str = ""  # e.g. smtp.gmail.com
+    smtp_port: int = 587  # 587 = STARTTLS, 465 = SSL
+    smtp_user: str = ""
+    smtp_password: str = ""  # Gmail: an App Password (Google account -> Security -> App passwords), not the normal one
+    smtp_from: str = ""  # sender shown in the email; empty = smtp_user
+    reset_link_minutes: int = 30  # how long a reset link works
+
     @field_validator("database_url")
     @classmethod
     def _psycopg_driver(cls, url: str) -> str:

@@ -18,11 +18,12 @@ app.add_middleware(
 )
 
 signed_in = [Depends(auth.require_user)]  # every data route needs a signed-in user
+admin_only = [Depends(auth.require_admin)]  # sources, the Fetch action and ATS boards: admins only
 app.include_router(auth.router)
 app.include_router(jobs.router, dependencies=signed_in)
 app.include_router(stats.router, dependencies=signed_in)
-app.include_router(sources.router, dependencies=signed_in)
-app.include_router(ats.router, dependencies=signed_in)
+app.include_router(sources.router, dependencies=admin_only)
+app.include_router(ats.router, dependencies=admin_only)
 app.include_router(targets.router, dependencies=signed_in)
 app.include_router(admin.router)  # admins only (require_admin)
 
