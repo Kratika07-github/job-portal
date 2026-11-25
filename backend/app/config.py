@@ -26,12 +26,17 @@ class Settings(BaseSettings):
     scheduler_enabled: bool = True  # fetch automatically while the backend runs (see app/scheduler.py)
     schedule: str = (  # source=hours between fetches; sources not listed are only fetched by hand
         "workable=1,weworkremotely=1,workingnomads=2,hnhiring=4,remoteok=1,jobicy=1,himalayas=1,"
-        "greenhouse=1,ashby=1,smartrecruiters=1,recruitee=1,lever=2,workday=2,oracle=2,eightfold=2,jibe=2,phenom=2,successfactors=2,radancy=2,careerpage=1,sitemap=2,workable_board=1,dayforce=2,cybercoders=2,healthcaresupport=24,adeccogroup=2,judge=2,avionte=2,amazon=6,gem=2,kpmg=6,techmahindra=6,gdkn=6,haley=2,apple=2,paylocity=2,atlassian=6,collabera=1"
+        "greenhouse=1,ashby=1,smartrecruiters=1,recruitee=1,lever=2,workday=2,oracle=2,eightfold=2,jibe=2,phenom=2,successfactors=2,radancy=2,careerpage=1,sitemap=2,workable_board=1,dayforce=2,cybercoders=2,healthcaresupport=24,adeccogroup=2,judge=2,avionte=2,amazon=6,gem=2,kpmg=6,techmahindra=6,gdkn=6,haley=2,apple=2,paylocity=2,atlassian=6,collabera=1,personio=2,teamtailor=2,breezy=2,bamboohr=2,rippling=2"
     )
     jobs_keep_days: int = 7  # after every fetch, jobs posted more than N days ago are deleted (0 = keep all)
+    jobs_english_only: bool = True  # jobs written in another language are not stored (app/ingest/language.py) ...
+    english_only_sources: str = "personio,teamtailor"  # ... for these sources (comma-separated; "*" = every source)
+    events_keep_days: int = 14  # job_events (discovered / changed / sync completed) older than N days are deleted
     ats_etag_max_age_hours: int = 72  # re-download a board in full at least this often, even if unchanged (0 = never skip)
     smartrecruiters_workers: int = 4  # SmartRecruiters companies read at the same time (careers pages: keep it low)
     smartrecruiters_others_hours: int = 12  # non-target SmartRecruiters companies: read every N hours
+    feed_others_hours: int = 12  # non-target Personio/Teamtailor/Breezy/BambooHR/Rippling companies: read every N hours
+    feed_max_boards: int = 600  # at most N non-target Personio/Teamtailor boards per run (keeps the server light)
     workable_locations: str = "United States"  # jobs.workable.com search, comma-separated ("" = every country)
     workable_delay_seconds: float = 2.0  # pause between Workable search pages
     workday_max_new_per_site: int = 300  # newest N new jobs per Workday site per run (0 = no limit)

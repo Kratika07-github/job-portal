@@ -6,7 +6,7 @@ import threading
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from datetime import datetime, timedelta, timezone
 
-from sqlalchemy import func, select, update
+from sqlalchemy import delete as sql_delete, func, select, update
 from sqlalchemy.orm import Session
 
 from app.config import get_settings
@@ -15,7 +15,7 @@ from app.ats.providers import NORMALISERS as ATS_NORMALISERS
 from app.ats.providers import PROVIDERS as ATS_PROVIDERS
 from app.ingest.countries import country_of
 from app.ingest.job_types import classify as job_type_of
-from app.ats import adeccogroup, amazon, apple, atlassian, avionte, collabera, gem, gdkn, haley, paylocity, kpmg, techmahindra, careerpage, cybercoders, dayforce, healthcaresupport, judge, eightfold, jibe, oracle, phenom, radancy, recruitee, sitemap, workable_board, smartrecruiters, successfactors, workday
+from app.ats import adeccogroup, amazon, apple, atlassian, avionte, collabera, gem, gdkn, haley, paylocity, personio, teamtailor, breezy, bamboohr, rippling, kpmg, techmahindra, careerpage, cybercoders, dayforce, healthcaresupport, judge, eightfold, jibe, oracle, phenom, radancy, recruitee, sitemap, workable_board, smartrecruiters, successfactors, workday
 from app.ats.feed_boards import Blocked, BoardGone
 from app.ats.providers import BoardNotFound, fetch_board_conditional, posted_at
 from app.ingest.connectors import CONNECTORS, FetchOptions, make_session
@@ -23,16 +23,19 @@ from app.ingest.rawstore import cleanup_raw, write_raw
 from app.models import AtsBoard, Job, Source, SyncRun
 
 _sync_lock = threading.Lock()
-FEEDS = {"recruitee": recruitee, "workable_board": workable_board, "gem": gem, "haley": haley}  # one request per company lists every job
+FEEDS = {"recruitee": recruitee, "workable_board": workable_board, "gem": gem, "haley": haley,
+         "personio": personio, "teamtailor": teamtailor, "breezy": breezy}  # one request per company lists every job
+BIG_FEEDS = ("personio", "teamtailor", "breezy", "bamboohr", "rippling")  # thousands of boards (Common Crawl): see _feed_due
 SITES = {"oracle": oracle, "eightfold": eightfold, "jibe": jibe, "phenom": phenom,
          "successfactors": successfactors, "radancy": radancy, "careerpage": careerpage,
          "sitemap": sitemap, "dayforce": dayforce, "cybercoders": cybercoders,
-         "healthcaresupport": healthcaresupport, "adeccogroup": adeccogroup, "judge": judge, "avionte": avionte, "amazon": amazon, "kpmg": kpmg, "techmahindra": techmahindra, "gdkn": gdkn, "apple": apple, "paylocity": paylocity, "atlassian": atlassian, "collabera": collabera}  # careers sites read newest first, page by page
+         "healthcaresupport": healthcaresupport, "adeccogroup": adeccogroup, "judge": judge, "avionte": avionte, "amazon": amazon, "kpmg": kpmg, "techmahindra": techmahindra, "gdkn": gdkn, "apple": apple, "paylocity": paylocity, "atlassian": atlassian, "collabera": collabera,
+         "bamboohr": bamboohr, "rippling": rippling}  # careers sites read newest first, page by page
 ALL_ATS = (*ATS_PROVIDERS, "workday", "smartrecruiters", *SITES, *FEEDS)  # boards in ats_boards, fetched board by board
 INCREMENTAL = ("workday", "smartrecruiters", *SITES, *FEEDS)  # stored jobs are recognised by ID (only new ones are stored)
-REMEMBERING = ("careerpage", "sitemap", "kpmg", "techmahindra", "gdkn", "atlassian", "collabera")  # boards that keep the job IDs they decided (ats_boards.seen_ids)
+REMEMBERING = ("careerpage", "sitemap", "kpmg", "techmahindra", "gdkn", "atlassian", "collabera", "bamboohr", "rippling")  # boards that keep the job IDs they decided (ats_boards.seen_ids)
 DAY_FILTERED = (*FEEDS, "oracle", "successfactors", "radancy", "careerpage", "sitemap", "dayforce",
-                "cybercoders", "healthcaresupport", "adeccogroup", "judge", "avionte", "amazon", "kpmg", "techmahindra", "gdkn", "apple", "paylocity", "atlassian", "collabera")  # filtered by date inside the fetch (most of these dates have no time)
+                "cybercoders", "healthcaresupport", "adeccogroup", "judge", "avionte", "amazon", "kpmg", "techmahindra", "gdkn", "apple", "paylocity", "atlassian", "collabera", "bamboohr", "rippling")  # filtered by date inside the fetch (most of these dates have no time)
 
 
 SEARCH_SOURCES = ("workable",)  # site-wide searches that stop paging at jobs already stored
@@ -52,18 +55,21 @@ def is_sync_running() -> bool:
     return _sync_lock.locked()
 
 
-def _upsert_jobs(db: Session, source: str, rows: list[dict], now: datetime) -> tuple[int, int]:
-    """Insert new jobs, update existing ones (matched on source + source_job_id)."""
+def _upsert_jobs(db: Session, source: str, rows: list[dict], now: datetime,
+                 run_id: int | None = None) -> tuple[int, int, int]:
+    """
+    Insert new jobs, update existing ones (matched on source + source_job_id), and write the events:
+    job.discovered for new jobs, job.changed for stored jobs that came back different.
+    Returns (new, updated, changed).
+    """
+    from app.ingest import events
+
     if not rows:
-        return 0, 0
+        return 0, 0, 0
 
     ids = [r["source_job_id"] for r in rows]
-    existing: set[str] = set()
-    for i in range(0, len(ids), 500):
-        chunk = ids[i : i + 500]
-        existing.update(
-            db.scalars(select(Job.source_job_id).where(Job.source == source, Job.source_job_id.in_(chunk))).all()
-        )
+    before = events.snapshot(db, source, ids)  # stored values, to see what changed
+    existing: set[str] = set(before)
 
     dialect = db.get_bind().dialect.name
     if dialect == "postgresql":
@@ -85,16 +91,40 @@ def _upsert_jobs(db: Session, source: str, rows: list[dict], now: datetime) -> t
         db.execute(stmt)
 
     new = sum(1 for r in rows if r["source_job_id"] not in existing)
-    return new, len(rows) - new
+    found = [events.discovered(source, r, run_id) for r in rows if r["source_job_id"] not in existing]
+    edits = []
+    for r in rows:
+        if r["source_job_id"] in existing:
+            diff = events.changes(before[r["source_job_id"]], r)
+            if diff:
+                edits.append(events.changed(source, r, diff, run_id))
+    if found or edits:
+        try:
+            ids_of = events.job_ids(db, source, [e["source_job_id"] for e in found + edits])
+        except Exception:
+            ids_of = {}
+        events.write_safely(db, found + edits, ids_of)
+    return new, len(rows) - new, len(edits)
 
 
 def _known_ids(db: Session, provider: str) -> dict[str, set[str]]:
     """slug -> IDs of the jobs already stored for this provider (source_job_id is 'slug:ID')."""
+    from app.models import SkippedJob
+
     known: dict[str, set[str]] = {}
     for (sid,) in db.execute(select(Job.source_job_id).where(Job.source == provider)).all():
         slug, _, key = sid.partition(":")
         if key:
             known.setdefault(slug, set()).add(key)
+    try:  # jobs left out by the English-only filter count as known: their pages are not opened again
+        with db.begin_nested():
+            skipped = db.execute(select(SkippedJob.source_job_id).where(SkippedJob.source == provider)).all()
+        for (sid,) in skipped:
+            slug, _, key = sid.partition(":")
+            if key:
+                known.setdefault(slug, set()).add(key)
+    except Exception:
+        pass
     return known
 
 
@@ -115,6 +145,32 @@ def _smartrecruiters_due(db: Session, boards: list, opts: FetchOptions, log) -> 
     log(f"[smartrecruiters] {len(due)} of {len(boards)} boards due: {n_targets} target companies (every run), "
         f"{len(due) - n_targets} others (every {opts.smartrecruiters_others_hours} hours)")
     return due
+
+
+def _feed_due(db: Session, provider: str, boards: list, opts: FetchOptions, log) -> list:
+    """
+    Personio/Teamtailor/Breezy/BambooHR/Rippling have thousands of boards (most found through Common Crawl). To keep each run light:
+    boards of target companies every run; the others only when last fetched FEED_OTHERS_HOURS ago or more
+    (default 12), and at most FEED_MAX_BOARDS of them per run (least recently fetched first, so all take turns).
+    """
+    from app.models import TargetCompany
+
+    targets = {s.lower() for (s,) in db.execute(
+        select(TargetCompany.ats_slug).where(TargetCompany.ats_provider == provider,
+                                             TargetCompany.ats_slug.is_not(None))).all()}
+    wait = timedelta(hours=max(0, opts.feed_others_hours))
+    now = datetime.now(timezone.utc)
+    mine = [b for b in boards if b.slug.lower() in targets]
+    others = [b for b in boards if b.slug.lower() not in targets
+              and (not b.last_synced_at or now - b.last_synced_at >= wait)]
+    waiting = 0
+    if opts.feed_max_boards > 0 and len(others) > opts.feed_max_boards:
+        waiting = len(others) - opts.feed_max_boards
+        others = others[:opts.feed_max_boards]  # boards come least recently fetched first
+    log(f"[{provider}] {len(mine) + len(others)} of {len(boards)} boards due: {len(mine)} target companies "
+        f"(every run), {len(others)} others (every {opts.feed_others_hours} hours"
+        + (f", {waiting} wait for the next run)" if waiting else ")"))
+    return mine + others
 
 
 def _fetch_ats(db: Session, provider: str, opts: FetchOptions, log,
@@ -149,9 +205,11 @@ def _fetch_ats(db: Session, provider: str, opts: FetchOptions, log,
         except smartrecruiters.RobotsDisallowed as exc:
             log(f"[{provider}] {exc}: nothing fetched this run")
             return [], 0, [], []
+    if provider in BIG_FEEDS and boards:
+        boards = _feed_due(db, provider, boards, opts, log)
     if not boards:
         log(f"[{provider}] no verified boards yet (run: python -m app.ats.import_seeds or python -m app.ats.discover)"
-            if provider != "smartrecruiters" else f"[{provider}] no boards due this run")
+            if provider not in ("smartrecruiters", *BIG_FEEDS) else f"[{provider}] no boards due this run")
         return [], 0, [], []
 
     local = threading.local()
@@ -364,6 +422,16 @@ def _normalise_ats(provider: str):
             row = gem.norm_gem(job, board.get("company") or "", board.get("slug") or "")
         elif provider == "haley":
             row = haley.norm_haley(job, board.get("company") or "", board.get("slug") or "")
+        elif provider == "personio":
+            row = personio.norm_personio(job, board.get("company") or "", board.get("slug") or "")
+        elif provider == "teamtailor":
+            row = teamtailor.norm_teamtailor(job, board.get("company") or "", board.get("slug") or "")
+        elif provider == "breezy":
+            row = breezy.norm_breezy(job, board.get("company") or "", board.get("slug") or "")
+        elif provider == "bamboohr":
+            row = bamboohr.norm_bamboohr(job, board.get("company") or "", board.get("slug") or "")
+        elif provider == "rippling":
+            row = rippling.norm_rippling(job, board.get("company") or "", board.get("slug") or "")
         elif provider == "workable_board":
             row = workable_board.norm_workable_board(job, board.get("company") or "", board.get("slug") or "")
         elif provider == "recruitee":
@@ -375,6 +443,46 @@ def _normalise_ats(provider: str):
         return row
 
     return normalise
+
+
+def _english_only(db: Session, name: str, rows: dict[str, dict], log) -> dict[str, dict]:
+    """Drop the jobs not written in English (app/ingest/language.py) and remember them in skipped_jobs."""
+    from app.ingest.language import detect
+    from app.models import SkippedJob
+
+    kept: dict[str, dict] = {}
+    skipped: list[dict] = []
+    langs: dict[str, int] = {}
+    for key, row in rows.items():
+        lang = detect(row.get("title"), row.get("description"))
+        if lang in ("en", None):
+            kept[key] = row
+        else:
+            langs[lang] = langs.get(lang, 0) + 1
+            skipped.append({"source": name, "source_job_id": row["source_job_id"], "reason": f"language:{lang}",
+                            "created_at": datetime.now(timezone.utc)})
+    if skipped:
+        top = ", ".join(f"{k} {v}" for k, v in sorted(langs.items(), key=lambda kv: -kv[1])[:5])
+        log(f"[{name}] skipped {len(skipped)} jobs not in English ({top})")
+        try:
+            with db.begin_nested():
+                dialect = db.get_bind().dialect.name
+                if dialect == "postgresql":
+                    from sqlalchemy.dialects.postgresql import insert
+                else:
+                    from sqlalchemy.dialects.sqlite import insert
+                for i in range(0, len(skipped), 500):
+                    db.execute(insert(SkippedJob).values(skipped[i:i + 500])
+                               .on_conflict_do_nothing(index_elements=["source", "source_job_id"]))
+        except Exception as exc:
+            log(f"[{name}] skipped jobs not remembered: {exc.__class__.__name__}")
+    return kept
+
+
+def _sync_event(db: Session, name: str, run: SyncRun, log) -> None:
+    from app.ingest import events
+
+    events.write_safely(db, [events.sync_completed(name, run)], log=log)
 
 
 def _sync_one(db: Session, name: str, opts: FetchOptions, log) -> SyncRun:
@@ -431,6 +539,9 @@ def _sync_one(db: Session, name: str, opts: FetchOptions, log) -> SyncRun:
             rows[key] = row  # de-duplicate within this run
         if cutoff is not None:
             log(f"[{name}] kept {len(rows)} jobs posted in the last {opts.ats_posted_within_days} days, skipped {too_old} older")
+        english_only = {s.strip() for s in (settings.english_only_sources or "").split(",") if s.strip()}
+        if settings.jobs_english_only and rows and (name in english_only or "*" in english_only):
+            rows = _english_only(db, name, rows, log)
 
         if is_ats:
             raw = {}
@@ -443,7 +554,7 @@ def _sync_one(db: Session, name: str, opts: FetchOptions, log) -> SyncRun:
         if not settings.store_job_raw:  # the raw files above keep it for a few days; the database does not
             for row in rows.values():
                 row["raw"] = None
-        new, updated = _upsert_jobs(db, name, list(rows.values()), now)
+        new, updated, changed = _upsert_jobs(db, name, list(rows.values()), now, run_id=run.id)
         if is_ats and seen_again:  # stored jobs still listed: mark them as still open
             for i in range(0, len(seen_again), 1000):
                 db.execute(
@@ -471,8 +582,10 @@ def _sync_one(db: Session, name: str, opts: FetchOptions, log) -> SyncRun:
         source.last_job_count = len(rows)
         source.last_error = None
         source.failure_count = 0
+        run._changed = changed
+        _sync_event(db, name, run, log)
         db.commit()
-        log(f"[{name}] {len(rows)} jobs ({new} new, {updated} updated)")
+        log(f"[{name}] {len(rows)} jobs ({new} new, {updated} updated" + (f", {changed} changed)" if changed else ")"))
     except Exception as exc:
         db.rollback()
         run = db.merge(run)
@@ -484,6 +597,7 @@ def _sync_one(db: Session, name: str, opts: FetchOptions, log) -> SyncRun:
         source.status = "failed"
         source.last_error = message
         source.failure_count = (source.failure_count or 0) + 1
+        _sync_event(db, name, run, log)
         db.commit()
         log(f"[{name}] FAILED: {message}")
     return run
@@ -511,6 +625,8 @@ def run_sync(source_names: list[str] | None = None, log=print, overrides: dict |
             ats_etag_max_age_hours=settings.ats_etag_max_age_hours,
             smartrecruiters_workers=settings.smartrecruiters_workers,
             smartrecruiters_others_hours=settings.smartrecruiters_others_hours,
+            feed_others_hours=settings.feed_others_hours,
+            feed_max_boards=settings.feed_max_boards,
             workable_locations=settings.workable_locations,
             workable_delay_seconds=settings.workable_delay_seconds,
         )
@@ -521,11 +637,16 @@ def run_sync(source_names: list[str] | None = None, log=print, overrides: dict |
         with SessionLocal() as db:
             if source_names is None:
                 source_names = list(
-                    db.scalars(select(Source.name).where(Source.enabled.is_(True)).order_by(Source.id)).all()
+                    db.scalars(select(Source.name).where(Source.enabled.is_(True), Source.access_status == "approved")
+                               .order_by(Source.id)).all()
                 )
+            access = dict(db.execute(select(Source.name, Source.access_status)).all())
             for name in source_names:
                 if name not in CONNECTORS and name not in ALL_ATS:
                     log(f"[{name}] unknown source, skipped")
+                    continue
+                if (access.get(name) or "approved") != "approved":  # paused / blocked in the Source Registry
+                    log(f"[{name}] {access.get(name)} in the Source Registry, skipped")
                     continue
                 run = _sync_one(db, name, opts, log)
                 results.append(
@@ -541,6 +662,24 @@ def run_sync(source_names: list[str] | None = None, log=print, overrides: dict |
                 except Exception as exc:
                     db.rollback()
                     log(f"[cleanup] failed: {exc}")
+            try:  # jobs left out by the English-only filter: remembered for SKIPPED_KEEP_DAYS
+                from app.ingest.language import SKIPPED_KEEP_DAYS
+                from app.models import SkippedJob
+
+                db.execute(sql_delete(SkippedJob).where(
+                    SkippedJob.created_at < datetime.now(timezone.utc) - timedelta(days=SKIPPED_KEEP_DAYS)),
+                    execution_options={"synchronize_session": False})
+                db.commit()
+            except Exception as exc:
+                db.rollback()
+                log(f"[skipped jobs] cleanup failed: {exc}")
+            try:  # events are kept longer than jobs (EVENTS_KEEP_DAYS, default 14)
+                from app.ingest.events import delete_old_events
+
+                delete_old_events(db, settings.events_keep_days, log=log)
+            except Exception as exc:
+                db.rollback()
+                log(f"[events] cleanup failed: {exc}")
             try:  # keep the target companies' job counts current
                 from app.targets.match import refresh_targets
 

@@ -1,6 +1,6 @@
 import { useQuery } from "@tanstack/react-query";
 
-import { fetchAtsBoards, fetchAtsSummary } from "../api";
+import { fetchAtsBoards, fetchAtsSummary, fetchSourceHealth, type SourceProblem } from "../api";
 import FetchButton from "../components/FetchButton";
 import { Card, ErrorBox, Loading, PageHeader, SectionTitle, SourceBadge, StatusPill } from "../components/ui";
 import { useSync } from "../hooks/useSync";
@@ -15,9 +15,43 @@ function MiniStat({ label, value }: { label: string; value: string | number }) {
   );
 }
 
+const LEVEL_STYLE: Record<SourceProblem["level"], string> = {
+  critical: "bg-[#FEF3F2] text-[#B42318] border-[#FECDCA]",
+  warning: "bg-[#FFFAEB] text-[#B54708] border-[#FEDF89]",
+  info: "bg-[#F9FAFB] text-muted border-line-soft",
+};
+
+function HealthBanner({ problems }: { problems: SourceProblem[] }) {
+  const serious = problems.filter((p) => p.level !== "info");
+  if (!serious.length) return null;
+  const critical = serious.some((p) => p.level === "critical");
+  return (
+    <div
+      role="alert"
+      className={`rounded-xl border px-5 py-4 flex flex-col gap-2 ${critical ? LEVEL_STYLE.critical : LEVEL_STYLE.warning}`}
+    >
+      <div className="font-semibold text-sm">
+        {serious.length} source{serious.length === 1 ? "" : "s"} need{serious.length === 1 ? "s" : ""} attention
+      </div>
+      <ul className="m-0 pl-0 list-none flex flex-col gap-1 text-sm">
+        {serious.map((p) => (
+          <li key={`${p.source}-${p.kind}`} className="flex gap-2 items-baseline">
+            <span className="text-xs font-semibold uppercase tracking-wide shrink-0">{p.level === "critical" ? "Critical" : "Warning"}</span>
+            <span>
+              <span className="font-semibold">{p.display_name}</span> · {p.message}
+              {p.since ? <span className="opacity-75"> (last OK {formatDateTime(p.since)})</span> : null}
+            </span>
+          </li>
+        ))}
+      </ul>
+    </div>
+  );
+}
+
 export default function Sources() {
   const { sources, running, start, startError } = useSync();
   const atsSummary = useQuery({ queryKey: ["ats-summary"], queryFn: fetchAtsSummary });
+  const health = useQuery({ queryKey: ["source-health"], queryFn: fetchSourceHealth, refetchInterval: 60_000 });
   const atsBoards = useQuery({ queryKey: ["ats-boards"], queryFn: fetchAtsBoards });
   const s = atsSummary.data;
 
@@ -33,6 +67,7 @@ export default function Sources() {
         action={<FetchButton running={running} onClick={start} />}
       />
       {startError ? <ErrorBox error={startError} /> : null}
+      {health.data ? <HealthBanner problems={health.data.problems} /> : null}
       {sources.isError ? <ErrorBox error={sources.error} /> : null}
       {sources.isLoading ? <Loading /> : null}
 
@@ -55,7 +90,19 @@ export default function Sources() {
                 {sources.data.sources.map((src) => (
                   <tr key={src.name} className="border-t border-line-soft align-top">
                     <td className="px-5 py-3.5">
-                      <div className="font-semibold">{src.display_name}</div>
+                      <div className="font-semibold flex items-center gap-2 flex-wrap">
+                        {src.display_name}
+                        {src.access_status !== "approved" ? (
+                          <span className={`text-[11px] font-semibold uppercase tracking-wide rounded-full border px-2 py-0.5 ${LEVEL_STYLE.info}`}>
+                            {src.access_status}
+                          </span>
+                        ) : null}
+                        {src.priority === "high" ? (
+                          <span className="text-[11px] font-semibold uppercase tracking-wide rounded-full bg-[#EEF4FF] text-[#2A3E7A] px-2 py-0.5">
+                            high priority
+                          </span>
+                        ) : null}
+                      </div>
                       <div className="text-xs text-muted break-all">{src.base_url}</div>
                     </td>
                     <td className="px-3 py-3.5 text-body">{src.access_method}</td>
@@ -131,6 +178,11 @@ export default function Sources() {
             <MiniStat label="Atlassian" value={s.live_by_provider.atlassian ?? 0} />
             <MiniStat label="Collabera" value={s.live_by_provider.collabera ?? 0} />
             <MiniStat label="Recruitee" value={s.live_by_provider.recruitee ?? 0} />
+            <MiniStat label="Personio" value={s.live_by_provider.personio ?? 0} />
+            <MiniStat label="Teamtailor" value={s.live_by_provider.teamtailor ?? 0} />
+            <MiniStat label="Breezy HR" value={s.live_by_provider.breezy ?? 0} />
+            <MiniStat label="BambooHR" value={s.live_by_provider.bamboohr ?? 0} />
+            <MiniStat label="Rippling" value={s.live_by_provider.rippling ?? 0} />
             <MiniStat label="Open jobs on live boards" value={s.live_open_jobs.toLocaleString()} />
             <MiniStat label="Seed boards checked" value={s.seed_boards_checked} />
             <MiniStat label="Empty / not found" value={(s.boards_by_status.empty ?? 0) + (s.boards_by_status.not_found ?? 0)} />

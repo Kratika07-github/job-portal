@@ -1,5 +1,5 @@
 """
-Find Recruitee companies and register them as boards.
+Find Recruitee, Personio, Teamtailor, Breezy HR, BambooHR and Rippling companies and register them as boards.
 (Workable needs no company list: its jobs come from the jobs.workable.com search.)
 
   python -m app.ats.feed_discover recruitee --from-jobs        # subdomains from recruitee.com links in stored jobs
@@ -8,9 +8,12 @@ Find Recruitee companies and register them as boards.
   python -m app.ats.feed_discover recruitee --from-file ../data/seeds/cc_recruitee_ids.json
                                                     # collected by: python -m app.ats.commoncrawl_ids recruitee
   python -m app.ats.feed_discover recruitee --targets --dry-run   # show the subdomains that would be tried
+  python -m app.ats.feed_discover personio --from-file ../data/seeds/cc_personio_ids.json
+  python -m app.ats.feed_discover teamtailor --from-file ../data/seeds/cc_teamtailor_ids.json
+  python -m app.ats.feed_discover breezy --from-file ../data/seeds/cc_breezy_ids.json     (also bamboohr, rippling)
 
 Each try is one request. A company counts as found only when it has open jobs.
-Then fetch with: python -m app.ingest.cli recruitee
+Then fetch with: python -m app.ingest.cli recruitee   (or personio / teamtailor / breezy / bamboohr / rippling)
 """
 
 from __future__ import annotations
@@ -26,7 +29,7 @@ from pathlib import Path
 
 from sqlalchemy import or_, select
 
-from app.ats import recruitee
+from app.ats import bamboohr, breezy, personio, recruitee, rippling, teamtailor
 from app.ats.slugs import name_similarity, normalize_name, slug_candidates
 from app.config import get_settings
 from app.db import SessionLocal
@@ -42,6 +45,35 @@ PROVIDERS = {
         [re.compile(r"\b([a-z0-9][a-z0-9-]{1,62})\.recruitee\.com", re.I)],
         {"www", "api", "app", "apidocs", "docs", "support", "help", "blog", "status", "careers", "marketing",
          "static", "assets", "recruitee"},
+    ),
+    "personio": (
+        personio, "Personio", "jobs.personio.",
+        [re.compile(r"\b([a-z0-9][a-z0-9-]{0,62})\.jobs\.personio\.(?:de|com)", re.I)],
+        {"www", "api", "app", "help", "support", "status", "developer", "docs", "static", "assets", "personio"},
+    ),
+    "breezy": (
+        breezy, "Breezy HR", "breezy.hr",
+        [re.compile(r"\b([a-z0-9][a-z0-9-]{0,62})\.breezy\.hr", re.I)],
+        {"www", "api", "app", "help", "support", "status", "blog", "developer", "docs", "assets", "static", "cdn",
+         "marketing", "attract", "breezy", "go", "info", "careers"},
+    ),
+    "bamboohr": (
+        bamboohr, "BambooHR", "bamboohr.com",
+        [re.compile(r"\b([a-z0-9][a-z0-9-]{0,62})\.bamboohr\.com/(?:careers|jobs)", re.I)],
+        {"www", "api", "app", "help", "support", "status", "blog", "partners", "marketplace", "documentation",
+         "developers", "assets", "static", "cdn", "resources", "go", "info", "careers", "login", "bamboohr"},
+    ),
+    "rippling": (
+        rippling, "Rippling", "ats.rippling.com",
+        [re.compile(r"ats\.rippling\.com/(?:[a-z]{2}-[A-Z]{2}/)?([A-Za-z0-9][A-Za-z0-9_-]{0,99})", re.I)],
+        {"api", "static", "assets", "_next", "favicon.ico", "robots.txt", "sitemap.xml", "jobs", "careers",
+         "embed", "widget", "health", "login"},
+    ),
+    "teamtailor": (
+        teamtailor, "Teamtailor", "teamtailor.com",
+        [re.compile(r"\b([a-z0-9][a-z0-9-]{0,62})\.teamtailor\.com", re.I)],
+        {"www", "api", "app", "apidocs", "docs", "support", "help", "blog", "status", "marketplace", "partners",
+         "static", "assets", "cdn", "images", "media", "go", "info", "community", "academy", "teamtailor", "tt"},
     ),
 }
 
@@ -73,7 +105,7 @@ def target_slugs(name: str, website: str | None) -> list[str]:
 
 
 def main() -> int:
-    parser = argparse.ArgumentParser(description="Find Recruitee companies and register them.")
+    parser = argparse.ArgumentParser(description="Find companies on a feed ATS (Recruitee, Personio, Teamtailor, Breezy, BambooHR, Rippling) and register them.")
     parser.add_argument("provider", choices=sorted(PROVIDERS))
     parser.add_argument("--from-jobs", action="store_true")
     parser.add_argument("--targets", action="store_true")
@@ -96,9 +128,14 @@ def main() -> int:
         tries: list[tuple[str, TargetCompany | None, str]] = []
         queued: set[str] = set()
 
+        to_board = getattr(module, "board_slug", None)  # Teamtailor boards are hosts: "acme" -> "acme.teamtailor.com"
+
         def queue(slug: str, target, via: str) -> None:
             slug = slug.strip().lower()
-            if not slug or slug in skip or slug in known or slug in queued:
+            if not slug or slug in skip:
+                return
+            slug = to_board(slug) if to_board else slug
+            if not slug or slug in known or slug in queued:
                 return
             queued.add(slug)
             tries.append((slug, target, via))

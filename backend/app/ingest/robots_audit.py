@@ -137,6 +137,26 @@ def board_urls(provider: str, slug: str) -> list[tuple[str, str]]:
         from app.ats import haley
 
         return [("list", haley.feed_url(slug))]
+    if provider == "personio":
+        from app.ats import personio
+
+        return [("list", personio.feed_url(slug))]
+    if provider == "teamtailor":
+        from app.ats import teamtailor
+
+        return [("list", teamtailor.feed_url(slug))]
+    if provider == "breezy":
+        from app.ats import breezy
+
+        return [("list", breezy.feed_url(slug))]
+    if provider == "bamboohr":
+        from app.ats import bamboohr
+
+        return [("list", bamboohr.list_url(slug)), ("job", bamboohr.detail_url(slug, 1))]
+    if provider == "rippling":
+        from app.ats import rippling
+
+        return [("list", rippling.list_url(slug)), ("job", rippling.detail_url(slug, "x"))]
     if provider == "gem":
         from app.ats import gem
 

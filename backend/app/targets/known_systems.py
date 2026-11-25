@@ -148,6 +148,26 @@ def list_address(provider: str, slug: str) -> str:
         from app.ats import haley
 
         return haley.feed_url(slug)
+    if provider == "personio":
+        from app.ats import personio
+
+        return personio.feed_url(slug)
+    if provider == "teamtailor":
+        from app.ats import teamtailor
+
+        return teamtailor.feed_url(slug)
+    if provider == "breezy":
+        from app.ats import breezy
+
+        return breezy.feed_url(slug)
+    if provider == "bamboohr":
+        from app.ats import bamboohr
+
+        return bamboohr.list_url(slug)
+    if provider == "rippling":
+        from app.ats import rippling
+
+        return rippling.list_url(slug)
     if provider == "gem":
         from app.ats import gem
 
@@ -198,7 +218,7 @@ def total(session, provider: str, slug: str) -> int | None:
 
     from app.ats import oracle
 
-    from app.ats import adeccogroup, amazon, apple, atlassian, avionte, collabera, cybercoders, gdkn, gem, haley, paylocity, healthcaresupport, judge, kpmg, techmahindra
+    from app.ats import adeccogroup, amazon, apple, atlassian, avionte, collabera, cybercoders, gdkn, gem, haley, paylocity, healthcaresupport, judge, kpmg, personio, teamtailor, techmahindra, breezy, bamboohr, rippling
 
     if provider in ("greenhouse", "lever", "ashby"):
         from app.ats.providers import probe
@@ -218,7 +238,7 @@ def total(session, provider: str, slug: str) -> int | None:
         return result[0] if result else None
     from app.ats import radancy
 
-    mod = {"amazon": amazon, "apple": apple, "atlassian": atlassian, "collabera": collabera, "paylocity": paylocity, "gdkn": gdkn, "gem": gem, "haley": haley, "kpmg": kpmg, "techmahindra": techmahindra, "radancy": radancy, "adeccogroup": adeccogroup, "avionte": avionte, "judge": judge, "cybercoders": cybercoders, "healthcaresupport": healthcaresupport, "oracle": oracle, "dayforce": dayforce, "phenom": phenom, "eightfold": eightfold, "successfactors": successfactors, "workday": workday,
+    mod = {"amazon": amazon, "apple": apple, "atlassian": atlassian, "collabera": collabera, "paylocity": paylocity, "gdkn": gdkn, "gem": gem, "haley": haley, "personio": personio, "teamtailor": teamtailor, "breezy": breezy, "bamboohr": bamboohr, "rippling": rippling, "kpmg": kpmg, "techmahindra": techmahindra, "radancy": radancy, "adeccogroup": adeccogroup, "avionte": avionte, "judge": judge, "cybercoders": cybercoders, "healthcaresupport": healthcaresupport, "oracle": oracle, "dayforce": dayforce, "phenom": phenom, "eightfold": eightfold, "successfactors": successfactors, "workday": workday,
            "workable_board": workable_board}[provider]
     try:
         return mod.site_total(session, slug)

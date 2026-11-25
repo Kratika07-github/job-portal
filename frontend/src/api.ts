@@ -63,16 +63,33 @@ export type Source = {
   last_job_count: number | null;
   last_error: string | null;
   failure_count: number;
+  priority: "high" | "normal" | "low";
+  access_status: "approved" | "paused" | "blocked";
   last_new_jobs: number | null;
   schedule_hours: number | null;
   next_run_at: string | null;
+};
+
+export type SourceProblem = {
+  source: string;
+  display_name: string;
+  level: "critical" | "warning" | "info";
+  kind: string;
+  message: string;
+  since: string | null;
+};
+
+export type SourceHealth = {
+  ok: boolean;
+  counts: { critical: number; warning: number; info: number };
+  problems: SourceProblem[];
 };
 
 export type SourcesResponse = { sync_running: boolean; scheduler_on: boolean; sources: Source[] };
 
 export type AtsBoard = {
   id: number;
-  provider: "greenhouse" | "lever" | "ashby" | "workday" | "smartrecruiters" | "oracle" | "eightfold" | "jibe" | "phenom" | "successfactors" | "radancy" | "careerpage" | "sitemap" | "workable_board" | "dayforce" | "cybercoders" | "healthcaresupport" | "adeccogroup" | "judge" | "avionte" | "amazon" | "gem" | "kpmg" | "techmahindra" | "gdkn" | "haley" | "apple" | "paylocity" | "atlassian" | "collabera" | "recruitee";
+  provider: "greenhouse" | "lever" | "ashby" | "workday" | "smartrecruiters" | "oracle" | "eightfold" | "jibe" | "phenom" | "successfactors" | "radancy" | "careerpage" | "sitemap" | "workable_board" | "dayforce" | "cybercoders" | "healthcaresupport" | "adeccogroup" | "judge" | "avionte" | "amazon" | "gem" | "kpmg" | "techmahindra" | "gdkn" | "haley" | "apple" | "paylocity" | "atlassian" | "collabera" | "recruitee" | "personio" | "teamtailor" | "breezy" | "bamboohr" | "rippling";
   slug: string;
   company_name: string;
   board_name: string | null;
@@ -226,6 +243,7 @@ export const fetchJobTypes = () => request<NameCount[]>("/v1/jobs/job-types");
 export const fetchJob = (id: string | number) => request<JobDetail>(`/v1/jobs/${id}`);
 export const fetchStats = () => request<Stats>("/v1/stats");
 export const fetchSources = () => request<SourcesResponse>("/v1/sources");
+export const fetchSourceHealth = () => request<SourceHealth>("/v1/sources/health");
 export const startSync = () => request<{ started: boolean; message: string }>("/v1/sources/sync", { method: "POST" });
 export const fetchAtsSummary = () => request<AtsSummary>("/v1/ats/summary");
 export const fetchAtsBoards = () => request<AtsBoard[]>("/v1/ats/boards?status=verified&limit=100");

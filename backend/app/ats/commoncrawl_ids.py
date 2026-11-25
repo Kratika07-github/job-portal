@@ -5,6 +5,11 @@ Collect ATS company IDs from the Common Crawl URL index (a public web archive; n
   python -m app.ats.commoncrawl_ids smartrecruiters --crawls 12
   python -m app.ats.commoncrawl_ids smartrecruiters --crawl CC-MAIN-2026-39
   python -m app.ats.commoncrawl_ids recruitee
+  python -m app.ats.commoncrawl_ids personio
+  python -m app.ats.commoncrawl_ids teamtailor
+  python -m app.ats.commoncrawl_ids breezy
+  python -m app.ats.commoncrawl_ids bamboohr
+  python -m app.ats.commoncrawl_ids rippling
 
 Only the list of archived URLs is read (index.commoncrawl.org); company IDs are taken from the URL path.
 The index server is shared and strictly rate-limited, so requests go one at a time with a pause, and
@@ -37,6 +42,35 @@ ATS = {
         re.compile(r"^https?://(?:jobs|careers)\.smartrecruiters\.com/([A-Za-z0-9][A-Za-z0-9_-]{1,80})(?:[/?#]|$)"),
         {"oneclick-ui", "sr-jobs", "ui", "assets", "static", "embed", "widget", "api", "robots.txt", "sitemap.xml",
          "favicon.ico", "jobs", "careers", "company", "search", "privacy-policy", "cookie-policy"},
+    ),
+    "personio": (
+        ["*.jobs.personio.de", "*.jobs.personio.com"],
+        re.compile(r"^https?://([A-Za-z0-9][A-Za-z0-9-]{0,62})\.jobs\.personio\.(?:de|com)(?::\d+)?(?:[/?#]|$)"),
+        {"www", "api", "app", "help", "support", "status", "developer", "docs", "static", "assets", "personio"},
+    ),
+    "teamtailor": (
+        ["*.teamtailor.com"],
+        re.compile(r"^https?://([A-Za-z0-9][A-Za-z0-9-]{0,62})\.teamtailor\.com(?::\d+)?(?:[/?#]|$)"),
+        {"www", "api", "app", "apidocs", "docs", "support", "help", "blog", "status", "marketplace", "partners",
+         "static", "assets", "cdn", "images", "media", "go", "info", "community", "academy", "teamtailor", "tt"},
+    ),
+    "breezy": (
+        ["*.breezy.hr"],
+        re.compile(r"^https?://([A-Za-z0-9][A-Za-z0-9-]{0,62})\.breezy\.hr(?::\d+)?(?:[/?#]|$)"),
+        {"www", "api", "app", "help", "support", "status", "blog", "developer", "docs", "assets", "static", "cdn",
+         "marketing", "attract", "breezy", "go", "info", "careers"},
+    ),
+    "bamboohr": (
+        ["*.bamboohr.com"],
+        re.compile(r"^https?://([A-Za-z0-9][A-Za-z0-9-]{0,62})\.bamboohr\.com(?::\d+)?/(?:careers|jobs)(?:[/?#]|$)"),
+        {"www", "api", "app", "help", "support", "status", "blog", "partners", "marketplace", "documentation",
+         "developers", "assets", "static", "cdn", "resources", "go", "info", "careers", "login", "bamboohr"},
+    ),
+    "rippling": (
+        ["ats.rippling.com/*"],
+        re.compile(r"^https?://ats\.rippling\.com/(?:[a-z]{2}-[A-Z]{2}/)?([A-Za-z0-9][A-Za-z0-9_-]{0,99})(?:[/?#]|$)"),
+        {"api", "static", "assets", "_next", "favicon.ico", "robots.txt", "sitemap.xml", "jobs", "careers",
+         "embed", "widget", "health", "login"},
     ),
     "recruitee": (
         ["*.recruitee.com"],

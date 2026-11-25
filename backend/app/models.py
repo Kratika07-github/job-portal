@@ -30,6 +30,9 @@ class Source(Base):
     last_job_count: Mapped[int | None] = mapped_column(Integer)
     last_error: Mapped[str | None] = mapped_column(Text)
     failure_count: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    priority: Mapped[str] = mapped_column(String(10), nullable=False, default="normal")  # high|normal|low
+    # approved = fetched; paused = kept but not fetched (by hand or schedule); blocked = not allowed to fetch
+    access_status: Mapped[str] = mapped_column(String(20), nullable=False, default="approved")
 
 
 class SyncRun(Base):
@@ -192,3 +195,45 @@ class UserSession(Base):
     user_id: Mapped[int] = mapped_column(Integer, nullable=False, index=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=utcnow)
     expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+
+
+class JobEvent(Base):
+    """
+    Events for the next agents (outbox): job.discovered, job.changed, source.sync.completed.
+    Kept EVENTS_KEEP_DAYS days (14), longer than the jobs themselves; job_id is not a foreign key
+    because jobs are deleted after JOBS_KEEP_DAYS. idempotency_key makes a repeated write a no-op.
+    """
+
+    __tablename__ = "job_events"
+    __table_args__ = (
+        Index("ix_job_events_type_created", "event_type", "created_at"),
+        Index("ix_job_events_source_job", "source", "source_job_id"),
+    )
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    event_type: Mapped[str] = mapped_column(String(40), nullable=False)
+    source: Mapped[str] = mapped_column(String(50), nullable=False)
+    source_job_id: Mapped[str | None] = mapped_column(String(300))
+    job_id: Mapped[int | None] = mapped_column(Integer)
+    company: Mapped[str | None] = mapped_column(Text)
+    payload: Mapped[dict | None] = mapped_column(JSONType)
+    run_id: Mapped[int | None] = mapped_column(Integer, index=True)  # correlation: the fetch run (sync_runs.id)
+    idempotency_key: Mapped[str] = mapped_column(String(300), nullable=False, unique=True)
+    producer_version: Mapped[str] = mapped_column(String(40), nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=utcnow, index=True)
+
+
+class SkippedJob(Base):
+    """
+    Jobs not stored because of the English-only filter (JOBS_ENGLISH_ONLY): remembered so the next runs treat
+    them as known and do not open their pages again. Kept SKIPPED_KEEP_DAYS days (14).
+    """
+
+    __tablename__ = "skipped_jobs"
+    __table_args__ = (UniqueConstraint("source", "source_job_id", name="uq_skipped_jobs_source_job"),)
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    source: Mapped[str] = mapped_column(String(50), nullable=False)
+    source_job_id: Mapped[str] = mapped_column(String(300), nullable=False)
+    reason: Mapped[str] = mapped_column(String(40), nullable=False)  # e.g. "language:de"
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=utcnow, index=True)

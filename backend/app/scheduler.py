@@ -35,7 +35,7 @@ from sqlalchemy.orm import Session
 DEFAULT_SCHEDULE = (
     "workable=1,weworkremotely=1,workingnomads=2,hnhiring=4,remoteok=1,jobicy=1,himalayas=1,"
     "greenhouse=1,ashby=1,smartrecruiters=1,recruitee=1,"
-    "lever=2,workday=2,oracle=2,eightfold=2,jibe=2,phenom=2,successfactors=2,radancy=2,careerpage=1,sitemap=2,workable_board=1,dayforce=2,cybercoders=2,healthcaresupport=24,adeccogroup=2,judge=2,avionte=2,amazon=6,gem=2,kpmg=6,techmahindra=6,gdkn=6,haley=2,apple=2,paylocity=2,atlassian=6,collabera=1"
+    "lever=2,workday=2,oracle=2,eightfold=2,jibe=2,phenom=2,successfactors=2,radancy=2,careerpage=1,sitemap=2,workable_board=1,dayforce=2,cybercoders=2,healthcaresupport=24,adeccogroup=2,judge=2,avionte=2,amazon=6,gem=2,kpmg=6,techmahindra=6,gdkn=6,haley=2,apple=2,paylocity=2,atlassian=6,collabera=1,personio=2,teamtailor=2,breezy=2,bamboohr=2,rippling=2"
 )
 CHECK_SECONDS = 60
 STUCK_CHECK_SECONDS = 3600  # once an hour: mark runs stuck in "running" for 3+ hours as interrupted
@@ -89,7 +89,8 @@ def plan(db: Session, schedule: dict[str, float], now: datetime | None = None,
     from app.models import Source, SyncRun
 
     now = now or _now()
-    enabled = {n for (n,) in db.execute(select(Source.name).where(Source.enabled.is_(True))).all()}
+    enabled = {n for (n,) in db.execute(select(Source.name).where(Source.enabled.is_(True),
+                                                                  Source.access_status == "approved")).all()}
     rows = []
     for name, hours in schedule.items():
         runs = db.execute(

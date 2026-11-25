@@ -38,6 +38,8 @@ class FetchOptions:
     ats_etag_max_age_hours: int = 72  # 0 = always download in full
     smartrecruiters_workers: int = 4
     smartrecruiters_others_hours: int = 12
+    feed_others_hours: int = 12  # Personio/Teamtailor boards of non-target companies: read every N hours
+    feed_max_boards: int = 600  # ... and at most N of them per run (0 = no limit)
     workable_locations: str = "United States"  # comma-separated; "" = every country
     workable_delay_seconds: float = 2.0  # pause between Workable search pages
     known_ids: set = field(default_factory=set)  # source_job_ids already stored (set by the sync for Workable)

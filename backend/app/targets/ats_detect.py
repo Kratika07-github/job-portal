@@ -15,7 +15,7 @@ and looks for links to known job systems (Workday, Greenhouse, Oracle, iCIMS, ..
 
 What happens with a detected system:
   workday, greenhouse, lever, ashby, smartrecruiters, recruitee, oracle, eightfold, jibe, phenom, successfactors,
-  paylocity, haley -> checked (1 request) and registered
+  paylocity, haley, personio, teamtailor, breezy, bamboohr, rippling -> checked (1 request) and registered
       as a verified board, so the next fetch brings its jobs
   workable -> nothing to register: Workable jobs already come from the jobs.workable.com search
   icims, taleo, avature, ... -> saved on the target (career_ats) and counted,
@@ -107,13 +107,16 @@ PATTERNS: list[tuple[str, re.Pattern]] = [
     ("isolved", re.compile(r"isolvedhire\.com", re.I)),
     ("pinpoint", re.compile(r"(?<![a-z0-9-])([a-z0-9-]{1,63})\.pinpointhq\.com", re.I)),
     ("teamtailor", re.compile(r"(?<![a-z0-9-])([a-z0-9-]{1,63})\.teamtailor\.com", re.I)),
+    # a Teamtailor career site on the company's own domain loads Teamtailor's assets: the page's host is the board
+    ("teamtailor", re.compile(r"teamtailor-cdn\.com", re.I)),
     ("personio", re.compile(r"(?<![a-z0-9-])([a-z0-9-]{1,63})\.jobs\.personio\.(?:de|com)", re.I)),
-    ("rippling", re.compile(r"ats\.rippling\.com/([A-Za-z0-9_-]{1,100})", re.I)),
+    ("rippling", re.compile(r"ats\.rippling\.com/(?:[a-z]{2}-[A-Z]{2}/)?([A-Za-z0-9_-]{1,100})", re.I)),
 ]
 JSONLD = re.compile(r'"@type"\s*:\s*"JobPosting"', re.I)
 # systems we can fetch today (a board is registered for them)
 FETCHABLE = ("workday", "greenhouse", "lever", "ashby", "smartrecruiters", "recruitee", "oracle", "eightfold", "jibe", "phenom",
-             "successfactors", "radancy", "icims", "paylocity", "haley")  # icims: only when its page forwards to a Jibe careers site (registered as provider "jibe")
+             "successfactors", "radancy", "icims", "paylocity", "haley", "personio", "teamtailor",
+             "breezy", "bamboohr", "rippling")  # icims: only when its page forwards to a Jibe careers site (registered as provider "jibe")
 # names in the board slot that are not companies
 BAD_REFS = {"vs-errors", "embed", "js", "api", "v1", "jobs", "careers", "search", "j", "wday", "en-us", "job", "apply", "static",
             "assets", "www", "app", "career"}
@@ -351,6 +354,13 @@ def board_ref(system: str, ref: str | None, website: str | None, page: str | Non
     The board slug for a detected reference (Eightfold also needs the company's web domain;
     a SuccessFactors board is the careers site the system was seen on, e.g. careers.wipro.com).
     """
+    if system == "teamtailor":  # "acme" -> "acme.teamtailor.com"; no ref: the career site is the page's own host
+        from app.ats import teamtailor
+
+        if ref:
+            return teamtailor.board_slug(ref)
+        host = urlparse(page if page and "://" in page else f"https://{page or ''}").netloc.lower()
+        return host if host and "teamtailor" not in host else None
     if system == "haley" and not ref:  # the job board itself (relative links): its host is the board
         host = urlparse(page if page and "://" in page else f"https://{page or ''}").netloc.lower()
         return host if host and "haleymarketing" not in host else None
@@ -498,6 +508,18 @@ def _check_board(session: requests.Session, system: str, ref: str) -> tuple[int,
         from app.ats import haley
 
         return haley.probe(session, ref)
+    if system == "personio":
+        from app.ats import personio
+
+        return personio.probe(session, ref)
+    if system == "teamtailor":
+        from app.ats import teamtailor
+
+        return teamtailor.probe(session, ref)
+    if system in ("breezy", "bamboohr", "rippling"):
+        from app.ats import bamboohr, breezy, rippling
+
+        return {"breezy": breezy, "bamboohr": bamboohr, "rippling": rippling}[system].probe(session, ref)
     if system == "jibe":
         total = jibe.site_total(session, ref)
         return (total, None) if total is not None else None

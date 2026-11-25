@@ -86,6 +86,8 @@ class SourceOut(BaseModel):
     last_job_count: int | None
     last_error: str | None
     failure_count: int
+    priority: str = "normal"  # high|normal|low
+    access_status: str = "approved"  # approved|paused|blocked
     last_new_jobs: int | None = None  # jobs added by the last finished run
     schedule_hours: float | None = None  # automatic fetch interval (None = by hand only)
     next_run_at: datetime | None = None
