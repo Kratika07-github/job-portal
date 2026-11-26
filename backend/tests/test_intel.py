@@ -309,6 +309,40 @@ class ExtractTests(unittest.TestCase):
         self.assertEqual(role_family("SME - Wireless Networking", [], [])[0], "it_support_infra")
         self.assertEqual(role_family("SeniorEngineer - Microsoft Windows/Servers", [], [])[0], "it_support_infra")
 
+    def test_seniority_from_gaps_csv(self):
+        self.assertEqual(run("Dojo Champion", "Position: Junior Dojo Champion | Department: Digital DevOps")["seniority"]["value"], "junior")
+        self.assertEqual(run("R&D Assistant", "Entry Level: 0-2 years lab experience")["seniority"]["value"], "junior")
+        self.assertEqual(run("Software Engineer", "", employment_type="Early Career")["seniority"]["value"], "junior")
+        self.assertEqual(run("Data Engineer Trainee")["seniority"]["value"], "junior")
+        self.assertEqual(run("Werkstudent (m/w/d) IT")["seniority"]["value"], "intern")
+        self.assertIsNone(run("Spotter", "Mentor and provide guidance to junior spotters.")["seniority"]["value"])
+
+    def test_seniority_from_years_is_separate(self):
+        obj = run("Full Stack Engineer", "What we're looking for:\n- 3+ years of full stack software engineering experience.")
+        self.assertIsNone(obj["seniority"]["value"])  # never guessed into seniority
+        self.assertEqual((obj["seniority_from_years"]["value"], obj["seniority_from_years"]["source"]), ("mid", "derived"))
+        self.assertEqual(run("Engineer", "Requirements:\n- 8+ years of experience")["seniority_from_years"]["value"], "senior")
+        self.assertIsNone(run("Engineer", "Build APIs.")["seniority_from_years"]["value"])
+
+    def test_engagement_from_gaps_csv(self):
+        self.assertEqual(run("Seasonal: General Merchandise, Inbound (Stocking)")["engagement"]["value"], "contract")
+        self.assertEqual(run("Stage - Solution Engineer - 6 mois (Janvier 2027)")["engagement"]["value"], "internship")
+        self.assertEqual(run("Werkstudent - Legal (M/W/D)")["engagement"]["value"], "internship")
+        # contract as a business noun is not an engagement
+        self.assertIsNone(run("Analyst", "5+ years of experience in contract administration and contract negotiation.")["engagement"]["value"])
+
+    def test_titles_from_gaps_csv(self):
+        from app.intel.rules import role_family
+        cases = {"Warehouse Administrator": "non_tech", "Control-M Specialist": "it_support_infra",
+                 "Track Manager (Support & Operations)": "it_support_infra", "Lead Service Integrator": "it_support_infra",
+                 "Technical Writer": "tech_other", "Business Systems Consultant I/II/III": "business_analysis",
+                 "Werkstudent (m/w/d) IT, Digitalisierung & KI": "tech_other", "MEP VDC Production Modeler": "other_engineering",
+                 "Assistant Restaurant Manager": "non_tech", "Global Supply Chain Director": "non_tech",
+                 "Credit and AR Analyst": "non_tech", "Vietnamese Interpreters": "non_tech", "Systems Administrator": "it_support_infra",
+                 "Supply Chain Systems Analyst": "business_analysis", "Senior Analyst": None}
+        for title, fam in cases.items():
+            self.assertEqual(role_family(title, [], [])[0], fam, title)
+
     def test_generic_tech_title_takes_skills(self):
         obj = run("Senior Technical Lead", "Requirements:\n- Java, Spring Boot and microservices")
         self.assertEqual(obj["role_family"]["value"], "software_engineering")
@@ -338,3 +372,88 @@ class ExtractTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+def test_workday_oracle_ontology():
+    from app.intel import ontology as o
+
+    wd = o.find_skills("Workday HCM consultant: EIB, Workday Studio, calculated fields, Workday Payroll")
+    assert {"workday", "wd_hcm", "wd_integrations", "wd_reporting", "wd_payroll"} <= set(wd)
+    ora = o.find_skills("Oracle Fusion Financials with OTBI and BI Publisher reports")
+    assert {"oracle_fusion", "oracle_fusion_fin", "oracle_reports"} <= set(ora)
+    # generic HR words alone are not Workday
+    assert o.find_skills("We handle absence management and time tracking for staff") == {}
+    # plain Oracle Database stays SQL, not an Oracle application
+    assert set(o.find_skills("Oracle Database and PL/SQL")) == {"sql"}
+    assert {"wd_certified", "oracle_exam"} <= set(o.find_certifications("Workday certified; Oracle 1Z0-1054"))
+    from app.intel.rules import role_family
+
+    fam, _ = role_family("Consultant", ["workday", "wd_hcm"], ["workday", "wd_hcm"])
+    assert fam == "enterprise_apps"
+
+
+def test_ontology_references_and_review_export():
+    from app.intel import ontology as o
+
+    for s in o.SKILLS:
+        for ref in s.equivalent + s.adjacent + s.needs_context:
+            assert ref in o.BY_ID, (s.id, ref)
+    for key, spec in o.SPECIALIZATIONS.items():
+        assert all(i in o.BY_ID for i in spec["core"] + spec["related"]), key
+        assert all(c in o.CERTIFICATIONS for c in spec["certs"]), key
+    rows = o.review_rows()
+    assert {r["platform"] for r in rows} == set(o.REVIEW_PLATFORMS)
+    assert all(set(r) == set(o.REVIEW_COLUMNS) for r in rows)
+    assert any(r["id"] == "wd_hcm" and r["role_in_spec"] == "core" for r in rows)
+
+
+def test_engagement_ignores_privacy_boilerplate():
+    reddit = ("Build ad systems in Go.\nReddit may use your personal information to evaluate your application for employment "
+              "or an independent contractor role, as applicable.")
+    assert extract(JobInput(title="Software Engineer, Ads", description=reddit))["engagement"]["value"] is None
+    real = "This is an independent contractor role for 6 months. We process personal information per our privacy notice."
+    assert extract(JobInput(title="Developer", description=real))["engagement"]["value"] == "freelance"
+    both = "Full-time position. We evaluate your application for employment or contractor role, as applicable."
+    assert extract(JobInput(title="Developer", description=both))["engagement"]["value"] == "permanent"
+    eeo = "Duration: 6 months. See our applicant privacy notice for details."
+    assert extract(JobInput(title="Developer", description=eeo))["engagement"]["value"] == "contract"
+
+
+def test_autoeval_truths_and_checks():
+    from app.intel import autoeval as a
+
+    assert a.work_model_truth("On-site") == "onsite" and a.work_model_truth(None) is None
+    assert a.engagement_truth("contract", None) == "contract"
+    assert a.engagement_truth(None, "FULL_TIME") == "permanent"
+    assert a.is_tech_truth("Engineering, Platform") is True
+    assert a.is_tech_truth("Retail Stores") is False
+    assert a.is_tech_truth("Mechanical Engineering") is False
+    assert a.is_tech_truth("Sales Engineering") is None  # both kinds: skipped
+    line = "Sell software. U.S. citizenship is required. Equal opportunity employer, we do not sponsor visas as applicable."
+    assert not a.from_boilerplate("restrictions.us_citizenship", line)
+    assert a.from_boilerplate("restrictions.no_sponsorship", line)
+
+    jobs = [
+        {"id": 1, "title": "Senior Java Developer", "company": "Acme", "description": "This is a fully remote role. Java, Spring.",
+         "workplace_type": "remote", "job_type": "full_time", "tags": "Engineering"},
+        {"id": 2, "title": "Store Associate", "company": "Acme", "description": "This role is hybrid.", "workplace_type": "onsite",
+         "tags": "Retail Stores"},
+    ]
+    s, rows = a.evaluate_fields(jobs)
+    assert s["work_model"]["jd_gave_a_value"] == 2 and s["work_model"]["correct"] == 1
+    assert s["is_tech"]["correct"] == 2
+    assert [r["job_id"] for r in rows] == [2]
+
+
+def test_autoeval_dedup_pairs():
+    from app.intel import autoeval as a
+
+    def job(i, title, req, loc):
+        return {"id": i, "title": title, "company": "Acme", "description": f"Job ID: {req}. {title} role.", "location_raw": loc}
+
+    jobs = [job(10, "Java Developer", "R-1001", "Austin, TX"), job(11, "Java Developer", "R-1001", "Austin, TX"),
+            job(12, "Java Developer", "R-1001", "Dallas, TX"), job(13, "Python Developer", "R-3003", "Austin, TX")]
+    s, rows = a.evaluate_dedup(jobs)
+    assert s["jobs_with_requisition_id"] == 4
+    assert s["same_requisition_pairs"] == 3 and s["missed_pairs_in_different_places"] == 2
+    assert s["recall_pct"] == 33.3 and s["precision_pct"] == 100.0

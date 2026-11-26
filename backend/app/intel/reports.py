@@ -23,13 +23,15 @@ from app.intel.clean import clean_text
 from app.intel.rules import JobInput, extract
 
 FIELDS = ("role_family", "work_model", "engagement", "seniority")
-HINTS = {
+HINTS = {  # words that really carry the answer (not "internal", "international", "regular basis", "lead the team")
     "work_model": re.compile(r"\b(?:remote|hybrid|on[- ]?site|in[- ]office|telework\w*|telecommut\w*|wfh|work from home|"
                              r"in[- ]person|flexible location|office[- ]based|days? (?:a|per) week)\b", re.I),
-    "engagement": re.compile(r"\b(?:full[-_ ]?time|part[-_ ]?time|contract\w*|temporary|temp|permanent|intern\w*|freelance|"
-                             r"w-?2|c2c|1099|regular|fixed[- ]term|seasonal|direct hire)\b", re.I),
-    "seniority": re.compile(r"\b(?:senior|junior|sr\.?|jr\.?|lead|principal|staff|entry[- ]level|mid[- ]level|intern|"
-                            r"associate|graduate|\d+\+?\s*years?)\b", re.I),
+    "engagement": re.compile(r"\b(?:full[-_ ]?time|part[-_ ]?time|contract(?:or)?(?! (?:management|negotiation|administration|review|law))|"
+                             r"contract[- ]to[- ]hire|temporary|temp|permanent (?:role|position|job|employee|contract)|internship|intern|"
+                             r"freelance\w*|w-?2|c2c|1099|fixed[- ]term|seasonal|direct hire)\b", re.I),
+    "seniority": re.compile(r"\b(?:junior|jr\.|entry[- ]level|mid[- ]level|new grads?|graduate (?:program|scheme)|trainee|"
+                            r"early careers?|senior(?! (?:leadership|leaders|management|managers|executives|stakeholders|team members|"
+                            r"technicians|services|living|care|citizens))|\d+\+?\s*(?:-\s*\d+\s*)?years? (?:of )?(?:\w+ ){0,3}experience)\b", re.I),
     "role_family": re.compile(r"\b(?:engineer|developer|software|data|cloud|devops|analyst|architect|administrator|"
                               r"consultant|programmer|technical|it|sap|salesforce|servicenow)\b", re.I),
 }

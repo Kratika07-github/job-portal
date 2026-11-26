@@ -253,9 +253,10 @@ def recluster(db: Session, companies: set[str] | None = None, log=print) -> dict
     for i in range(0, len(ids), 1000):
         current.update(db.execute(select(JobIntel.job_id, JobIntel.cluster_key).where(JobIntel.job_id.in_(ids[i:i + 1000]))).all())
     changed = [(jid, key) for jid, key in keys.items() if current.get(jid) != key]
-    for i in range(0, len(changed), 500):
-        for jid, key in changed[i:i + 500]:
-            db.execute(update(JobIntel).where(JobIntel.job_id == jid).values(cluster_key=key))
+    # one executemany per 1,000 rows (ORM bulk UPDATE by primary key), not one round trip per row:
+    # a change of the key format re-keys every row, which made a 1,000-job refresh 3x slower on a remote database
+    for i in range(0, len(changed), 1000):
+        db.execute(update(JobIntel), [{"job_id": jid, "cluster_key": key} for jid, key in changed[i:i + 1000]])
         db.commit()
     counts = dedup.opening_counts(items, keys)
     summary = {

@@ -1,8 +1,12 @@
 """
-Agent 3 (Offshore Feasibility) from the command line. Reads only; writes nothing.
+Agent 3 (Offshore Feasibility) from the command line.
 
   python -m app.eligibility.cli sample              # built-in example JDs (no database)
-  python -m app.eligibility.cli show JOB_ID         # one job: classification, reasons, question, evidence
+  python -m app.eligibility.cli show JOB_ID         # one job: classification, reasons, question, evidence (+ saved one)
+  python -m app.eligibility.cli run --dry-run --limit 200   # assess jobs that have job_intel, write nothing
+  python -m app.eligibility.cli run --limit 1000    # store in job_assessments (+ offshore.assessed events, lifecycle)
+  python -m app.eligibility.cli run --refresh       # every job again (after a rules or settings change); no limit = all
+  python -m app.eligibility.cli stats               # saved results: counts per classification
   python -m app.eligibility.cli scan --limit 500    # newest N jobs: counts per classification + examples
   python -m app.eligibility.cli scan --tech         # only jobs that Agent 2 marked is_tech
 """
@@ -61,6 +65,18 @@ def cmd_show(args) -> int:
         intel = db.scalar(select(JobIntel.data).where(JobIntel.job_id == args.job_id))
         print(f"{row.title} @ {row.company}   (intel: {'job_intel' if intel else 'computed now'})")
         _print(assess(_row_dict(row), intel=intel))
+        try:
+            from app.eligibility.store import JobAssessment
+
+            saved = db.get(JobAssessment, args.job_id)
+        except Exception:  # job_assessments not created yet
+            db.rollback()
+            saved = None
+        if saved is None:
+            print("saved: none yet (python -m app.eligibility.cli run)")
+        else:
+            print(f"saved: {saved.classification} (assessed {saved.assessed_at:%Y-%m-%d %H:%M}, version {saved.assess_version}, "
+                  f"classification since {saved.changed_at:%Y-%m-%d %H:%M})")
     return 0
 
 
@@ -97,6 +113,37 @@ def cmd_scan(args) -> int:
     return 0
 
 
+def cmd_run(args) -> int:
+    from app.db import SessionLocal
+    from app.eligibility.store import run
+
+    with SessionLocal() as db:
+        counts = run(db, limit=None if args.all else args.limit, refresh=args.refresh, dry_run=args.dry_run,
+                     tech_only=args.tech, source=args.source)
+    return 1 if "skipped" in counts else 0
+
+
+def cmd_stats(_args) -> int:
+    from app.db import SessionLocal
+    from app.eligibility.store import stats
+
+    with SessionLocal() as db:
+        s = stats(db)
+    if "skipped" in s:
+        print(s["skipped"])
+        return 1
+    print(f"assessed: {s['assessed']}   (jobs with job_intel: {s['with_job_intel']})   last: {s['last_assessed_at']}")
+    for title, key in (("all jobs", "classification"), ("tech jobs", "classification_tech_jobs")):
+        print(f"\n{title}:")
+        total = sum(s[key].values())
+        for label in ("Eligible", "Review", "Unconfirmed", "Restricted"):
+            n = s[key].get(label, 0)
+            print(f"  {label:<12} {n:>7}  ({100 * n / total:.0f}%)" if total else f"  {label:<12} {n:>7}")
+    print(f"\nindia_based: {s['india_based']}")
+    print(f"assess_version: {s['assess_version']}")
+    return 0
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="python -m app.eligibility.cli", description="Agent 3: Offshore Feasibility")
     sub = parser.add_subparsers(dest="cmd", required=True)
@@ -108,8 +155,16 @@ def main(argv: list[str] | None = None) -> int:
     scan.add_argument("--tech", action="store_true", help="only is_tech jobs (needs job_intel)")
     scan.add_argument("--source", help="only one source, e.g. greenhouse")
     scan.add_argument("--examples", type=int, default=3)
+    rn = sub.add_parser("run", help="assess jobs with job_intel and store the results")
+    rn.add_argument("--limit", type=int, default=1000, help="newest N jobs with job_intel (default 1000)")
+    rn.add_argument("--all", action="store_true", help="every job with job_intel")
+    rn.add_argument("--refresh", action="store_true", help="assess again even when nothing changed")
+    rn.add_argument("--dry-run", action="store_true", help="write nothing, only count")
+    rn.add_argument("--tech", action="store_true", help="only is_tech jobs")
+    rn.add_argument("--source", help="only one source, e.g. greenhouse")
+    sub.add_parser("stats", help="saved results: counts per classification")
     args = parser.parse_args(argv)
-    return {"sample": cmd_sample, "show": cmd_show, "scan": cmd_scan}[args.cmd](args)
+    return {"sample": cmd_sample, "show": cmd_show, "scan": cmd_scan, "run": cmd_run, "stats": cmd_stats}[args.cmd](args)
 
 
 if __name__ == "__main__":

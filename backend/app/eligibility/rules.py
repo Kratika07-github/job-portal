@@ -40,6 +40,17 @@ STRONG_ANYWHERE = re.compile(
     r"(?:worldwide|anywhere|globally|any country|any location|any time ?zone)|"
     r"(?:worldwide|anywhere|global(?:ly)?)\W+(?:\w+\W+){0,2}?(?:remote|candidates|applicants|hiring)|"
     r"anywhere in the world|work from anywhere", re.I)
+# "India" said about the job (hiring / remote / based), not a region in the company blurb ("offices across Asia-Pacific")
+STRONG_INDIA = re.compile(
+    r"\bindia\b|\bindian\b|"
+    r"(?:remote|work|hire|hiring|candidates?|apply|based|located|live|team members?)\W+(?:\w+\W+){0,4}?(?:apac|asia(?:[- ]pacific)?)\b|"
+    r"\b(?:apac|asia(?:[- ]pacific)?)\W+(?:\w+\W+){0,2}?(?:remote|candidates|applicants|hiring|based)", re.I)
+# "anywhere" limited to the company's own countries ("any country in which we have a physical presence")
+LIMITED_ANYWHERE = re.compile(r"any (?:country|location|state|region)\W+(?:\w+\W+){0,2}?(?:in which|where)\W+(?:\w+\W+){0,3}?"
+                              r"(?:have|has|operate|are registered|is registered|presence|entity|entities|office)", re.I)
+# privacy / application boilerplate: an engagement word there says nothing about this job
+BOILERPLATE = re.compile(r"personal (?:information|data)|privacy|as applicable|evaluate your application|"
+                         r"equal (?:employment )?opportunity|applicants? for employment", re.I)
 INDIA_PLACE = re.compile(r"\bindia\b|\b(?:bengaluru|bangalore|pune|hyderabad|chennai|mumbai|noida|gurugram|gurgaon|kolkata|ahmedabad)\b", re.I)
 INDIA_TEXT = re.compile(r"\bindia\b|\bindian\b|\bapac\b|\basia(?:[- ]pacific)?\b|\bist\b", re.I)
 WORLD_TEXT = re.compile(r"\bworldwide\b|\banywhere\b|\bglobal(?:ly)?\b|\bany country\b|\binternational\b", re.I)

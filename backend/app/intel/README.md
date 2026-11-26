@@ -9,7 +9,7 @@ it runs only when the commands below are called.
 | File | What |
 |---|---|
 | `backend/app/intel/clean.py` | JD cleaning: HTML to text, drops EEO / benefits / privacy boilerplate, finds section headings |
-| `backend/app/intel/ontology.py` | Technology ontology v2 (201 skills, 82 certifications, 46 specializations) + skill match levels |
+| `backend/app/intel/ontology.py` | Technology ontology v3 (236 skills, 93 certifications, 63 specializations) + skill match levels |
 | `backend/app/intel/lifecycle.py` | Lifecycle states, transitions and history; `mark_classified()` for Agent 03 |
 | `backend/app/intel/rules.py` | Rule extraction; every value carries `source` (api / rule) and the exact quote |
 | `backend/app/intel/dedup.py` | Vacancy clustering: requisition ID -> normalized title -> fuzzy title (stdlib difflib) |
@@ -21,16 +21,18 @@ it runs only when the commands below are called.
 | `backend/app/intel/reports.py` | `gaps`: why fields stay empty (rule miss vs JD silent), on a random sample (read only) |
 | `backend/app/intel/golden.py` | Golden dataset: sample CSV for the sales expert + accuracy report (files only) |
 | `backend/tests/test_intel_golden.py` | golden export / eval tests (no database) |
+| `backend/app/intel/autoeval.py` | `eval-auto`: automatic accuracy check against the sources' own fields (read only) |
+| `backend/app/routes/intel.py` | read-only API: `GET /v1/intel/stats`, `GET /v1/intel/jobs/{job_id}` (needs 2 lines in `main.py`, see below) |
 
 No new Python packages (standard library + what is already in requirements.txt).
-No existing file changes. Optional, only if you ever use `alembic revision --autogenerate`: add
+No existing file changes (except the 2 `main.py` lines for the API, added by the repo owner). Optional, only if you ever use `alembic revision --autogenerate`: add
 `from app.intel import store  # noqa: F401` to `backend/alembic/env.py`, otherwise autogenerate would not see
 `job_intel` and would propose dropping it. Hand-written migrations (as now) do not need this.
 
 ## Commands (inside `backend/`, venv active)
 
 ```bash
-python -m unittest tests.test_intel tests.test_intel_dedup tests.test_intel_golden -v   # 76 tests, no database
+python -m unittest tests.test_intel tests.test_intel_dedup tests.test_intel_golden -v   # 131 with test_eligibility (update 10), no database
 python -m app.intel.cli sample                     # rules on 3 built-in JDs, no database
 
 # after: alembic upgrade head  (creates job_intel)
@@ -43,9 +45,12 @@ python -m app.intel.cli show 12345                 # the object for one job, com
 python -m app.intel.cli dedup                      # re-group duplicates of every company (a run does only changed companies)
                                                    # process_ids / run load only the affected companies' rows (by raw names)
 python -m app.intel.cli stats                      # role families, tech share, engagement, restrictions, duplicates
+python -m app.intel.cli eval-auto --sample 3000 --out eval.csv   # automatic accuracy check, read only (see below)
+python -m app.intel.cli ontology-export --out ontology_review.csv   # skills + certs per platform for team review (no database)
 ```
 
-Speed: about 15-75 ms per job on a laptop (rules only). A changed `RULES_VERSION` (now `rules-9`) makes `--refresh`
+Speed: about 3-25 ms per job on a laptop (skills are pre-filtered by a plain substring check before the regex; dedup
+writes changed cluster keys in bulk, 1,000 per statement). A changed `RULES_VERSION` (now `rules-11`) makes `--refresh`
 re-run every job.
 
 ## Called from the fetch: `process_ids`
@@ -69,11 +74,12 @@ on the newest 200 jobs and prints the real seconds on the server.
 |---|---|
 | work_model | source's workplace_type -> location text ("Remote - US", "Bangalore (Hybrid)") -> tags -> title + JD ("work remotely", "3 days a week in the office"; "hybrid cloud" is not hybrid work) -> remote-only board (remoteok, weworkremotely, jobicy, himalayas, workingnomads) |
 | engagement | source's job_type -> employment_type text ("FULL_TIME", "Regular", "Temporary", "Contractor") -> tags -> title + JD -> a stated duration ("Duration: 6 months" = contract) |
-| seniority | source's seniority -> title ("Senior", "Engineer 2" = mid, "Analyst 3" = senior) -> tags -> explicit JD phrase ("this is a mid-level position", "new grads"; not "senior-level executives") |
+| seniority | source's seniority -> title ("Senior", "Engineer 2" = mid, "Analyst 3" = senior) -> tags -> explicit JD phrase ("this is a mid-level position", "new grads", "Position: Junior"; not "senior-level executives"); employment type "Early Career" / "Graduate" = junior; non-English titles (Werkstudent, stagiaire, Praktikum, aprendiz) = intern. Years of experience alone never set it: they go to the separate derived field `seniority_from_years` (<2 junior, <5 mid, else senior) |
 
 `python -m app.intel.cli gaps --sample 2000 --out gaps.csv` shows, per field, how many jobs stay empty and how many of
 those still contain a telling word somewhere (a rule may be missing) versus none at all (the JD is silent: unknown is
-right), with examples in the CSV and the extraction speed on real JDs.
+right), with examples in the CSV and the extraction speed on real JDs. The telling words are strict (since rules-10):
+"internal", "international", "regular basis", "lead the team" or "18+ years old" no longer count as a rule miss.
 
 ## What a run does
 
@@ -110,7 +116,7 @@ an LLM (later) only fills what is still empty.
   other_engineering (mechanical, civil, electrical ... engineers). Order: non-IT titles first (unless a builder word
   such as developer / engineer keeps it technical), then titles that name the area, then the JD's mandatory skills
   (2+ skills, or 1 ServiceNow / Salesforce / SAP / Dynamics skill), then tech_other; otherwise unknown, never a guess.
-- `seniority`, `platforms`, `specializations` (e.g. `servicenow:ITOM`)
+- `seniority`, `seniority_from_years` (derived, separate), `platforms`, `specializations` (e.g. `servicenow:ITOM`)
 - skills `mandatory` / `preferred` / `mentioned` (ontology ids only), certifications with level
 - `experience_years` (total) and `skill_experience` (per skill)
 - `work_model`, `eligible_countries` (`anywhere`, `india`, `only:US` ...), `engagement`
@@ -204,7 +210,22 @@ Skill match levels (`ontology.compare_skills`): `exact`, `equivalent`, `adjacent
 so they are never renamed; new skills are added as rows. Ambiguous words only count next to their platform
 (`needs_context`: "discovery", "apex", "helm", "hana" ...), "=Word" phrases are case-sensitive ("=React", "=Rust"),
 and plain-English uses are rejected ("React to incidents", "at the helm", "tip of the iceberg").
-Platforms: servicenow, salesforce, sap, microsoft, data, software, cloud, qa, ai, security.
+Platforms: servicenow, salesforce, sap, microsoft, workday, oracle, data, software, cloud, qa, ai, security
+(workday and oracle map to role family `enterprise_apps` when 2+ of their skills are mandatory).
+`ontology-export` writes one row per skill / certification per specialization (core / related / cert) with the JD
+phrases, equivalent / adjacent ids and context rules, plus empty `review_status` and `reviewer_notes` columns.
+The Workday / Oracle rows (26 Nov) are a first draft and need a domain expert's check.
+
+## Read-only API (`app/routes/intel.py`)
+
+In `app/main.py`: add `intel` to `from app.routes import ...` and
+`app.include_router(intel.router, dependencies=signed_in)`.
+
+- `GET /v1/intel/stats`: total jobs, jobs with job_intel, coverage %, rows on the current rules version, restricted
+  jobs, postings vs unique openings, last processed time, and counts `by` lifecycle_state / role_family / is_tech /
+  seniority / engagement / work_model / rules_version (`[{"value", "count"}]`).
+- `GET /v1/intel/jobs/{job_id}`: the job_intel columns, `other_postings_same_opening` and the full object in `data`;
+  404 when the job has no job_intel yet. Nothing is written.
 
 ## Golden dataset (files only, nothing written to the database)
 
@@ -228,3 +249,32 @@ opening; empty = its own opening), `notes`. An empty gold cell skips that row fo
 The eval prints accuracy per field, precision / recall per restriction key (what Agent 03 relies on) and dedup accuracy
 over every pair of rows of the same company, each marked against the 95% target; `--mismatches` writes every
 disagreement to a CSV for the rule fixes.
+
+## Automatic accuracy check (`eval-auto`, read only; replaces the hand-labelled golden set)
+
+```bash
+python -m app.intel.cli eval-auto --sample 3000 --out eval.csv [--dedup-companies 25 --per-company 400 --seed 7]
+```
+
+Nothing is written to the database; the summary is printed and the wrong cases go to `eval.csv`
+(columns `check, field, job_id, company, title, truth, predicted, detail`). Target 95% everywhere.
+
+1. **Fields vs the source's own field.** Where the ATS filled the field, the extraction runs again without it (JD text
+   and title only) and is compared: `work_model` vs workplace_type (location, tags and source hidden too),
+   `engagement` vs job_type / employment_type (tags hidden), `is_tech` vs the department in tags ("Engineering",
+   "Data", "IT" = tech; "Sales", "Retail", "Nursing" ... = not tech; "Mechanical Engineering" = not tech; a department
+   with both kinds or neither is skipped). Coverage = how often the JD alone gives a value; accuracy = how often that
+   value is right. Engagement also shows accuracy with contract / freelance / contract-to-hire counted as one.
+2. **Dedup vs requisition ID.** Companies whose sampled jobs carry a requisition ID (from the JD) are loaded whole (the
+   newest `--per-company` jobs). The ID is hidden, dedup runs, and pairs are counted: recall = same-ID pairs put in one
+   opening, precision = pairs put together that really share the ID. Misses between different cities are counted
+   separately: dedup keeps different cities apart on purpose unless the JD says "multiple locations".
+3. **Evidence.** Every rule value's quote must be found in the title + cleaned JD, and the sentence that gave it must
+   not be privacy / EEO / application text (`rules.BOILERPLATE_SENTENCE`). Engagement already skips such sentences
+   (rules-11: "evaluate your application for employment or an independent contractor role, as applicable" is not a
+   freelance job); other fields are only counted here, to decide where the same guard is needed.
+4. **Title vs skills.** Jobs whose title gives one role family and whose mandatory skills give another
+   ("Business Analyst" with Salesforce / Apex / LWC mandatory).
+
+Decided 26 Nov: no LLM and no embeddings in Agent 2 (rules only). An LLM may come later for Agent 03's unclear
+cases, embeddings with the matching agent.

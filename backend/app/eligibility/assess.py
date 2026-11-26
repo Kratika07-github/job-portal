@@ -34,7 +34,7 @@ from datetime import datetime
 from app.eligibility import rules as R
 from app.eligibility.settings import DEFAULT, Business
 
-ASSESS_VERSION = "3.1.1"
+ASSESS_VERSION = "3.1.2"
 
 YES, NO, UNKNOWN, CONFLICT, REVIEW, NOTED = (
     "confirmed_yes", "confirmed_no", "unknown", "conflicting_evidence", "review", "noted")
@@ -113,17 +113,21 @@ def geography(intel: dict, job: dict, text: str, biz: Business) -> dict:
             place = val[5:]
             (yes if _is_delivery_place(place, biz) else no).append(f"only {place}: {ev}")
         elif val == "india":
-            yes.append(f"india: {ev}")
+            (yes if R.STRONG_INDIA.search(ev) else weak_yes).append(f"india: {ev}")
         elif val == "anywhere":
-            (yes if R.STRONG_ANYWHERE.search(ev) else weak_yes).append(f"anywhere: {ev}")
-    # a bare "worldwide" (often about the company) only counts when nothing says no
-    if weak_yes and not no:
-        yes.extend(weak_yes)
-    elif weak_yes:
-        notes.append("ignored weak 'worldwide': " + weak_yes[0])
+            if R.LIMITED_ANYWHERE.search(ev):
+                notes.append("remote only in countries where the company has a presence: " + ev)
+            else:
+                (yes if R.STRONG_ANYWHERE.search(ev) else weak_yes).append(f"anywhere: {ev}")
+    # a bare "worldwide" / "Asia" is usually about the company ("a worldwide leader", "offices across Asia-Pacific"):
+    # never a yes on its own
+    for w in weak_yes:
+        notes.append("ignored (about the company, not the job): " + w)
 
-    if not yes and not no and R.STRONG_ANYWHERE.search(text):
-        yes.append("anywhere: " + R.find(R.STRONG_ANYWHERE, text))
+    if not yes and not no:
+        q = R.find(R.STRONG_ANYWHERE, text)
+        if q and not R.LIMITED_ANYWHERE.search(q):
+            yes.append("anywhere: " + q)
     if wm == "remote" and not yes and not no:
         notes.append("remote, but the countries allowed are not stated")
     if "no_sponsorship" in rest:
@@ -148,6 +152,9 @@ def engagement(intel: dict, text: str, biz: Business) -> dict:
         yes.append("contractors welcome: " + q)
 
     eng = (intel.get("engagement") or {}).get("value")
+    if eng and R.BOILERPLATE.search(_ev(intel.get("engagement"))):
+        notes.append(f"ignored engagement '{eng}' from privacy / application text: {_ev(intel['engagement'])}")
+        eng = None
     if eng in biz.rejected_engagements:
         no.append(f"engagement {eng}: {_ev(intel['engagement'])}")
     elif eng in biz.accepted_engagements:

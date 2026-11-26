@@ -172,6 +172,31 @@ def cmd_process_ids(args) -> int:
     return 0
 
 
+def cmd_ontology_export(args) -> int:
+    import csv
+
+    from app.intel.ontology import REVIEW_COLUMNS, REVIEW_PLATFORMS, review_rows
+
+    platforms = tuple(args.platforms.split(",")) if args.platforms else REVIEW_PLATFORMS
+    rows = review_rows(platforms)
+    with open(args.out, "w", newline="", encoding="utf-8") as f:
+        w = csv.DictWriter(f, fieldnames=REVIEW_COLUMNS)
+        w.writeheader()
+        w.writerows(rows)
+    print(f"{len(rows)} rows -> {args.out}")
+    return 0
+
+
+def cmd_eval_auto(args) -> int:
+    from app.db import SessionLocal
+    from app.intel.autoeval import run
+
+    with SessionLocal() as db:  # read only: nothing is written to the database
+        run(db, sample=args.sample, out=args.out, dedup_companies=args.dedup_companies, per_company=args.per_company,
+            seed=args.seed)
+    return 0
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="python -m app.intel.cli", description="Agent 2: Job Intelligence")
     sub = parser.add_subparsers(dest="cmd", required=True)
@@ -204,10 +229,19 @@ def main(argv: list[str] | None = None) -> int:
     gv.add_argument("path")
     gv.add_argument("--mismatches", help="also write the mismatches to this CSV")
     sub.add_parser("stats", help="summary of job_intel")
+    ea = sub.add_parser("eval-auto", help="accuracy against the sources' own fields + dedup vs requisition IDs (read only)")
+    ea.add_argument("--sample", type=int, default=3000)
+    ea.add_argument("--out", default="eval.csv")
+    ea.add_argument("--dedup-companies", type=int, default=25, help="whole companies loaded for the dedup check")
+    ea.add_argument("--per-company", type=int, default=400, help="newest jobs per company for the dedup check")
+    ea.add_argument("--seed", type=int, default=7)
+    oe = sub.add_parser("ontology-export", help="skills + certifications per platform to a CSV for team review (no database)")
+    oe.add_argument("--out", default="ontology_review.csv")
+    oe.add_argument("--platforms", default="", help="comma list; default servicenow,salesforce,sap,workday,oracle,microsoft")
     args = parser.parse_args(argv)
     return {"sample": cmd_sample, "run": cmd_run, "show": cmd_show, "dedup": cmd_dedup, "stats": cmd_stats,
             "golden-export": cmd_golden_export, "golden-eval": cmd_golden_eval, "unknown-titles": cmd_unknown_titles,
-            "gaps": cmd_gaps, "process-ids": cmd_process_ids}[args.cmd](args)
+            "gaps": cmd_gaps, "process-ids": cmd_process_ids, "ontology-export": cmd_ontology_export, "eval-auto": cmd_eval_auto}[args.cmd](args)
 
 
 if __name__ == "__main__":

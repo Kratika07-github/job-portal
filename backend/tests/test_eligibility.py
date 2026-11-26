@@ -122,6 +122,41 @@ class Classification(unittest.TestCase):
         r = run("Contract, C2C ok.", countries_allowed="United States", workplace_type="remote")
         self.assertEqual(r["dimensions"]["geography"]["status"], "confirmed_no")
 
+    # --- 26 Nov real cases (Reddit 352196, Airwallex 351631, Verkada 353012)
+    def test_anywhere_limited_to_company_countries(self):
+        r = run("Don't live near one of our offices? You can apply to work remotely in any country in which we have a "
+                "physical presence. Contract, C2C ok.")
+        g = r["dimensions"]["geography"]
+        self.assertEqual(g["status"], "unknown")
+        self.assertTrue(any("presence" in n for n in g["notes"]))
+        self.assertEqual(r["classification"], "Unconfirmed")
+
+    def test_engagement_from_privacy_text_ignored(self):
+        intel = {"work_model": {"value": "remote"}, "restrictions": {}, "contracting_open": {},
+                 "eligible_countries": [{"value": "india", "source": "rule", "evidence": "candidates in India"}],
+                 "engagement": {"value": "freelance", "evidence": "evaluate your application for employment or an "
+                                "independent contractor role, as applicable. We will not sell your personal information"}}
+        r = assess({"title": "Dev", "description": ""}, intel=intel)
+        self.assertEqual(r["dimensions"]["engagement"]["status"], "unknown")
+        self.assertEqual(r["classification"], "Unconfirmed")
+
+    def test_asia_in_company_blurb_is_not_india(self):
+        r = run("Our financial infrastructure spans North America, Europe and Asia-Pacific. Full time.", workplace_type="onsite")
+        self.check(r, "Restricted", geography="confirmed_no")
+
+    def test_asia_timezone_is_not_india(self):
+        r = run("Collaborate across teams in the US (PST) and SE Asia time zones. On-site press checks. "
+                "You must be independently authorized to work in the U.S.")
+        self.check(r, "Restricted", geography="confirmed_no")
+
+    def test_weak_worldwide_alone_is_not_yes(self):
+        r = run("We are a worldwide leader in payments. Contract, C2C ok.")
+        self.assertEqual(r["dimensions"]["geography"]["status"], "unknown")
+
+    def test_apac_hiring_is_yes(self):
+        r = run("We are hiring remote engineers across APAC. Contract.")
+        self.assertEqual(r["dimensions"]["geography"]["status"], "confirmed_yes")
+
     # --- engagement
     def test_no_agencies(self):
         self.check(run("Remote worldwide. No agencies please."), "Restricted", engagement="confirmed_no")

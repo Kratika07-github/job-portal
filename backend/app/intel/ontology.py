@@ -20,7 +20,7 @@ from dataclasses import dataclass, field
 class Skill:
     id: str
     label: str
-    platform: str                      # servicenow, salesforce, sap, microsoft, data, software, cloud, qa, ai, security
+    platform: str                      # servicenow, salesforce, sap, microsoft, workday, oracle, data, software, cloud, qa, ai, security
     synonyms: tuple[str, ...]          # phrases as written in JDs (case-insensitive, whole words)
     spec: str | None = None            # specialization inside the platform, e.g. "ITOM"
     equivalent: tuple[str, ...] = ()   # skill ids that do the same job (another product / older name)
@@ -278,6 +278,73 @@ SKILLS += [
 ]
 
 
+# ---------------- v3 additions (26 Nov): Workday, Oracle, a few ServiceNow gaps (first draft: team review via ontology-export)
+SKILLS += [
+    # ServiceNow
+    S("sn_atf", "Automated Test Framework", "servicenow", ("automated test framework", "servicenow atf"), needs_context=("servicenow",)),
+    S("sn_fsm", "ServiceNow Field Service Management", "servicenow", ("servicenow fsm", "field service management"), spec="FSM",
+      needs_context=("servicenow",)),
+    S("sn_app_engine", "App Engine / App Engine Studio", "servicenow", ("app engine studio", "servicenow app engine"), needs_context=("servicenow",)),
+    S("sn_now_assist", "Now Assist (GenAI)", "servicenow", ("now assist",)),
+    S("sn_ui_builder", "UI Builder / Workspaces", "servicenow", ("ui builder", "next experience", "configurable workspace"),
+      needs_context=("servicenow",)),
+
+    # Workday
+    S("workday", "Workday", "workday", ("workday",), adjacent=("oracle_fusion_hcm", "sap_successfactors")),
+    S("wd_hcm", "Workday HCM", "workday", ("workday hcm", "workday core hcm", "core hcm"), spec="HCM", needs_context=("workday",),
+      equivalent=("oracle_fusion_hcm", "sap_successfactors")),
+    S("wd_recruiting", "Workday Recruiting", "workday", ("workday recruiting",), spec="HCM"),
+    S("wd_compensation", "Workday Compensation", "workday", ("workday compensation", "advanced compensation"), spec="HCM", needs_context=("workday",)),
+    S("wd_benefits", "Workday Benefits", "workday", ("workday benefits",), spec="HCM"),
+    S("wd_absence_time", "Workday Absence / Time Tracking", "workday", ("workday absence", "workday time tracking", "absence management",
+                                                                       "time tracking"), spec="HCM", needs_context=("workday",)),
+    S("wd_talent", "Workday Talent / Learning", "workday", ("workday talent", "workday learning", "talent and performance"), spec="HCM",
+      needs_context=("workday",)),
+    S("wd_payroll", "Workday Payroll", "workday", ("workday payroll",), spec="Payroll"),
+    S("wd_financials", "Workday Financials", "workday", ("workday financials", "workday financial management", "workday finance"),
+      spec="Financials", equivalent=("oracle_fusion_fin",)),
+    S("wd_integrations", "Workday Integrations (Studio / EIB / Core Connectors)", "workday",
+      ("workday studio", "workday integrations", "eib", "enterprise interface builder", "core connectors", "pecci", "picof", "workday web services"),
+      spec="Integrations", needs_context=("workday",), adjacent=("mulesoft", "oracle_oic")),
+    S("wd_reporting", "Workday Reporting (Report Writer / Calculated Fields)", "workday",
+      ("workday reporting", "report writer", "calculated fields", "composite reports", "workday prism", "prism analytics"),
+      spec="Reporting", needs_context=("workday",)),
+    S("wd_security", "Workday Security", "workday", ("workday security", "security groups", "business process configuration"),
+      needs_context=("workday",)),
+    S("wd_extend", "Workday Extend", "workday", ("workday extend",)),
+    S("wd_adaptive", "Workday Adaptive Planning", "workday", ("adaptive planning", "adaptive insights", "workday adaptive"), spec="Planning",
+      adjacent=("oracle_epm",)),
+
+    # Oracle (applications; plain "Oracle Database" stays in sql)
+    S("oracle_ebs", "Oracle E-Business Suite", "oracle", ("oracle ebs", "e-business suite", "oracle apps r12", "oracle r12", "ebs r12"),
+      spec="EBS", equivalent=("oracle_fusion_fin",)),
+    S("oracle_fusion", "Oracle Fusion Cloud", "oracle", ("oracle fusion", "fusion cloud", "oracle cloud erp", "oracle saas", "oracle cloud applications")),
+    S("oracle_fusion_fin", "Oracle Fusion Financials", "oracle", ("fusion financials", "oracle financials", "oracle cloud financials",
+                                                                   "oracle gl", "oracle ap", "oracle ar"), spec="ERP Finance",
+      equivalent=("oracle_ebs", "wd_financials"), adjacent=("sap_fico",)),
+    S("oracle_fusion_hcm", "Oracle Fusion HCM", "oracle", ("oracle hcm", "fusion hcm", "oracle hcm cloud"), spec="HCM",
+      equivalent=("wd_hcm", "sap_successfactors")),
+    S("oracle_fusion_scm", "Oracle Fusion SCM", "oracle", ("oracle scm", "fusion scm", "oracle scm cloud", "oracle procurement",
+                                                           "oracle order management", "oracle inventory"), spec="SCM", adjacent=("sap_mm",)),
+    S("oracle_ppm", "Oracle Project Portfolio Management", "oracle", ("oracle ppm", "oracle projects"), spec="ERP Finance"),
+    S("oracle_epm", "Oracle EPM / Hyperion", "oracle", ("oracle epm", "hyperion", "pbcs", "epbcs", "fccs", "oracle essbase", "essbase",
+                                                       "oracle planning and budgeting"), spec="EPM", adjacent=("sap_bpc", "wd_adaptive")),
+    S("oracle_oic", "Oracle Integration Cloud (OIC)", "oracle", ("oracle integration cloud", "oic gen", "oracle oic", "oracle soa", "soa suite"),
+      spec="Integration", adjacent=("mulesoft", "sap_cpi")),
+    S("oracle_reports", "Oracle BI Publisher / OTBI", "oracle", ("bi publisher", "otbi", "oracle analytics", "oracle bi", "obiee", "fdi"),
+      adjacent=("power_bi",)),
+    S("oracle_apex", "Oracle APEX", "oracle", ("oracle apex",)),
+    S("oracle_forms", "Oracle Forms / Reports", "oracle", ("oracle forms", "oracle reports", "oaf", "oracle workflow")),
+    S("oracle_dba", "Oracle DBA / RAC / Exadata", "oracle", ("oracle dba", "oracle rac", "exadata", "oracle data guard", "oracle golden gate",
+                                                         "goldengate", "rman"), spec="Database", adjacent=("sql",)),
+    S("oci", "Oracle Cloud Infrastructure", "cloud", ("oracle cloud infrastructure", "oci cloud"), adjacent=("aws", "azure", "gcp")),
+    S("netsuite", "NetSuite", "oracle", ("netsuite", "suitescript", "suiteflow", "suitetalk", "suiteanalytics"), spec="NetSuite"),
+    S("peoplesoft", "PeopleSoft", "oracle", ("peoplesoft", "peoplecode", "people tools", "peopletools"), spec="PeopleSoft",
+      equivalent=("oracle_fusion_hcm",)),
+    S("oracle_jde", "JD Edwards", "oracle", ("jd edwards", "jde enterpriseone", "jde e1"), spec="JDE"),
+]
+
+
 # Certifications: id -> (label, platform, phrases)
 CERTIFICATIONS: dict[str, tuple[str, str, tuple[str, ...]]] = {
     "sn_csa": ("ServiceNow Certified System Administrator (CSA)", "servicenow", ("certified system administrator", "servicenow csa", "csa certification", "csa certified")),
@@ -367,6 +434,25 @@ CERTIFICATIONS: dict[str, tuple[str, str, tuple[str, ...]]] = {
     "itil": ("ITIL", "delivery", ("itil", "itil v4", "itil 4")),
 }
 
+
+# v3 (26 Nov): Workday, Oracle, ServiceNow
+CERTIFICATIONS.update({
+    "sn_cis_fsm": ("ServiceNow CIS-Field Service Management", "servicenow", ("cis-fsm",)),
+    "sn_cis_ea": ("ServiceNow CIS-Event Management", "servicenow", ("cis-em", "cis-event management")),
+    "sn_cta": ("ServiceNow Certified Technical Architect", "servicenow", ("servicenow cta", "servicenow certified technical architect")),
+    "sn_cma": ("ServiceNow Certified Master Architect", "servicenow", ("certified master architect",)),
+    "wd_certified": ("Workday Certified (partner certification)", "workday", ("workday certified", "certified in workday", "workday certification",
+                                                                          "workday hcm certified", "workday certified integrations")),
+    "wd_pro": ("Workday Pro (customer certification)", "workday", ("workday pro",)),
+    "oracle_cloud_ip": ("Oracle Cloud Implementation Professional", "oracle", ("implementation professional", "oracle cloud certified")),
+    "oracle_ocp": ("Oracle Certified Professional / Associate (OCP / OCA)", "oracle", ("oracle certified professional", "oracle certified associate",
+                                                                                      "oracle ocp", "ocp certified", "oca certified")),
+    "oracle_exam": ("Oracle exam code (1Z0-...)", "oracle", ("1z0",)),
+    "oci_cert": ("OCI Architect / Foundations", "cloud", ("oci architect", "oci foundations", "oracle cloud infrastructure certified")),
+    "netsuite_cert": ("NetSuite certification (Admin / ERP Consultant / SuiteCloud Developer)", "oracle",
+                      ("netsuite administrator certified", "netsuite certified", "suitecloud developer", "netsuite erp consultant")),
+})
+
 # Specializations (plan: each maps to required skills, related skills and certifications). Keys "platform:Spec".
 SPECIALIZATIONS: dict[str, dict[str, list[str]]] = {
     "servicenow:ITSM": {"core": ["sn_itsm"], "related": ["sn_cmdb", "sn_flow", "sn_service_portal", "sn_glide"], "certs": ["sn_csa", "sn_cis_itsm", "itil"]},
@@ -423,6 +509,31 @@ SPECIALIZATIONS: dict[str, dict[str, list[str]]] = {
     "ai:GenAI": {"core": ["llm"], "related": ["rag", "langchain", "mlops", "python", "nlp"], "certs": ["ai_102", "aws_ml"]},
 }
 
+
+# v3 (26 Nov)
+SPECIALIZATIONS.update({
+    "servicenow:FSM": {"core": ["sn_fsm"], "related": ["sn_csm", "sn_flow"], "certs": ["sn_cis_fsm"]},
+    "workday:HCM": {"core": ["wd_hcm"], "related": ["wd_recruiting", "wd_compensation", "wd_benefits", "wd_absence_time", "wd_talent",
+                                                    "wd_security", "wd_reporting"], "certs": ["wd_certified", "wd_pro"]},
+    "workday:Payroll": {"core": ["wd_payroll"], "related": ["wd_hcm", "wd_absence_time", "wd_integrations"], "certs": ["wd_certified"]},
+    "workday:Financials": {"core": ["wd_financials"], "related": ["wd_reporting", "wd_adaptive", "wd_integrations"], "certs": ["wd_certified"]},
+    "workday:Integrations": {"core": ["wd_integrations"], "related": ["wd_reporting", "rest_api", "mulesoft"], "certs": ["wd_certified"]},
+    "workday:Reporting": {"core": ["wd_reporting"], "related": ["wd_security", "wd_hcm"], "certs": ["wd_certified", "wd_pro"]},
+    "workday:Planning": {"core": ["wd_adaptive"], "related": ["wd_financials"], "certs": ["wd_certified"]},
+    "oracle:ERP Finance": {"core": ["oracle_fusion_fin"], "related": ["oracle_fusion", "oracle_ppm", "oracle_reports", "oracle_oic"],
+                           "certs": ["oracle_cloud_ip", "oracle_exam"]},
+    "oracle:HCM": {"core": ["oracle_fusion_hcm"], "related": ["oracle_fusion", "oracle_reports", "oracle_oic", "peoplesoft"],
+                   "certs": ["oracle_cloud_ip", "oracle_exam"]},
+    "oracle:SCM": {"core": ["oracle_fusion_scm"], "related": ["oracle_fusion", "oracle_ebs", "oracle_reports"], "certs": ["oracle_cloud_ip", "oracle_exam"]},
+    "oracle:EBS": {"core": ["oracle_ebs"], "related": ["oracle_forms", "sql", "oracle_reports"], "certs": ["oracle_ocp", "oracle_exam"]},
+    "oracle:EPM": {"core": ["oracle_epm"], "related": ["oracle_fusion_fin", "sql"], "certs": ["oracle_cloud_ip", "oracle_exam"]},
+    "oracle:Integration": {"core": ["oracle_oic"], "related": ["rest_api", "oracle_fusion", "sql"], "certs": ["oracle_cloud_ip", "oracle_exam"]},
+    "oracle:Database": {"core": ["oracle_dba"], "related": ["sql", "linux", "oci"], "certs": ["oracle_ocp", "oracle_exam", "oci_cert"]},
+    "oracle:NetSuite": {"core": ["netsuite"], "related": ["javascript", "rest_api"], "certs": ["netsuite_cert"]},
+    "oracle:PeopleSoft": {"core": ["peoplesoft"], "related": ["sql", "oracle_dba"], "certs": ["oracle_exam"]},
+    "oracle:JDE": {"core": ["oracle_jde"], "related": ["sql"], "certs": ["oracle_exam"]},
+})
+
 BY_ID: dict[str, Skill] = {s.id: s for s in SKILLS}
 
 
@@ -444,13 +555,19 @@ NOT_FOLLOWED_BY: dict[str, re.Pattern] = {
 }
 
 _SKILL_PATTERNS = [(s, _pattern(s.synonyms)) for s in SKILLS]
+# Cheap pre-check: a skill's regex only runs when one of its phrases occurs in the lower-cased text (plain substring).
+_NEEDLES = {s.id: tuple({p.lstrip("=").lower() for p in s.synonyms}) for s in SKILLS}
 _CERT_PATTERNS = [(cid, _pattern(phrases)) for cid, (_, _, phrases) in CERTIFICATIONS.items()]
+_CERT_NEEDLES = {cid: tuple({p.lstrip("=").lower() for p in phrases}) for cid, (_, _, phrases) in CERTIFICATIONS.items()}
 
 
 def find_skills(text: str) -> dict[str, str]:
     """{skill_id: the phrase as written} for every ontology skill in the text (context rules applied)."""
     found: dict[str, str] = {}
+    low = text.lower()
     for skill, pat in _SKILL_PATTERNS:
+        if not any(n in low for n in _NEEDLES[skill.id]):
+            continue
         bad = NOT_FOLLOWED_BY.get(skill.id)
         for m in pat.finditer(text):
             if bad is None or not bad.match(text, m.end()):
@@ -469,6 +586,9 @@ _PATTERN_BY_ID = {s.id: pat for s, pat in _SKILL_PATTERNS}
 
 def match_skill(skill_id: str, text: str):
     """First real match of one skill in the text (re.Match) or None; skips plain-English uses."""
+    low = text.lower()
+    if not any(n in low for n in _NEEDLES[skill_id]):
+        return None
     bad = NOT_FOLLOWED_BY.get(skill_id)
     for m in _PATTERN_BY_ID[skill_id].finditer(text):
         if bad is None or not bad.match(text, m.end()):
@@ -478,7 +598,10 @@ def match_skill(skill_id: str, text: str):
 
 def find_certifications(text: str) -> dict[str, str]:
     found: dict[str, str] = {}
+    low = text.lower()
     for cid, pat in _CERT_PATTERNS:
+        if not any(n in low for n in _CERT_NEEDLES[cid]):
+            continue
         m = pat.search(text)
         if m:
             found[cid] = m.group(0)
@@ -536,3 +659,40 @@ def compare_skills(required: list[str], candidate: dict[str, bool]) -> dict[str,
         overlap = any(c in BY_ID and BY_ID[c].platform == req.platform for c in candidate)
         out[rid] = {"level": "missing_mandatory", "via": None, "platform_overlap": overlap}
     return out
+
+
+# ---------------------------------------------------------------- review export (for the team; no database)
+
+REVIEW_PLATFORMS = ("servicenow", "salesforce", "sap", "workday", "oracle", "microsoft")
+REVIEW_COLUMNS = ("platform", "specialization", "kind", "role_in_spec", "id", "label", "phrases_matched_in_jd", "equivalent", "adjacent",
+                  "only_counts_with", "review_status", "reviewer_notes")
+
+
+def review_rows(platforms=REVIEW_PLATFORMS) -> list[dict]:
+    """One row per skill / certification per specialization it belongs to (or "(none)"), for a human check."""
+    places: dict[tuple[str, str], list[tuple[str, str]]] = {}
+    for key, spec in SPECIALIZATIONS.items():
+        for role, kind in (("core", "skill"), ("related", "skill"), ("certs", "cert")):
+            for item in spec[role]:
+                places.setdefault((kind, item), []).append((key, "cert" if role == "certs" else role))
+    rows = []
+    for s in SKILLS:
+        own = [(k, r) for k, r in places.get(("skill", s.id), []) if k.split(":")[0] == s.platform] or \
+              ([(f"{s.platform}:{s.spec}", "core")] if s.spec else [("(none)", "")])
+        for key, role in own:
+            rows.append({"platform": s.platform, "specialization": key.split(":", 1)[-1], "kind": "skill", "role_in_spec": role, "id": s.id,
+                         "label": s.label, "phrases_matched_in_jd": " | ".join(p.lstrip("=") for p in s.synonyms),
+                         "equivalent": " | ".join(s.equivalent), "adjacent": " | ".join(s.adjacent),
+                         "only_counts_with": " | ".join(s.needs_context), "review_status": "", "reviewer_notes": ""})
+    for cid, (label, platform, phrases) in CERTIFICATIONS.items():
+        own = [(k, r) for k, r in places.get(("cert", cid), []) if k.split(":")[0] == platform] or [("(none)", "")]
+        for key, role in own:
+            rows.append({"platform": platform, "specialization": key.split(":", 1)[-1], "kind": "cert", "role_in_spec": role, "id": cid,
+                         "label": label, "phrases_matched_in_jd": " | ".join(phrases), "equivalent": "", "adjacent": "",
+                         "only_counts_with": "", "review_status": "", "reviewer_notes": ""})
+    order = {p: i for i, p in enumerate(platforms)}
+    rows = [r for r in rows if r["platform"] in order]
+    rank = {"core": 0, "related": 1, "cert": 2, "": 3}
+    rows.sort(key=lambda r: (order[r["platform"]], r["specialization"] == "(none)", r["specialization"], r["kind"] == "cert",
+                             rank[r["role_in_spec"]], r["id"]))
+    return rows
