@@ -1,8 +1,9 @@
-import { useEffect, useState } from "react";
+import { Fragment, useEffect, useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 import { keepPreviousData, useQuery } from "@tanstack/react-query";
 
-import { fetchTargetSummary, fetchTargets, type Target } from "../api";
+import { fetchTargetContacts, fetchTargetSummary, fetchTargets, type Target } from "../api";
+import { ContactList } from "../components/ContactVendor";
 import { Card, ErrorBox, Loading, PageHeader, SourceBadge } from "../components/ui";
 import { formatDate, formatDateTime } from "../lib/format";
 
@@ -67,6 +68,7 @@ function AtsCell({ t }: { t: Target }) {
 
 export default function Targets() {
   const [params, setParams] = useSearchParams();
+  const [openContacts, setOpenContacts] = useState<number | null>(null);
   const q = params.get("q") ?? "";
   const companyType = params.get("type") ?? "";
   const priority = params.get("priority") ?? "";
@@ -205,7 +207,7 @@ export default function Targets() {
             {targets.data.length} companies · jobs counted by posting date · "Check" means the board match is uncertain
           </p>
           <div className="overflow-x-auto">
-            <table className="w-full min-w-[900px] border-collapse text-sm">
+            <table className="w-full min-w-[1000px] border-collapse text-sm">
               <thead>
                 <tr className="text-left text-muted text-xs uppercase tracking-wide">
                   <th scope="col" className="px-5 py-2.5 font-semibold">Company</th>
@@ -214,12 +216,14 @@ export default function Targets() {
                   <th scope="col" className="px-3 py-2.5 font-semibold text-right">2 days</th>
                   <th scope="col" className="px-3 py-2.5 font-semibold text-right">7 days</th>
                   <th scope="col" className="px-3 py-2.5 font-semibold text-right">All</th>
+                  <th scope="col" className="px-3 py-2.5 font-semibold">Contacts</th>
                   <th scope="col" className="pl-3 pr-5 py-2.5 font-semibold">Top roles</th>
                 </tr>
               </thead>
               <tbody>
                 {targets.data.map((t) => (
-                  <tr key={t.id} className="border-t border-line-soft align-top">
+                  <Fragment key={t.id}>
+                  <tr className="border-t border-line-soft align-top">
                     <td className="px-5 py-3">
                       <div className="font-semibold">{t.name}</div>
                       <div className="text-xs text-muted">
@@ -247,11 +251,33 @@ export default function Targets() {
                         "—"
                       )}
                     </td>
+                    <td className="px-3 py-3">
+                      {t.contacts ? (
+                        <button
+                          type="button"
+                          aria-expanded={openContacts === t.id}
+                          onClick={() => setOpenContacts(openContacts === t.id ? null : t.id)}
+                          className="text-brand font-semibold text-sm whitespace-nowrap"
+                        >
+                          {t.contacts} contact{t.contacts > 1 ? "s" : ""} {openContacts === t.id ? "▴" : "▾"}
+                        </button>
+                      ) : (
+                        <span className="text-muted">—</span>
+                      )}
+                    </td>
                     <td className="pl-3 pr-5 py-3 text-xs text-body max-w-[300px]">
                       {t.top_titles ?? <span className="text-muted">—</span>}
                       {t.last_posted_at ? <div className="text-muted mt-1">Latest {formatDate(t.last_posted_at)}</div> : null}
                     </td>
                   </tr>
+                  {openContacts === t.id ? (
+                    <tr className="bg-[#FAFBFF]">
+                      <td colSpan={8} className="px-5 py-3">
+                        <TargetContacts id={t.id} />
+                      </td>
+                    </tr>
+                  ) : null}
+                  </Fragment>
                 ))}
               </tbody>
             </table>
@@ -259,5 +285,18 @@ export default function Targets() {
         </Card>
       ) : null}
     </>
+  );
+}
+
+/** Everyone in the contact sheet for one target, best first (work email, then personal, then LinkedIn). */
+function TargetContacts({ id }: { id: number }) {
+  const q = useQuery({ queryKey: ["target-contacts", id], queryFn: () => fetchTargetContacts(id), staleTime: 5 * 60_000 });
+  if (q.isLoading) return <Loading />;
+  if (q.error) return <ErrorBox error={q.error} />;
+  if (!q.data || q.data.length === 0) return <p className="m-0 text-sm text-muted">No contacts.</p>;
+  return (
+    <div className="max-h-[420px] overflow-auto">
+      <ContactList contacts={q.data} />
+    </div>
   );
 }

@@ -22,6 +22,7 @@ class JobSummary(BaseModel):
     salary_period: str | None
     posted_at: datetime | None
     has_apply_email: bool = False  # the post gives an e-mail to apply (jobs.apply_emails)
+    has_vendor_contact: bool = False  # the company is a vendor in the contact sheet (Contact vendor button)
 
 
 class JobDetail(JobSummary):
@@ -172,6 +173,7 @@ class TargetOut(BaseModel):
     top_titles: str | None
     job_sources: str | None
     matched_at: datetime | None
+    contacts: int = 0  # people in the vendor contact sheet
     career_ats: str | None = None
     career_page: str | None = None
 
@@ -184,3 +186,23 @@ class TargetSummary(BaseModel):
     hiring_7d: int  # targets with at least one job posted in the last 7 days
     jobs_7d: int
     matched_at: datetime | None
+
+
+class VendorContactOut(BaseModel):
+    """One person at a vendor. channel: how to reach first (work_email | personal_email | linkedin | None = phone only)."""
+
+    id: int
+    vendor: str
+    name: str | None = None
+    title: str | None = None
+    role: str | None = None
+    tech: str | None = None
+    location: str | None = None
+    priority: str | None = None
+    work_email: str | None = None
+    personal_email: str | None = None
+    phone: str | None = None
+    company_phone: str | None = None
+    linkedin_url: str | None = None
+    channel: str | None = None
+    tech_match: bool = False

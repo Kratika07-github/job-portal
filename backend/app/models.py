@@ -1,6 +1,6 @@
 from datetime import datetime, timezone
 
-from sqlalchemy import JSON, Boolean, DateTime, Float, Index, Integer, String, Text, UniqueConstraint
+from sqlalchemy import JSON, Boolean, DateTime, Float, ForeignKey, Index, Integer, String, Text, UniqueConstraint
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Mapped, mapped_column
 
@@ -175,6 +175,35 @@ class TargetCompany(Base):
     career_ats_ref: Mapped[str | None] = mapped_column(Text)  # board reference on that system, when found
     career_page: Mapped[str | None] = mapped_column(Text)  # page where it was seen
     career_checked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+
+class VendorContact(Base):
+    """A person at a vendor / target company, from Ziventra's contact sheet (python -m app.targets.contacts import).
+
+    Shown on the vendor's jobs ("Contact vendor") and on the Targets page. One way to reach them is used, in this
+    order: work email, personal email, LinkedIn; phone numbers are shown when present.
+    """
+
+    __tablename__ = "vendor_contacts"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    contact_key: Mapped[str] = mapped_column(String(300), unique=True, nullable=False)  # linkedin url / email / vendor+name
+    vendor: Mapped[str] = mapped_column(Text, nullable=False)  # company name as written in the sheet
+    vendor_key: Mapped[str] = mapped_column(String(200), nullable=False, index=True)  # normalize_name(vendor)
+    target_id: Mapped[int | None] = mapped_column(Integer, ForeignKey("target_companies.id", ondelete="SET NULL"), index=True)
+    name: Mapped[str | None] = mapped_column(Text)
+    title: Mapped[str | None] = mapped_column(Text)
+    role: Mapped[str | None] = mapped_column(String(60))  # Recruiter / HR | Vendor management | Account / BD | ...
+    tech: Mapped[str | None] = mapped_column(String(100))
+    location: Mapped[str | None] = mapped_column(Text)
+    priority: Mapped[str | None] = mapped_column(String(5))
+    work_email: Mapped[str | None] = mapped_column(String(254))
+    personal_email: Mapped[str | None] = mapped_column(String(254))
+    phone: Mapped[str | None] = mapped_column(String(60))
+    company_phone: Mapped[str | None] = mapped_column(String(60))
+    linkedin_url: Mapped[str | None] = mapped_column(Text)
+    source_file: Mapped[str | None] = mapped_column(Text)
+    imported_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=utcnow)
 
 
 class User(Base):

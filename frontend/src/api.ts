@@ -17,6 +17,7 @@ export type JobSummary = {
   salary_period: "hour" | "day" | "week" | "month" | "year" | null;
   posted_at: string | null;
   has_apply_email?: boolean; // the post gives an e-mail to send a resume to
+  has_vendor_contact?: boolean; // the company is a vendor in the contact sheet
 };
 
 export type JobDetail = JobSummary & {
@@ -143,6 +144,26 @@ export type Target = {
   matched_at: string | null;
   career_ats: string | null;
   career_page: string | null;
+  contacts?: number; // people in the vendor contact sheet
+};
+
+/** A person at a vendor. channel = how to reach first: work_email > personal_email > linkedin (null = phone only). */
+export type VendorContact = {
+  id: number;
+  vendor: string;
+  name: string | null;
+  title: string | null;
+  role: string | null;
+  tech: string | null;
+  location: string | null;
+  priority: string | null;
+  work_email: string | null;
+  personal_email: string | null;
+  phone: string | null;
+  company_phone: string | null;
+  linkedin_url: string | null;
+  channel: "work_email" | "personal_email" | "linkedin" | null;
+  tech_match: boolean;
 };
 
 export type TargetSummary = {
@@ -167,6 +188,7 @@ export type JobFilters = {
   postedDays?: number; // posted in the last N days
   remote?: boolean;
   applyEmail?: boolean; // only jobs whose post gives an e-mail to apply
+  vendor?: boolean; // only jobs of vendors in the contact sheet
   page: number;
   pageSize: number;
 };
@@ -241,6 +263,7 @@ export function fetchJobs(f: JobFilters): Promise<JobList> {
   if (f.postedDays) p.set("posted_within_days", String(f.postedDays));
   if (f.remote) p.set("remote", "true");
   if (f.applyEmail) p.set("apply_email", "true");
+  if (f.vendor) p.set("vendor", "true");
   p.set("page", String(f.page));
   p.set("page_size", String(f.pageSize));
   return request<JobList>(`/v1/jobs?${p.toString()}`);
@@ -249,6 +272,10 @@ export function fetchJobs(f: JobFilters): Promise<JobList> {
 export const fetchJobCountries = () => request<NameCount[]>("/v1/jobs/countries");
 export const fetchJobTypes = () => request<NameCount[]>("/v1/jobs/job-types");
 export const fetchJob = (id: string | number) => request<JobDetail>(`/v1/jobs/${id}`);
+/** Vendor contacts for a job, best first (empty when the job's company is not in the contact sheet). */
+export const fetchJobVendorContacts = (id: string | number) =>
+  request<VendorContact[]>(`/v1/jobs/${id}/vendor-contacts`);
+export const fetchTargetContacts = (id: number) => request<VendorContact[]>(`/v1/targets/${id}/contacts`);
 export const fetchStats = () => request<Stats>("/v1/stats");
 export const fetchSources = () => request<SourcesResponse>("/v1/sources");
 export const fetchSourceHealth = () => request<SourceHealth>("/v1/sources/health");

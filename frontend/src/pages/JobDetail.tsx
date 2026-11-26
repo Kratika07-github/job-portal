@@ -3,6 +3,7 @@ import { useQuery } from "@tanstack/react-query";
 
 import { fetchJob } from "../api";
 import ApplyEmailButton from "../components/ApplyEmails";
+import ContactVendorButton from "../components/ContactVendor";
 import Description from "../components/Description";
 import { Card, Chip, ErrorBox, Loading, SectionTitle } from "../components/ui";
 import { formatDate, formatDateTime, formatSalaryLong, JOB_TYPE_LABELS } from "../lib/format";
@@ -54,6 +55,7 @@ export default function JobDetailPage() {
                 </a>
               ) : null}
               <ApplyEmailButton emails={j.apply_emails} title={j.title} company={j.company} link={j.job_url || j.apply_url} shape="rect" />
+              <ContactVendorButton jobId={j.id} title={j.title} link={j.job_url || j.apply_url} shape="rect" />
               {j.apply_url ? (
                 <a href={j.apply_url} target="_blank" rel="noreferrer" className="inline-flex items-center min-h-11 px-4 rounded-lg bg-brand text-white text-sm font-semibold no-underline">
                   Open apply link

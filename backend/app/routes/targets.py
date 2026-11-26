@@ -3,7 +3,7 @@ from sqlalchemy import func, or_, select
 from sqlalchemy.orm import Session
 
 from app.db import get_db
-from app.models import TargetCompany
+from app.models import TargetCompany, VendorContact
 from app.schemas import TargetOut, TargetSummary
 
 router = APIRouter(prefix="/v1/targets", tags=["targets"])
@@ -56,4 +56,13 @@ def list_targets(
     if hiring:
         query = query.where(TargetCompany.jobs_7d > 0)
     rows = db.scalars(query.order_by(*SORTS.get(sort, SORTS["jobs"]))).all()
-    return [TargetOut.model_validate(r) for r in rows]
+    by_target = dict(db.execute(select(VendorContact.target_id, func.count()).where(VendorContact.target_id.is_not(None))
+                                .group_by(VendorContact.target_id)).all())
+    by_key = dict(db.execute(select(VendorContact.vendor_key, func.count()).where(VendorContact.target_id.is_(None))
+                             .group_by(VendorContact.vendor_key)).all())
+    out = []
+    for r in rows:
+        t = TargetOut.model_validate(r)
+        t.contacts = by_target.get(r.id, 0) + by_key.get(r.name_key, 0)
+        out.append(t)
+    return out

@@ -10,6 +10,7 @@ from app.db import get_db
 from app.ingest.apply_email import apply_emails
 from app.models import Job
 from app.schemas import JobDetail, JobList, JobSummary, NameCount
+from app.targets.contacts import vendor_companies
 
 router = APIRouter(prefix="/v1/jobs", tags=["jobs"])
 
@@ -52,6 +53,7 @@ def list_jobs(
     posted_within_days: int | None = Query(None, ge=1, le=60, description="posted in the last N days (1 = today)"),
     remote: bool = Query(False, description="only remote jobs (workplace field, or 'remote' in location or title)"),
     apply_email: bool = Query(False, description="only jobs whose post gives an e-mail to send a resume to"),
+    vendor: bool = Query(False, description="only jobs of vendors in the contact sheet (Contact vendor button)"),
     page: int = Query(1, ge=1),
     page_size: int = Query(25, ge=1, le=100),
     db: Session = Depends(get_db),
@@ -78,6 +80,11 @@ def list_jobs(
         filters.append(_remote_condition())
     if apply_email:
         filters.append(Job.apply_emails.is_not(None))
+    _, vendor_names = vendor_companies(db)
+    if vendor:
+        if not vendor_names:
+            return JobList(items=[], total=0, page=page, page_size=page_size, pages=1)
+        filters.append(Job.company.in_(vendor_names))
     if posted_within_days:
         filters.append(Job.posted_at >= datetime.now(timezone.utc) - timedelta(days=posted_within_days))
 
@@ -90,8 +97,14 @@ def list_jobs(
         .limit(page_size)
     ).all()
 
+    vendor_set = set(vendor_names)
+    items = []
+    for r in rows:
+        item = JobSummary.model_validate(r)
+        item.has_vendor_contact = r.company in vendor_set
+        items.append(item)
     return JobList(
-        items=[JobSummary.model_validate(r) for r in rows],
+        items=items,
         total=total,
         page=page,
         page_size=page_size,
