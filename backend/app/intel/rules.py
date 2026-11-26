@@ -19,7 +19,7 @@ from datetime import datetime
 from app.intel import ontology
 from app.intel.clean import clean_text, split_sections
 
-RULES_VERSION = "rules-17"
+RULES_VERSION = "rules-19"
 
 
 @dataclass
@@ -115,10 +115,10 @@ ENGAGEMENT_POLICY = re.compile(r"\b(?:coverage|benefits?|eligib\w*|401\(k\)|pror
                                r"available for this|or equivalent|equivalent (?:training|qualification|experience)|qualifications?|"
                                r"developing|opportunities (?:for|across|in)|avantages|mutuelle)\b|\bif (?:you are|this is)\b", re.I)
 # "a background as a freelancer": experience, not this job
-FREELANCE_SKIP_WORDS = r"|\bbackground\b|\bexperience (?:as|working as|in)\b|\bpreviously\b|\bformer\b"
+FREELANCE_SKIP_WORDS = r"|\bnot open to\b|\bbackground\b|\bexperience (?:as|working as|in)\b|\bpreviously\b|\bformer\b"
 # "1099 contractors and Corp-to-Corp arrangements will not be considered": a W2-only statement, not a contract type
 ENGAGEMENT_NEGATED = re.compile(r"\bwill not be (?:considered|accepted)|\bnot (?:be )?(?:considered|accepted|eligible|allowed)\b|"
-                                r"\bno (?:1099|c2c|corp[- ]to[- ]corp|freelanc\w*|contractors?)\b|\bonly open to\b.{0,60}\bw-?2", re.I)
+                                r"\bno (?:1099|c2c|corp[- ]to[- ]corp|freelanc\w*|contractors?)\b|\bonly open to\b.{0,60}\bw-?2|\bnot open to\b", re.I)
 FREELANCE_SKIP = re.compile(ENGAGEMENT_NEGATED.pattern + FREELANCE_SKIP_WORDS, re.I)
 
 
@@ -145,7 +145,7 @@ ROLE_FAMILIES: list[tuple[str, re.Pattern]] = [  # first match on the title wins
                                    r"\b(?:head|director|vp) of ai\b|data scien|(?:applied|ml|ai|machine learning|nlp|decision|quantitative) scientist|\bllm\b|genai|generative|nlp|computer vision|deep learning", re.I)),
     ("data_engineering", re.compile(r"data engineer|\betl\b|data warehouse|big data|data platform|analytics engineer|databricks|snowflake|\bbi\b|business intelligence|data analyst|power bi|tableau", re.I)),
     ("devops_cloud", re.compile(r"devops|\bsre\b|site reliability|cloud|platform engineer|infrastructure|kubernetes|\baws\b|azure|\bgcp\b|devsecops", re.I)),
-    ("it_support_infra", re.compile(r"end[- ]user (?:compute|computing|support|services)|sql server|infraestructura|ingenier[oa](?:/a)? de sistemas|help ?desk|service desk|desktop support|it support|systems? administrator|database administrator|\bdba\b|"
+    ("it_support_infra", re.compile(r"\bit systems? support|\bsystems support|end[- ]user (?:compute|computing|support|services)|sql server|infraestructura|ingenier[oa](?:/a)? de sistemas|help ?desk|service desk|desktop support|it support|systems? administrator|database administrator|\bdba\b|"
                                     r"linux administrator|windows administrator|sysadmin|\bnetwork(?:ing)?\b|lan/?wan|wireless|\bnoc\b|"
                                     r"it technician|data cent(?:er|re) tech|moveit|managed file transfer|\bmft\b|citrix|vmware|active directory|"
                                     r"windows server|microsoft windows|\badministrator\s*l\d|oracle (?:administration|dba|exadata|db\b|database)|"
@@ -216,7 +216,7 @@ TECH_GUARD = re.compile(r"\b(?:developers?|engineers?|engineering|programmers?|a
                         r"administrators?|dba|sdet|desktop|help ?desk|service desk|it (?:technician|support)|"
                         r"data cent(?:er|re) technician|network technician|technical support|systems analyst|"
                         r"applications? (?:analyst|developer|development)|technical (?:lead|specialist|consultant|architect)|"
-                        r"it (?:operations|ops|specialist|analyst|support|technician|engineer|administrator|coordinator)|"
+                        r"it (?:operations|ops|specialist|analyst|support|technician|engineer|administrator|coordinator)|it systems?|"
                         r"end[- ]user (?:compute|computing|support|services)|production support|infraestructura|"
                         r"infrastructure (?:engineer|specialist|analyst|administrator|support|lead|architect|manager)s?|"
                         r"sql server|erp|sde|swe|software)\b", re.I)
@@ -238,6 +238,11 @@ OTHER_ENGINEERING = re.compile(
     r"supplier quality|design assurance|machine design|manufacturing quality|signal (?:&|and) power integrity|\b(?:signal|power) integrity|\bpost-silicon|ing[ée]nierie m[ée]canique|\bm[ée]canique\b|"
     r"\barchitectural\b|\b(?:project|landscape|building|interior) architect", re.I)
 # Recruiters are never tech, whatever they recruit ("Contract Engineering Recruiter").
+SECURITY_IT = re.compile(r"\binformation (?:systems? )?security officer|\bisso\b|\bissm\b|cyber ?security officer", re.I)
+# Guards, healthcare oversight and content / UGC roles are not IT, whatever "security" / "engineer" says
+GUARD_AND_CONTENT = re.compile(r"\b(?:unarmed|armed) security|\bsecurity (?:guard|officer|oversight)|loss prevention|"
+                               r"\bhealthcare (?:support|security)|\bugc\b|content (?:strategist|creator|writer|marketing)|"
+                               r"demand generation|\bgrowth (?:&|and|marketing|manager|lead)", re.I)
 RECRUITER = re.compile(r"\brecruit(?:er|ers|ing|ment)\b|\bsourcer\b|talent acquisition|\bbusiness developer", re.I)
 # A business title with a clear platform in the mandatory skills becomes that platform (Kratika, 26 Nov): "Operations
 # Specialist" with SAP MM + SAP EWM. Not for business-facing titles that only USE the tool ("Account Executive" + Salesforce).
@@ -262,6 +267,8 @@ GENERIC_TECH = re.compile(
 SPECIFIC_SOFTWARE = re.compile(
     r"\b(?:java|python|\.net|c#|react|angular|node|front[- ]?end|back[- ]?end|full[- ]?stack|mobile|ios|android|golang|"
     r"ruby|php|scala|rust|c\+\+|web|ui|embedded|firmware|game)\b", re.I)
+SOFTWARE_STACK = re.compile(r"\.net\b|\b(?:java|dotnet|angular|react|node(?:\.?js)?|python|c#|golang|php|ruby|typescript|"
+                            r"full[- ]?stack|front[- ]?end|back[- ]?end)(?![\w])", re.I)
 MANUFACTURING_DEPT = re.compile(r"\b(?:manufacturing|mechanical|electrical|hardware engineering|facilities|production|"
                                 r"construction|civil|aerospace|automotive)\b", re.I)
 DESIGNER = re.compile(r"\b(?:ui|ux|ui/ux|ux/ui|product|visual|graphic|interaction|web|mobile ui|motion|brand)\s+designer\b", re.I)
@@ -357,7 +364,9 @@ def role_family(title: str, skill_ids: list[str], mandatory: list[str] | None = 
         return "product_design", t
     if PRODUCT_ROLE.search(t) and not PLATFORM_TITLE.search(t):  # "Product Manager AI Stockbroking": AI is the domain
         return "product_design", t
-    if NON_IT_ADMIN.search(t) or (RECRUITER.search(t) and not re.search(r"\b(?:software|sde|swe|developers?|engineers?)\b", t, re.I)):
+    if SECURITY_IT.search(t):  # "Information System Security Officer" (ISSO) is IT security
+        return "security", t
+    if NON_IT_ADMIN.search(t) or GUARD_AND_CONTENT.search(t) or (RECRUITER.search(t) and not re.search(r"\b(?:software|sde|swe|developers?|engineers?)\b", t, re.I)):
         return "non_tech", t
     if NON_TECH.search(t) and not TECH_GUARD.search(t) and not (PLATFORM_GUARD.search(t) and not SALES_TITLE.search(t)):
         strong = _strong_skills_family(mandatory)
@@ -497,28 +506,37 @@ REMOTE = re.compile(r"\b(?:fully remote|100% remote|remote[- ]first|work from (?
                     r"remote\s*(?:\((?!e\.?g)|-|–|,|/|$)|remote (?:role|position|job|opportunity|work|working|friendly|only|option|eligible|ok|based)|"
                     r"work(?:ing)? remotely|telework\w*|telecommut\w*|\bwfh\b|home[- ]based (?:role|position|job))|"
                     r"\(remote\)|^remote\b", re.I | re.M)
-# "hybrid" is the work model only when it is not an adjective of something else ("hybrid cloud / multi-cloud / program
-# executions / project management / go-to-market models / design role").
-HYBRID = re.compile(r"(?<!kein )(?<!keine )(?<!\bno )(?<!\bnot )(?<!non-)\bhybrid\b(?!,\s*(?:electric|road|gas|diesel|plug-in))(?![\s-]+(?:cloud|multi-?cloud|apps?|mobile|infrastructure|environments?|integration|it|solutions?|"
-                    r"architecture|model(?:ing)?s?\b(?! of work)|storage|networks?|work ?loads?|programs?|program executions?|projects?|"
-                    r"project management|methodolog\w*|agile|go-to-market|gtm|approach\w*|design|events?|vehicles?|engines?|"
-                    r"systems?|technolog\w*|teams? of|search|deployments?|data|retrieval|growth|bikes?|cars?|vehicles?|electric|engines?|"
-                    r"delivery|financing|connectivity|self-service|software|between|assets?|renewable|energy|power|solar|battery|"
-                    r"components?|ic\b|individual contributor|workforce|(?:and|or)\s+(?:multi-?cloud|on-?prem\w*|electric)))"
-                    r"(?<!cloud and hybrid)(?<!cloud or hybrid)|"
-                    r"\b(?:\d|one|two|three|four)\s*(?:-\s*\d\s*)?days? (?:a|per) week (?:in|at) (?:the |our |a |an )?(?:[\w-]+\s+)?office|"
-                    r"\bin[- ]office days\b|\b(?:in|to) (?:the )?office (?:\w+\s+)?(?:one|two|three|four|\d) (?:days?|times?) (?:a|per) week|"
-                    r"\breport to the office (?:one|two|three|four|\d) times? (?:a|per) week|\bremote[- ]tagen?\b", re.I)
+# "hybrid" is the work model only next to a work word (Kratika, 26 Nov: a yes-list instead of a no-list): "hybrid
+# work / working / role / position / schedule / arrangement / environment / model of working", "this role is hybrid",
+# "a hybrid of remote and office", "N days a week in the office", or as a label ("Austin, TX (Hybrid)", "Hybrid - 3 days",
+# "Work type: Hybrid", a line that starts with "Hybrid"). Never "hybrid cloud / monolith / transformation / Kanban".
+_NOT = r"(?<!kein )(?<!keine )(?<!\bno )(?<!\bnot )(?<!non-)"
+HYBRID = re.compile(
+    _NOT + r"\bhybrid[\s-]+(?:work(?:ing)?|role|position|job|schedule|office|arrangements?|environment|set-?up|policy|basis|"
+    r"opportunit\w*|location|remote|in-office|team ?member|employee|week|days?|setting|capacity|model of work\w*|"
+    r"(?:work(?:ing)? )?model)\b|\s[-–]\s*hybrid\s*$|"
+    r"\b(?:role|position|job|opportunity) (?:is|are|will be|is currently) (?:a |fully |currently |considered |categorized as )?"
+    r"hybrid\b|(?:[,|\u2022]\s*)hybrid\s*(?:[.)|\u2022]|$)|"
+    r"\bhybrid (?:of|between) (?:remote|home|office|on-?site|in-office)\b|"
+    r"\(\s*hybrid\s*\)|^\s*hybrid\b(?!\s+(?:cloud|and|or|,))|\bhybrid\s*[-–:]\s*(?:\d|one|two|three|four)\b|"
+    r"\b(?:location|work(?:place)? (?:type|model|arrangement|style|mode)|workplace|arrangement|type)\s*[:\-]\s*(?:[\w .]+,\s*)?hybrid\b|"
+    r"\b(?:\d|one|two|three|four)\s*(?:-\s*\d\s*)?days? (?:a|per) week (?:in|at) (?:the |our |a |an )?(?:[\w-]+\s+)?office|"
+    r"\bin[- ]office days\b|\b(?:in|to) (?:the )?office (?:\w+\s+)?(?:one|two|three|four|\d) (?:days?|times?) (?:a|per) week|"
+    r"\breport to the office (?:one|two|three|four|\d) times? (?:a|per) week|\bremote[- ]tagen?\b", re.I | re.M)
 # Strong on-site words go first: "100% onsite and cannot accommodate telecommute work", "(no remote work)".
 ONSITE_STRONG = re.compile(r"\b(?:100%|fully|entirely|completely|five days(?: a week)?|5 days(?: a week)?) (?:on[- ]?site|in[- ]office|"
                            r"in the office|in person)\b|\bno remote\b|\bnot (?:a )?remote\b|\bnot eligible for remote|"
                            r"cannot accommodate (?:remote|telecommut\w*|telework)|\bwithout remote\b|\bremote work is not\b|"
-                           r"\bnon-remote\b|\bno (?:telework|telecommut\w*|work from home)\b", re.I)
+                           r"\bnon-remote\b|\bno (?:telework|telecommut\w*|work from home)\b|"
+                           r"\bremote[\w\s]{0,30}?\b(?:is|are) not (?:an option|available|possible|offered)", re.I)
+# a work-model word in a sentence that says it is not offered is no value ("Hybrid work arrangements are not available")
+WM_NEGATED = re.compile(r"\b(?:is|are) not (?:an option|available|possible|offered|supported|eligible)|\bnot (?:available|offered)\b|"
+                        r"\bunavailable\b|\bcannot be (?:offered|accommodated)", re.I)
 # Explicit fully-remote wording wins over a hybrid option for some candidates ("100% remote, with an opportunity to work
 # a hybrid schedule near Chicago").
 REMOTE_STRONG = re.compile(r"\b(?:100\s?% remote|fully remote|remote[- ]first|(?:expected to|will) be (?:fully )?remote)\b|"
                            # Kratika, 26 Nov: "Remote or Hybrid" = remote (hybrid would make Agent 3 say Restricted)
-                           r"\bremote\s*(?:or|/|and|,)\s*hybrid\b|\bhybrid\s*(?:or|/|,)\s*remote\b", re.I)
+                           r"\bremote\s*(?:or|/|and|&|,)\s*hybrid\b|\bhybrid\s*(?:or|/|and|&|,)\s*remote\b", re.I)
 # Plain "on-site" is often not the work model ("occasionally on-site", "interviews in person", "day-one onsite training",
 # "on-site presence may change"): only when it describes the role.
 ONSITE = re.compile(r"\b(?:on[- ]?site|in[- ]office|in-person|in person|office[- ]based)\s+(?:role|position|job|work|working|only|"
@@ -533,7 +551,7 @@ WM_PERKS = re.compile(r"\b(?:we offer|enjoy|benefits?|perks?|unlimited pto|paid 
                       r"many (?:positions|roles)|certain roles|subject to change|for (?:onsite|on-site|hybrid|remote) (?:and|or) "
                       r"(?:onsite|on-site|hybrid|remote) roles|(?:that|this) might mean|office space|quarterly|offsites?|"
                       r"get together|flexible work (?:arrangements|culture)|work culture|outsourced|onshore|offshore|delivery models|"
-                      r"if this (?:role|position) is|workforce models?|employment matters|advise on|familiarity with|for (?:our )?(?:remote|hybrid|onsite)(?: and (?:remote|hybrid|onsite))? "
+                      r"if this (?:role|position) is|regardless of|designated as|workforce models?|employment matters|advise on|familiarity with|experience (?:[\w-]+ ){0,3}(?:working|collaborating|operating) remotely|years (?:of )?(?:[\w-]+ ){0,3}remote experience|for (?:our )?(?:remote|hybrid|onsite)(?: and (?:remote|hybrid|onsite))? "
                       r"(?:roles?|positions?|employees))\b", re.I)
 # Structured location / tags text ("Remote - US", "Bangalore (Hybrid)", "Austin, TX - On-site"): looser words are safe here.
 LOC_REMOTE = re.compile(r"\b(?:remote|anywhere|wfh|work from home|telecommut\w*|home[- ]based|virtual|distributed)\b", re.I)
@@ -567,17 +585,17 @@ ENGAGEMENT: list[tuple[str, re.Pattern]] = [
     # ("contract records / execution / analysis", "scope of the contract", "contractor engineers", "Contract type: Permanent").
     ("contract", re.compile(
         r"(?<!non-)(?<!non )\bcontract(?:[- ]based)?\s+(?:role|position|job|assignment|opportunity|opening|basis|engagement|work|"
-        r"consultant|consulting|developer|engineer|staff|employee|worker|recruiter|tester)s?\b|"
+        r"consultant|consulting|developer|engineer|employee|worker|recruiter|tester)s?\b|"
         r"\b(?:on|as|via|through|under)\s+an?\s+(?:[\w-]+\s+){0,2}contract\b(?!\s*(?:type|management|review|law|specialist|"
         r"manager|administrator|analyst|resource|officer|negotiator|coordinator|attorney|lead|director|compliance))|"
         r"\bthis (?:is|will be) an? (?:[\w-]+\s+){0,3}contract\b|"
-        r"\b(?:long|short)[- ]term contract\b|\btemporary contract\b|\bfixed[- ]term (?:contract|role|position|employment)\b|"
+        r"\b(?:long|short)[- ]term contract\b(?!\s+(?:value|revenue|agreements?|negotiat\w*|management|pricing))|\btemporary contract\b|\bfixed[- ]term (?:contract|role|position|employment)\b|"
         r"\b\d{1,2}\s*(?:\+\s*)?[- ]?(?:months?|mos?|weeks?|years?)\s*(?:[\w-]+\s+)?contract\b|"
         r"\bcontract\s*(?:duration|length|term|period)\s*[:\-]?\s*\d|\bcontract\s*[:\-]\s*\d|"
         r"\b(?:employment|job|position|work|engagement|role|hire|contract)\s*type\s*[:\-]\s*(?:contract(?:or)?|temporary|fixed[- ]term)\b|"
         r"\bcontract(?:or)?\s+(?:with|for)\s+(?:a\s+)?(?:possible|potential|option|likely)\b|"
         r"\bas an? contractor\b|\bcontractor (?:role|position|opportunity|assignment|basis)\b|"
-        r"\bc2c\b|corp[- ]to[- ]corp|\bw-?2 contract|\bcontract (?:on )?w-?2\b|\bconsulting engagement\b|"
+        r"\bc2c\b|corp[- ]to[- ]corp|\bw-?2 contract|\bcontract (?:on )?w-?2\b|\bconsulting engagement\b(?!\s+(?:management|manager|lead|leadership|experience|delivery))|"
         r"\b\d{1,2}\s*(?:\+\s*)?(?:months?|mos?)\b.{0,20}\b(?:contract|assignment)\b|"
         # the word alone as a label: a line or sentence that is just "Contract." / "Contractor"
         r"(?:^|(?<=[.!?|\u2022]\s))\s*contract(?:or)?\s*(?=[.!?|\n]|$)", re.I | re.M)),
@@ -758,6 +776,12 @@ def extract(job: JobInput) -> dict:
         out["certifications"].append({"id": cid, "label": ontology.CERTIFICATIONS[cid][0], "level": level, "evidence": q})
 
     fam, ev = role_family(title, skill_ids, list(levels["mandatory"]))
+    if fam and re.search(r"\bdevops\b|\bsre\b|site reliability", title, re.I) and fam != "devops_cloud":
+        fam, ev = "devops_cloud", title
+    elif (fam == "devops_cloud" and SOFTWARE_STACK.search(title)
+          and not re.search(r"\bdevops\b|\bsre\b|site reliability|cloud (?:engineer|architect|ops)|platform engineer|"
+                            r"infrastructure|kubernetes|terraform", title, re.I)):
+        fam, ev = "software_engineering", title
     dept = re.split(r"[;,]", job.tags or "")[0]
     if (fam in ("software_engineering", "tech_other") and MANUFACTURING_DEPT.search(dept)
             and not re.search(r"\b(?:software|developer|sde|swe|it|data|cloud|devops|firmware|embedded)\b", title, re.I)):
@@ -813,7 +837,8 @@ def extract(job: JobInput) -> dict:
     if wm is None:
         for name, pat in (("onsite", ONSITE_STRONG), ("remote", REMOTE_STRONG), ("hybrid", HYBRID), ("remote", REMOTE),
                           ("onsite", ONSITE)):
-            m, q = _first_real(pat, full, skip=WM_PERKS)
+            m, q = _first_real(pat, full, skip=WM_PERKS if pat is ONSITE_STRONG
+                               else re.compile(WM_PERKS.pattern + "|" + WM_NEGATED.pattern, re.I))
             if m:
                 wm = _f(name, "rule", q)
                 break

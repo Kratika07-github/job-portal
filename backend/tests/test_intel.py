@@ -370,6 +370,29 @@ class ExtractTests(unittest.TestCase):
             if f["value"] is not None and f["source"] == "rule":
                 self.assertTrue(f["evidence"], key)
 
+class Kratika26NovFixes(unittest.TestCase):
+    """26 Nov (rules-19): last eval-auto leftovers after update 16."""
+
+    def wm(self, text):
+        return extract(JobInput(title="Engineer", company="X", description=text))["work_model"]["value"]
+
+    def eng(self, text):
+        return extract(JobInput(title="Manager", company="X", description=text))["engagement"]["value"]
+
+    def test_remote_and_hybrid_is_remote(self):
+        self.assertEqual(self.wm("Remote & Hybrid work available."), "remote")
+        self.assertEqual(self.wm("Hybrid & remote options for this role."), "remote")
+
+    def test_experience_working_remotely_is_not_the_work_model(self):
+        self.assertIsNone(self.wm("1+ years of experience working remotely as part of a distributed software engineering team"))
+        self.assertEqual(self.wm("This role is fully remote."), "remote")
+
+    def test_contract_staff_and_engagement_management_are_not_contract(self):
+        self.assertIsNone(self.eng("Augmenting product or project teams with contract staff when required."))
+        self.assertIsNone(self.eng("A background in consulting engagement management or management consulting."))
+        self.assertEqual(self.eng("This is a 6 month contract role."), "contract")
+        self.assertEqual(self.eng("Contract employee position through our client."), "contract")
+
 
 if __name__ == "__main__":
     unittest.main()
@@ -707,4 +730,31 @@ class Update9And10Tests(unittest.TestCase):  # module-level functions are not ru
         self.assertEqual([c["value"] for c in o(d="Remote anywhere, including India.")["eligible_countries"]], ["anywhere", "india"])
         # Agent 3 needs "anywhere" even when it is limited to the company's countries (it adds its own note)
         self.assertIn("anywhere", [c["value"] for c in o(d="Work from anywhere in the countries where we have a legal presence.")["eligible_countries"]])
+
+    def test_kratika_review_of_update_15(self):
+        from app.intel.rules import role_family
+
+        def o(d, title="X"):
+            return extract(JobInput(title=title, description=d))
+        self.assertIsNone(o("[Not open to C2C or 1099]")["engagement"]["value"])
+        self.assertIsNone(o("Grow long-term contract value with key accounts")["engagement"]["value"])
+        self.assertIsNone(o("Hybrid work arrangements are not available.")["work_model"]["value"])
+        self.assertEqual(o("A remote working environment is not an option.")["work_model"]["value"], "onsite")
+        for text in ["Migrate a hybrid monolith/microservices architecture", "greenfield or hybrid transformation programs",
+                     "Scrum, Kanban, or a hybrid", "Experience across on-prem, hybrid, and public cloud", "hybrid and cloud deployments",
+                     "regardless of whether the role is designated as on-site, hybrid or remote."]:
+            self.assertIsNone(o(text)["work_model"]["value"], text)
+        for text in ["Hybrid (3 days in office)", "This is a hybrid position based in London.", "Location: London - Hybrid",
+                     "London (hybrid)", "Workplace: Hybrid", "Contract role, hybrid.", "You will work in a hybrid setting.",
+                     "This role is hybrid.", "Hybrid\nBangalore", "Free team lunch on in-office days"]:
+            self.assertEqual(o(text)["work_model"]["value"], "hybrid", text)
+        for title, want in [("Content Strategist / UGC Engineer", "non_tech"), ("Healthcare Support/Security Oversight", "non_tech"),
+                            ("IT Systems Support Specialist", "it_support_infra"),
+                            ("Information System Security Officer", "security"), ("Unarmed Security Officer", "non_tech"),
+                            ("Growth & Demand Generation Manager", "non_tech")]:
+            self.assertEqual(role_family(title, ["salesforce"], ["salesforce"])[0], want, title)
+        for title, want in [("Senior DevOps Engineer (Data Platforms)", "devops_cloud"),
+                            ("Java, Angular & GCP Tech Lead", "software_engineering"),
+                            ("Solution Architect (.NET / Azure)", "software_engineering"), ("Cloud Engineer (AWS)", "devops_cloud")]:
+            self.assertEqual(o("Azure, AWS, GCP.", title)["role_family"]["value"], want, title)
 

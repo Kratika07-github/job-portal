@@ -32,7 +32,7 @@ No existing file changes (except the 2 `main.py` lines for the API, added by the
 ## Commands (inside `backend/`, venv active)
 
 ```bash
-python -m unittest tests.test_intel tests.test_intel_dedup tests.test_intel_golden -v   # 142 with test_eligibility (update 15), no database
+python -m unittest tests.test_intel tests.test_intel_dedup tests.test_intel_golden -v   # 143 with test_eligibility (update 16), no database
 python -m app.intel.cli sample                     # rules on 3 built-in JDs, no database
 
 # after: alembic upgrade head  (creates job_intel)
@@ -50,7 +50,7 @@ python -m app.intel.cli ontology-export --out ontology_review.csv   # skills + c
 ```
 
 Speed: about 3-25 ms per job on a laptop (skills are pre-filtered by a plain substring check before the regex; dedup
-writes changed cluster keys in bulk, 1,000 per statement). A changed `RULES_VERSION` (now `rules-17`) makes `--refresh`
+writes changed cluster keys in bulk, 1,000 per statement). A changed `RULES_VERSION` (now `rules-18`) makes `--refresh`
 re-run every job.
 
 ## Called from the fetch: `process_ids`
@@ -249,6 +249,23 @@ opening; empty = its own opening), `notes`. An empty gold cell skips that row fo
 The eval prints accuracy per field, precision / recall per restriction key (what Agent 03 relies on) and dedup accuracy
 over every pair of rows of the same company, each marked against the 95% target; `--mismatches` writes every
 disagreement to a CSV for the rule fixes.
+
+## Bug fixes after Agent 2 was declared complete (26 Nov, update 16, rules-18)
+
+Kratika, 26 Nov: Agent 2 rules are complete; from now on only bug fixes, no big changes.
+- Negation: "Not open to C2C or 1099" gives no engagement; "Hybrid work arrangements are not available" gives no work
+  model; "A remote working environment is not an option" = onsite.
+- **hybrid is now a yes-list** (Kratika's suggestion): only next to a work word (hybrid work / working / role / position
+  / schedule / arrangement / environment / setting / model / days ...), "role / position / job is hybrid", "a hybrid of
+  remote and office", N days a week in the office, in-office days, or as a label ("(Hybrid)", "London - Hybrid",
+  "Workplace: Hybrid", ", hybrid." at a sentence end, a line starting with "Hybrid"). "hybrid monolith / transformation /
+  Kanban / on-prem, hybrid, and public cloud / hybrid and cloud deployments" no longer count.
+- "regardless of whether the role is designated as on-site, hybrid or remote" skipped; "long-term contract value" is not
+  a contract.
+- Role family: Information System(s) Security Officer / ISSO = security; security guards / officers / oversight,
+  healthcare support, UGC / content strategists, demand generation / growth managers = non_tech; "IT Systems Support" =
+  it_support_infra; DevOps / SRE titles = devops_cloud even with "Data Platforms"; Java / Angular / .NET / React ...
+  leads and architects = software_engineering even with a cloud name in the title.
 
 ## Kratika's review of update 14 (26 Nov, update 15, rules-17) — Agent 2 complete
 

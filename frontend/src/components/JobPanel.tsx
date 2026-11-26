@@ -2,7 +2,7 @@ import { Link } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
 
 import { fetchJob } from "../api";
-import ApplyEmails from "./ApplyEmails";
+import ApplyEmailButton from "./ApplyEmails";
 import Description from "./Description";
 import { Chip, ErrorBox, Loading } from "./ui";
 import { formatSalaryLong, JOB_TYPE_LABELS, timeAgo, WORKPLACE_LABELS } from "../lib/format";
@@ -48,6 +48,7 @@ export default function JobPanel({ id }: { id: number }) {
                 Original posting
               </a>
             ) : null}
+            <ApplyEmailButton emails={j.apply_emails} title={j.title} company={j.company} link={j.job_url || j.apply_url} />
             {j.apply_url || j.job_url ? (
               <a
                 href={(j.apply_url || j.job_url) as string}
@@ -70,7 +71,6 @@ export default function JobPanel({ id }: { id: number }) {
           {j.seniority ? <Chip>{j.seniority}</Chip> : null}
           {salary ? <Chip>{salary}</Chip> : null}
         </div>
-        <ApplyEmails emails={j.apply_emails} title={j.title} company={j.company} link={j.job_url || j.apply_url} />
       </header>
 
       <section aria-label="Job details" className="bg-white border border-line rounded-xl p-6 flex flex-col gap-5">
