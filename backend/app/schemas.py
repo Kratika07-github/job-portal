@@ -1,6 +1,6 @@
 from datetime import datetime
 
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, ConfigDict, field_validator
 
 
 class JobSummary(BaseModel):
@@ -35,6 +35,16 @@ class JobDetail(JobSummary):
     first_seen_at: datetime
     last_seen_at: datetime
     apply_emails: list[str] = []  # addresses the post gives for applying (app.ingest.apply_email), worked out on read
+
+    @field_validator("apply_emails", mode="before")
+    @classmethod
+    def _split_stored(cls, v):
+        """jobs.apply_emails is stored as text ("a@x.com, b@y.com") or NULL; the API gives a list."""
+        if v is None:
+            return []
+        if isinstance(v, str):
+            return [e.strip() for e in v.split(",") if e.strip()]
+        return v
 
 
 class JobList(BaseModel):
