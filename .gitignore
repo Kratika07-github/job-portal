@@ -28,3 +28,6 @@ data/raw/*
 *.bak
 apply_*.sh
 *_report.csv
+
+data/targets/*.xlsx
+data/seeds/cc_*_ids.json
