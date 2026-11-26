@@ -183,6 +183,7 @@ export default function Jobs() {
   const posted = params.get("posted") ?? "";
   const types = (params.get("type") ?? "").split(",").filter(Boolean);
   const remote = params.get("remote") === "1";
+  const applyEmail = params.get("email") === "1";
   const selected = Number(params.get("job") ?? "") || null;
   const page = Math.max(1, Number(params.get("page") ?? "1") || 1);
   const wide = useWide();
@@ -214,11 +215,11 @@ export default function Jobs() {
   }, [qInput, locInput]);
 
   const jobs = useQuery({
-    queryKey: ["jobs", { q, source, location, country, hasSalary, posted, types, remote, page }],
+    queryKey: ["jobs", { q, source, location, country, hasSalary, posted, types, remote, applyEmail, page }],
     queryFn: () =>
       fetchJobs({
         q, source, location, country, hasSalary, page, pageSize: PAGE_SIZE,
-        jobTypes: types, postedDays: posted ? Number(posted) : undefined, remote,
+        jobTypes: types, postedDays: posted ? Number(posted) : undefined, remote, applyEmail,
       }),
     placeholderData: keepPreviousData,
   });
@@ -307,6 +308,18 @@ export default function Jobs() {
             onRemote={(on) => update({ remote: on ? "1" : "" })}
             onClear={() => update({ type: "", remote: "" })}
           />
+          <button
+            type="button"
+            aria-pressed={applyEmail}
+            onClick={() => update({ email: applyEmail ? "" : "1" })}
+            title="Only jobs whose post gives an e-mail address to send a resume to"
+            className={`inline-flex items-center gap-2 min-h-11 px-4 rounded-lg border text-sm font-semibold ${
+              applyEmail ? "border-brand bg-brand text-white" : "border-[#D0D5DD] bg-white text-body hover:border-brand"
+            }`}
+          >
+            <span aria-hidden="true">✉</span>
+            Recruiter email
+          </button>
         </div>
 
         <div className="flex flex-col gap-3">
@@ -385,6 +398,7 @@ export default function Jobs() {
                       {job.job_type ? <span className="px-2 py-0.5 rounded-md bg-[#F2F4F7] text-xs font-medium text-body">{JOB_TYPE_LABELS[job.job_type]}</span> : null}
                       {job.workplace_type ? <span className="px-2 py-0.5 rounded-md bg-[#F2F4F7] text-xs font-medium text-body">{WORKPLACE_LABELS[job.workplace_type]}</span> : null}
                       {salary !== "—" ? <span className="px-2 py-0.5 rounded-md bg-[#E7F6EC] text-xs font-medium text-[#11692F]">{salary}</span> : null}
+                      {job.has_apply_email ? <span className="px-2 py-0.5 rounded-md bg-[#EEF2FF] text-xs font-medium text-brand">✉ Email to apply</span> : null}
                     </span>
                   </Link>
                 </li>

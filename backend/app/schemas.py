@@ -21,6 +21,7 @@ class JobSummary(BaseModel):
     currency: str | None
     salary_period: str | None
     posted_at: datetime | None
+    has_apply_email: bool = False  # the post gives an e-mail to apply (jobs.apply_emails)
 
 
 class JobDetail(JobSummary):
@@ -33,6 +34,7 @@ class JobDetail(JobSummary):
     apply_url: str | None
     first_seen_at: datetime
     last_seen_at: datetime
+    apply_emails: list[str] = []  # addresses the post gives for applying (app.ingest.apply_email), worked out on read
 
 
 class JobList(BaseModel):

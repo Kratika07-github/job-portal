@@ -561,6 +561,11 @@ _CERT_PATTERNS = [(cid, _pattern(phrases)) for cid, (_, _, phrases) in CERTIFICA
 _CERT_NEEDLES = {cid: tuple({p.lstrip("=").lower() for p in phrases}) for cid, (_, _, phrases) in CERTIFICATIONS.items()}
 
 
+# "SAP" that is not the software: defense Special Access Program, DOT Substance Abuse Professional (trucking).
+DEFENSE_SAP = re.compile(r"special access|\bsap/sar\b|\bsar\b|\bclearance\b|polygraph|ts/sci|\bdod\b|top secret|"
+                         r"substance abuse|\bdot\b|\bcdl\b|drug (?:and|&) alcohol|fmcsa|return[- ]to[- ]duty", re.I)
+
+
 def find_skills(text: str) -> dict[str, str]:
     """{skill_id: the phrase as written} for every ontology skill in the text (context rules applied)."""
     found: dict[str, str] = {}
@@ -573,6 +578,9 @@ def find_skills(text: str) -> dict[str, str]:
             if bad is None or not bad.match(text, m.end()):
                 found[skill.id] = m.group(0)
                 break
+    # Defense JDs: "SAP" = Special Access Program (a clearance), not the software, when nothing else of SAP is named.
+    if "sap" in found and not any(k.startswith("sap_") for k in found) and DEFENSE_SAP.search(low):
+        del found["sap"]
     # Ambiguous words (discovery, apex, glue, cpq ...) only count next to their platform.
     for sid in list(found):
         ctx = BY_ID[sid].needs_context

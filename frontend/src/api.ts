@@ -16,6 +16,7 @@ export type JobSummary = {
   currency: string | null;
   salary_period: "hour" | "day" | "week" | "month" | "year" | null;
   posted_at: string | null;
+  has_apply_email?: boolean; // the post gives an e-mail to send a resume to
 };
 
 export type JobDetail = JobSummary & {
@@ -28,6 +29,7 @@ export type JobDetail = JobSummary & {
   apply_url: string | null;
   first_seen_at: string;
   last_seen_at: string;
+  apply_emails?: string[]; // addresses the post gives for applying (empty for most jobs)
 };
 
 export type JobList = {
@@ -164,6 +166,7 @@ export type JobFilters = {
   jobTypes?: string[]; // full_time, contract, ..., "none" = not specified
   postedDays?: number; // posted in the last N days
   remote?: boolean;
+  applyEmail?: boolean; // only jobs whose post gives an e-mail to apply
   page: number;
   pageSize: number;
 };
@@ -237,6 +240,7 @@ export function fetchJobs(f: JobFilters): Promise<JobList> {
   if (f.jobTypes && f.jobTypes.length) p.set("job_type", f.jobTypes.join(","));
   if (f.postedDays) p.set("posted_within_days", String(f.postedDays));
   if (f.remote) p.set("remote", "true");
+  if (f.applyEmail) p.set("apply_email", "true");
   p.set("page", String(f.page));
   p.set("page_size", String(f.pageSize));
   return request<JobList>(`/v1/jobs?${p.toString()}`);

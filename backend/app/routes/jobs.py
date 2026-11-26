@@ -7,6 +7,7 @@ from sqlalchemy import func, or_, select
 from sqlalchemy.orm import Session
 
 from app.db import get_db
+from app.ingest.apply_email import apply_emails
 from app.models import Job
 from app.schemas import JobDetail, JobList, JobSummary, NameCount
 
@@ -50,6 +51,7 @@ def list_jobs(
                                                    "internship, none (= not specified)"),
     posted_within_days: int | None = Query(None, ge=1, le=60, description="posted in the last N days (1 = today)"),
     remote: bool = Query(False, description="only remote jobs (workplace field, or 'remote' in location or title)"),
+    apply_email: bool = Query(False, description="only jobs whose post gives an e-mail to send a resume to"),
     page: int = Query(1, ge=1),
     page_size: int = Query(25, ge=1, le=100),
     db: Session = Depends(get_db),
@@ -74,6 +76,8 @@ def list_jobs(
             filters.append(or_(*conds))
     if remote:
         filters.append(_remote_condition())
+    if apply_email:
+        filters.append(Job.apply_emails.is_not(None))
     if posted_within_days:
         filters.append(Job.posted_at >= datetime.now(timezone.utc) - timedelta(days=posted_within_days))
 
@@ -115,4 +119,6 @@ def get_job(job_id: int, db: Session = Depends(get_db)) -> JobDetail:
     job = db.get(Job, job_id)
     if job is None:
         raise HTTPException(status_code=404, detail="Job not found")
-    return JobDetail.model_validate(job)
+    out = JobDetail.model_validate(job)
+    out.apply_emails = apply_emails(job.description, job.apply_url)
+    return out

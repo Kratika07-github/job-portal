@@ -2,6 +2,7 @@ import { Link, useParams } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
 
 import { fetchJob } from "../api";
+import ApplyEmails from "../components/ApplyEmails";
 import Description from "../components/Description";
 import { Card, Chip, ErrorBox, Loading, SectionTitle } from "../components/ui";
 import { formatDate, formatDateTime, formatSalaryLong, JOB_TYPE_LABELS } from "../lib/format";
@@ -45,6 +46,7 @@ export default function JobDetailPage() {
                 {j.employment_type ? <Chip>{j.employment_type}</Chip> : null}
                 {j.seniority ? <Chip>{j.seniority}</Chip> : null}
               </div>
+              <ApplyEmails emails={j.apply_emails} title={j.title} company={j.company} link={j.job_url || j.apply_url} />
             </div>
             <div className="flex flex-wrap gap-2.5">
               {j.job_url ? (

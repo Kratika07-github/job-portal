@@ -13,6 +13,10 @@ Two postings join one cluster only inside the same company, and only with the sa
   - any title: two postings whose mandatory skills point at different platforms (SAP vs Java) never join
 Location (plan: company + title + location), applied after the requisition ID:
   - same requisition ID -> one opening, whatever the locations (one requisition posted in several cities)
+  - same source, no shared requisition ID -> never one opening (Kratika, 26 Nov: separate postings on one source are
+    separate openings; only cross-source copies with the same company + title + place are one opening)
+  - different requisition IDs -> never one opening (26 Nov, eval-auto: same title + same place with different IDs is
+    almost always extra headcount, not a repost)
   - same location, or both remote (same country or no country) -> one opening (reposts, aggregator copies)
   - different cities -> separate openings (14 clinics = 14 openings), unless the JD says it is open in several
     locations AND the two JD texts are near-identical (SimHash within NEAR_DUP_BITS)
@@ -79,6 +83,7 @@ class Item:
     text_simhash: str | None = None  # job_intel.data["text_simhash"]
     multi_location: bool = False  # the JD / location says it is open in several places
     loc: str | None = None  # filled by cluster(): normalized location key
+    source: str | None = None  # jobs.source: two postings on the same source never join without a shared requisition ID
 
 
 def _norm_country(country: str | None) -> str:
@@ -219,6 +224,8 @@ def _similar(a: str, b: str) -> bool:
 class _UnionFind:
     def __init__(self) -> None:
         self.parent: dict = {}
+        self.reqs: dict = {}  # root -> requisition IDs in the group
+        self.sources: dict = {}  # root -> sources of the group's postings
 
     def find(self, x):
         self.parent.setdefault(x, x)
@@ -231,6 +238,20 @@ class _UnionFind:
         ra, rb = self.find(a), self.find(b)
         if ra != rb:
             self.parent[rb] = ra
+            if rb in self.reqs:
+                self.reqs.setdefault(ra, set()).update(self.reqs.pop(rb))
+            if rb in self.sources:
+                self.sources.setdefault(ra, set()).update(self.sources.pop(rb))
+
+    def can_join(self, a, b) -> bool:
+        """Two groups that both carry requisition IDs, and share none, are different openings."""
+        ra, rb = self.reqs.get(self.find(a)), self.reqs.get(self.find(b))
+        if ra and rb and ra.isdisjoint(rb):
+            return False
+        # Kratika, 26 Nov: without a shared requisition ID, two postings on the same source are two openings; only copies
+        # of one posting on different sources (company + title + place) are one opening.
+        sa, sb = self.sources.get(self.find(a)), self.sources.get(self.find(b))
+        return not (sa and sb and not sa.isdisjoint(sb))
 
 
 def cluster(items: list[Item]) -> dict[int, str | None]:
@@ -251,8 +272,11 @@ def cluster(items: list[Item]) -> dict[int, str | None]:
         by_req: dict[str, int] = {}
         for it, _ in rows:
             uf.find(it.job_id)
+            if it.source:
+                uf.sources.setdefault(uf.find(it.job_id), set()).add(it.source.lower())
             if it.requisition_id:
                 rid = it.requisition_id.upper()
+                uf.reqs.setdefault(uf.find(it.job_id), set()).add(rid)
                 if rid in by_req:
                     uf.union(by_req[rid], it.job_id)
                 else:
@@ -276,7 +300,7 @@ def cluster(items: list[Item]) -> dict[int, str | None]:
                 if rep_it.job_id in seen_ids:
                     continue
                 seen_ids.add(rep_it.job_id)
-                if compatible(rep_it.skills, it.skills, generic) and same_place(rep_it, it):
+                if compatible(rep_it.skills, it.skills, generic) and same_place(rep_it, it) and uf.can_join(rep_it.job_id, it.job_id):
                     uf.union(rep_it.job_id, it.job_id)
                     break
             else:
@@ -308,7 +332,7 @@ def cluster(items: list[Item]) -> dict[int, str | None]:
                     generic = is_generic(t1) or is_generic(t2)
                     for i1 in subs[t1]:
                         for i2 in subs[t2]:
-                            if compatible(i1.skills, i2.skills, generic) and same_place(i1, i2):
+                            if compatible(i1.skills, i2.skills, generic) and same_place(i1, i2) and uf.can_join(i1.job_id, i2.job_id):
                                 uf.union(i1.job_id, i2.job_id)
         # name each cluster after its most common title (shortest on a tie); a generic title, or a title shared by
         # several clusters, also gets its main skills ("senior technical lead [java,spring]"), or #first job id
@@ -322,22 +346,31 @@ def cluster(items: list[Item]) -> dict[int, str | None]:
             found = {it.loc for it, _ in ms if it.loc}
             locs[root] = found.pop() if len(found) == 1 else ("multi" if found else None)
         name_count = Counter((names[r], locs[r]) for r in members)
+
+        def top3(ms) -> list[str]:  # one tie-break everywhere (most postings, then alphabetical)
+            skill_count = Counter(sk for it, _ in ms for sk in it.skills)
+            return [sk for sk, _ in sorted(skill_count.items(), key=lambda kv: (-kv[1], kv[0]))[:3]]
+
         keys: dict[int, str] = {}
         for root, ms in members.items():
             name = names[root]
             if is_generic(name) or name_count[(name, locs[root])] > 1:
-                skill_count = Counter(sk for it, _ in ms for sk in it.skills)
-                top = [sk for sk, _ in sorted(skill_count.items(), key=lambda kv: (-kv[1], kv[0]))[:3]]
+                top = top3(ms)
                 if top and name_count[(name, locs[root])] > 1:
                     same = [r for r in members if (names[r], locs[r]) == (name, locs[root])]
-                    tops = [tuple(sorted(sk for sk, _ in Counter(s for it, _ in members[r] for s in it.skills).most_common(3))) for r in same]
-                    clash = tops.count(tuple(sorted(top))) > 1
+                    clash = [tuple(sorted(top3(members[r]))) for r in same].count(tuple(sorted(top))) > 1
                 else:
                     clash = False
                 name = (f"{name} [{','.join(sorted(top))}]" if top else name)
                 if not top or clash:
                     name += f" #{min(it.job_id for it, _ in ms)}"
             keys[root] = _key(company, name, locs[root])
+        # safety: two groups must never share a key (a shared key would merge them in job_intel)
+        seen: dict[str, int] = {}
+        for root in sorted(keys, key=lambda r: min(it.job_id for it, _ in members[r])):
+            if keys[root] in seen:
+                keys[root] = _key(company, f"{keys[root].split('|')[1]} #{min(it.job_id for it, _ in members[root])}", locs[root])
+            seen[keys[root]] = root
         for it, _ in rows:
             out[it.job_id] = keys[uf.find(it.job_id)]
     return out

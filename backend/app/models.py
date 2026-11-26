@@ -85,11 +85,18 @@ class Job(Base):
     description: Mapped[str | None] = mapped_column(Text)
     job_url: Mapped[str | None] = mapped_column(Text)
     apply_url: Mapped[str | None] = mapped_column(Text)
+    # e-mails the post gives for applying, comma-separated (app.ingest.apply_email); NULL = none. Set on every fetch.
+    apply_emails: Mapped[str | None] = mapped_column(Text)
     posted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 
     first_seen_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=utcnow)
     last_seen_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=utcnow)
     raw: Mapped[dict | None] = mapped_column(JSONType)
+
+    @property
+    def has_apply_email(self) -> bool:
+        """The post gives an e-mail to apply (for JobSummary)."""
+        return bool(self.apply_emails)
 
 
 class AtsBoard(Base):

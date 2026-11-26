@@ -32,7 +32,7 @@ No existing file changes (except the 2 `main.py` lines for the API, added by the
 ## Commands (inside `backend/`, venv active)
 
 ```bash
-python -m unittest tests.test_intel tests.test_intel_dedup tests.test_intel_golden -v   # 131 with test_eligibility (update 10), no database
+python -m unittest tests.test_intel tests.test_intel_dedup tests.test_intel_golden -v   # 142 with test_eligibility (update 15), no database
 python -m app.intel.cli sample                     # rules on 3 built-in JDs, no database
 
 # after: alembic upgrade head  (creates job_intel)
@@ -50,7 +50,7 @@ python -m app.intel.cli ontology-export --out ontology_review.csv   # skills + c
 ```
 
 Speed: about 3-25 ms per job on a laptop (skills are pre-filtered by a plain substring check before the regex; dedup
-writes changed cluster keys in bulk, 1,000 per statement). A changed `RULES_VERSION` (now `rules-11`) makes `--refresh`
+writes changed cluster keys in bulk, 1,000 per statement). A changed `RULES_VERSION` (now `rules-17`) makes `--refresh`
 re-run every job.
 
 ## Called from the fetch: `process_ids`
@@ -250,6 +250,117 @@ The eval prints accuracy per field, precision / recall per restriction key (what
 over every pair of rows of the same company, each marked against the 95% target; `--mismatches` writes every
 disagreement to a CSV for the rule fixes.
 
+## Kratika's review of update 14 (26 Nov, update 15, rules-17) — Agent 2 complete
+
+Decision: Sales / Solutions / Field Application / Customer Success Engineers stay tech (unchanged).
+- Engagement: "Independent contractors worldwide welcome" = freelance (up to two words before "welcome");
+  "a background as a freelancer" is experience; "apprenticeship or equivalent training", "developing apprenticeship
+  opportunities", "available for this temporary role may include the following", French "contrat permanent" (benefits)
+  give nothing; the title decides first: Internship / Co-op / Werkstudent / Apprentice = internship, "PT ..." / "(PT)" =
+  part-time (not physical therapists).
+- Work model: hybrid not for vehicles, renewable energy / power / battery, components, "hybrid IC/management role",
+  workforce models; German "kein Hybrid" is a negation; "100 % Remote" with a space; "remote" as a topic ("advise on
+  employment matters such as remote work", "familiarity with remote and hybrid workforce models") is skipped.
+- Role family: UI / UX / product / visual / mobile UI designers = product_design; SDE / SWE = software; tax titles
+  (administrator, accountant ...) = non_tech; "administrator" keeps a title technical only as system / network /
+  database / Salesforce / ServiceNow / ... administrator; generic engineer titles in a manufacturing / mechanical /
+  electrical department (tags) = other_engineering (Actalent), software / embedded / firmware titles stay software.
+- Skills: "SAP" alone next to DOT / CDL / substance-abuse / drug-and-alcohol words (trucking) is not the software
+  (same guard as defense Special Access Program).
+- eligible_countries: anywhere / India-APAC words in law / privacy / compliance sentences do not count ("privacy laws
+  in APAC region"); "anywhere where we have a presence" is still passed on (Agent 3 adds its own note).
+
+## Kratika's decisions and review of update 12 (26 Nov, update 14, rules-16)
+
+Decisions: "seasonal" gives no engagement from the JD; "Remote or Hybrid" (also "Remote/Hybrid", "hybrid or remote") =
+remote, the quote keeps both words; apprenticeship = internship; dedup without a shared requisition ID: postings on the
+same source are separate openings, copies on different sources with the same company + title + place are one opening
+(`Item.source`, loaded from jobs.source).
+- Regression fixed: "Day shift, on-site." = onsite again (not after "occasionally / sometimes").
+- Engagement: freelance only where it names this job ("freelance position", "as a freelancer", "1099 contractor
+  role", "independent contractor role / opportunity", "Independent Contractor | Part-Time", "contractors welcome"), not
+  "feedback to freelancers", "recommend independent contractors", "1099 preparation"; "1099 contractors and
+  Corp-to-Corp arrangements will not be considered" is W2-only, not a contract type; "whether you need a part-time
+  position" skipped.
+- Role family: a software title keeps software unless the mandatory skills name a business platform (AWS / Docker /
+  Kubernetes no longer make "Senior Software Engineer" devops); .NET / C# / Blazor are software, Azure services cloud,
+  SSIS / Fabric data (not Dynamics); "AI" as a domain word is not an AI job ("Lead Data Engineer ... AI", "Mobile
+  Engineer - AI Finance Agent"), "AI Engineer", "Machine Learning Engineer" still are; defense "SAP" (Special Access
+  Program with clearance / TS/SCI / polygraph words, no other SAP skill) is not the software.
+
+## Changes from the third eval-auto run (26 Nov, update 13, rules-15)
+
+- Engagement: "as an ... Contract Specialist", "contract resource", "non-contract roles" are not contract. Part-time,
+  internship and "temporary role" are skipped in benefit / policy / requirement sentences ("Part-time employee coverage",
+  "doesn't apply to part-time roles", "Benefits available for this temporary role", "internship or project experience").
+- Work model: "100% / fully remote", "remote-first", "expected to be remote" win over a hybrid option for some candidates;
+  hybrid not for delivery / financing / connectivity / self-service / "hybrid software ... role" / "hybrid and
+  multi-cloud"; generic sentences skipped ("Flexible Work Arrangements", "for hybrid roles", "if this role is hybrid",
+  outsourced / onshore / offshore delivery).
+- Role family: "_" in titles read as spaces ("SAP_BTP_RAP_ABAP_..."); Salesforce / MuleSoft / Marketing Cloud keep a
+  business word technical ("Salesforce Marketing Cloud Consultant"); a recruiter title with SDE / software / engineer is
+  not a recruiter ("Software Dev Engineer I, Amazon University Talent Acquisition"); payroll, accountant, accounts
+  payable, P2P, supervisor titles are business-facing.
+
+## Changes from the second eval-auto run (26 Nov, update 12, rules-14)
+
+- Dedup: the "IDs visible" group that still mixed IDs (Ericsson "Intern-Software Developer", 2 IDs) was a naming bug:
+  two different groups got the same cluster_key because the top-3 skills were picked with two different tie-breaks.
+  One tie-break now, plus a guard that gives a repeated key a "#first job id" suffix.
+- Engagement: EEO "selection for training, including apprenticeship" / "rates of pay" sentences are boilerplate.
+- Work model: hybrid not for "Hybrid, Electric and Road bikes", "hybrid retrieval / growth engine", "cloud and hybrid";
+  "remote (e.g. telephone)" is not remote; company-wide sentences skipped ("many positions offer remote or hybrid ...
+  subject to change", "for onsite and hybrid roles ...", "office space ... for in-person working", "get together
+  quarterly").
+- Role family: SDE / SWE / software keep a business word technical ("Senior SDE, Amazon Tax"); "HCM / ERP / SCM cloud",
+  "Fusion", "functional consultant" = enterprise_apps (not devops); "infrastructure" keeps a title technical only as
+  infrastructure engineer / specialist / ...; business developer = non_tech; customer solutions / success / support
+  associates = non_tech; supplier / manufacturing quality, design assurance, machine design engineers =
+  other_engineering. Everyday analyst tools (SQL, Tableau, Power BI, SharePoint, M365, Python, Excel) no longer make
+  a skills family on their own; sourcing, travel & expense, clerk, technician, intern titles count as business-facing.
+
+## Changes from Kratika's eval-auto run (26 Nov, update 11, rules-13)
+
+- **Engagement, contract**: "contract" now counts only where it names the job type: "contract role / position /
+  basis", "on a (6-month) contract", "6 month contract", "Contract: 12 months", "Employment type: Contract", "W2
+  contract", C2C, "contract with possible extension", the word alone as a label ("Contract."), or the title
+  ("Inspector - Contract", "(Contract)"). Business text no longer counts ("contract records / execution / analysis /
+  discussions", "scope of the contract", "government and contractor engineers"). "Seasonal" only for the job itself
+  ("Seasonal Driver Helper"), not "seasonal ads / merchandise". "Intern" not in German "uns intern und", not
+  "non-internship"; "aprendiz" not "aprendizagem". "Full-time and part-time are available" = permanent, not part-time.
+  DURATION skips "6 months of project experience".
+- **Boilerplate on restrictions**: restrictions / openness skip EEO, E-Verify / Form I-9, privacy, "as applicable",
+  arrest-and-conviction-record sentences (`RESTRICTION_KEEP` keeps a sentence that still states a real requirement:
+  "does not sponsor", "must be a U.S. person", ITAR / export control, "must be/have"). Sentence ends ignore "U.S.".
+  experience_years ignores "at least 18 years old", "every two years thereafter", "background check".
+  commercial is not filtered: pay-transparency ranges next to "as applicable" are real pay.
+- **Role family**: "Project Engineer", "Engineering Technician", procurement / hardware / signal-integrity engineers,
+  "Mechanical Project Engineer", architectural / project / landscape architects -> other_engineering; recruiters ->
+  non_tech; "IT Operations", "End User Compute", "Production Support", SQL Server, infrastructure, ERP keep a business
+  word technical. A business title with 2+ mandatory skills of one platform family (SAP, Salesforce, ServiceNow,
+  Dynamics, enterprise apps, data, security) takes that family ("Operations Specialist" + SAP MM + SAP EWM = sap),
+  except business-facing titles that only use the tool (sales, account, customer success, marketing, HR, inventory,
+  finance, procurement ...).
+- **Work model**: strong on-site words first ("100% onsite", "no remote work", "cannot accommodate telecommute");
+  "hybrid" not as an adjective (program executions, multi-cloud, hybrid-cloud, project management, go-to-market, design);
+  "in-office days", "in office two days a week", "Remote-Tage" = hybrid; plain "on-site" only when it describes the role
+  (not "occasionally on-site", "interviews in person", "on-site presence may change"); perk sentences ("we offer",
+  "PTO", "benefits") are skipped. Still a choice: "Remote or Hybrid" = hybrid (stricter for Agent 03).
+- **eval-auto**: department truth uses only the first department segment (Actalent adds skill lists; keyword tags like
+  "SQL-Server-Engineer" are skipped); engagement prints the words behind the wrong answers; boilerplate check works like
+  production; title-vs-skills split into "worth a look" vs "title wins (expected)"; dedup also by groups, plus the share
+  of different-ID postings with near-identical JD text, plus any group that still mixes IDs with IDs visible.
+
+## Changes from the first eval-auto run (26 Nov, rules-12)
+
+- Engagement: "contract" is no longer the job type in "Contract type: Permanent", "Type of contract: Full-time",
+  "permanent / indefinite / employment contract", "government / federal / defense contractor", "contract officer /
+  vehicle / award". "Seasonal" and "temporary role" are checked after part-time ("Seasonal associate, part-time" =
+  part_time). First run: engagement accuracy 55% with permanent -> contract 180 and part_time -> contract 175.
+- Dedup: two postings with different requisition IDs never join (first run: with IDs hidden, 1,154 of 1,168 pairs put
+  together carried different IDs: same title + same place is usually extra headcount, not a repost).
+- Tests: every test is inside a `unittest.TestCase` (5 module-level tests from updates 9-10 were not run by unittest).
+
 ## Automatic accuracy check (`eval-auto`, read only; replaces the hand-labelled golden set)
 
 ```bash
@@ -268,7 +379,10 @@ Nothing is written to the database; the summary is printed and the wrong cases g
 2. **Dedup vs requisition ID.** Companies whose sampled jobs carry a requisition ID (from the JD) are loaded whole (the
    newest `--per-company` jobs). The ID is hidden, dedup runs, and pairs are counted: recall = same-ID pairs put in one
    opening, precision = pairs put together that really share the ID. Misses between different cities are counted
-   separately: dedup keeps different cities apart on purpose unless the JD says "multiple locations".
+   separately: dedup keeps different cities apart on purpose unless the JD says "multiple locations". The same is also
+   checked with the IDs visible, but only as a bug check: production uses the same IDs, so 100% there is expected and
+   is not an accuracy. The real accuracy is the "ID hidden" part (about 70% of jobs have no ID). With IDs hidden, low precision means: in these companies the
+   same title in the same place is usually a separate requisition, so for jobs with no ID the openings may be undercounted.
 3. **Evidence.** Every rule value's quote must be found in the title + cleaned JD, and the sentence that gave it must
    not be privacy / EEO / application text (`rules.BOILERPLATE_SENTENCE`). Engagement already skips such sentences
    (rules-11: "evaluate your application for employment or an independent contractor role, as applicable" is not a

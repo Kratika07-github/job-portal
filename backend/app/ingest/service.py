@@ -63,6 +63,7 @@ def _upsert_jobs(db: Session, source: str, rows: list[dict], now: datetime,
     Returns (new, updated, changed).
     """
     from app.ingest import events
+    from app.ingest.apply_email import apply_emails_text
 
     if not rows:
         return 0, 0, 0
@@ -82,11 +83,13 @@ def _upsert_jobs(db: Session, source: str, rows: list[dict], now: datetime,
     for i in range(0, len(rows), 200):
         batch = [{**r, "country": country_of(r.get("location_raw"), r.get("countries_allowed")),
                   "job_type": job_type_of(r.get("employment_type"), r.get("title"), r.get("description")),
+                  "apply_emails": apply_emails_text(r.get("description"), r.get("apply_url")),
                   "source": source, "first_seen_at": now, "last_seen_at": now} for r in rows[i : i + 200]]
         stmt = insert(Job).values(batch)
         update_cols = {f: getattr(stmt.excluded, f) for f in JOB_FIELDS + ["raw"]}
         update_cols["last_seen_at"] = stmt.excluded.last_seen_at
         update_cols["job_type"] = stmt.excluded.job_type
+        update_cols["apply_emails"] = stmt.excluded.apply_emails
         stmt = stmt.on_conflict_do_update(index_elements=["source", "source_job_id"], set_=update_cols)
         db.execute(stmt)
 

@@ -71,11 +71,29 @@ def engagement_truth(job_type: str | None, employment_type: str | None) -> str |
     return None
 
 
+def _trigger(quote: str) -> str:
+    """The word of the quote that gave the engagement value ("seasonal", "contract role", "part-time")."""
+    for _, pat in rules.ENGAGEMENT:
+        m = pat.search(quote)
+        if m:
+            return re.sub(r"\s+", " ", m.group(0).strip().lower())[:30]
+    m = rules.DURATION.search(quote)
+    return "duration: " + m.group(0).lower()[:20] if m else "title / other"
+
+
 def is_tech_truth(tags: str | None) -> bool | None:
     """True / False from a clear department word; None when there is none, or both kinds."""
     if not tags:
         return None
-    t = MECH_ENGINEERING.sub("manufacturing", tags)  # "Mechanical Engineering" is not IT
+    # Some sources put the department first and then the job's skills ("Manufacturing, Mechanical, & Electrical, cad ..."),
+    # others put keyword lists ("SQL-Server-Engineer; Database-Engineer"): only a real first department segment counts.
+    first = re.split(r"[;,]", tags)[0].strip()
+    if re.search(r"\w+-\w+-?\w*", first) and " " not in first:
+        return None
+    if tags.count(",") >= 4:  # department + skill list: the department is the first part (up to the "&" group)
+        parts = [x.strip() for x in tags.split(",")]
+        first = ", ".join(parts[:3]) if len(parts) > 2 and parts[2].startswith("&") else parts[0]
+    t = MECH_ENGINEERING.sub("manufacturing", first)  # "Mechanical Engineering" is not IT
     tech, non = bool(TECH_DEPT.search(t)), bool(NON_TECH_DEPT.search(t))
     return tech if tech != non else None
 
@@ -87,28 +105,33 @@ def _row(check, field, job, truth, pred, detail="") -> dict:
             "truth": truth, "predicted": pred, "detail": (detail or "")[:300]}
 
 
-def evaluate_fields(jobs: list[dict]) -> tuple[dict, list[dict]]:
+def evaluate_fields(jobs: list[dict], cache: dict | None = None) -> tuple[dict, list[dict]]:
     """jobs: dicts with the JobInput fields + id. Returns (summary per field, wrong-case rows)."""
     stats = {f: Counter() for f in ("work_model", "engagement", "is_tech")}
     confusion = {f: Counter() for f in stats}
     wrong: dict[str, list[dict]] = defaultdict(list)
+    words: Counter = Counter()
     for job in jobs:
-        base = JobInput(**{k: job.get(k) for k in JobInput.__dataclass_fields__})
-        checks = (
-            ("work_model", work_model_truth(job.get("workplace_type")),
-             replace(base, workplace_type=None, location_raw=None, tags=None, source=None)),
-            ("engagement", engagement_truth(job.get("job_type"), job.get("employment_type")),
-             replace(base, job_type=None, employment_type=None, tags=None)),
-            ("is_tech", is_tech_truth(job.get("tags")), replace(base, tags=None)),
-        )
-        for field, truth, inp in checks:
+        truths = {"work_model": work_model_truth(job.get("workplace_type")),
+                  "engagement": engagement_truth(job.get("job_type"), job.get("employment_type")),
+                  "is_tech": is_tech_truth(job.get("tags"))}
+        if not any(v is not None for v in truths.values()):
+            continue
+        hidden = None
+        if truths["work_model"] is not None or truths["engagement"] is not None:
+            # one run with every source field of both checks hidden: work_model never reads job_type / employment_type,
+            # engagement never reads workplace_type / location
+            base = JobInput(**{k: job.get(k) for k in JobInput.__dataclass_fields__})
+            hidden = extract(replace(base, workplace_type=None, location_raw=None, tags=None, source=None, job_type=None,
+                                     employment_type=None))
+        for field, truth in truths.items():
             if truth is None:
                 continue
-            obj = extract(inp)
-            if field == "is_tech":
+            if field == "is_tech":  # title + skills only, so the normal run is the JD-only answer
+                obj = _full(job, cache)
                 pred, ev = obj["is_tech"], f"role_family={obj['role_family']['value']} | department: {job.get('tags')}"
             else:
-                pred, ev = obj[field]["value"], obj[field]["evidence"]
+                pred, ev = hidden[field]["value"], hidden[field]["evidence"]
             s = stats[field]
             s["with_truth"] += 1
             if pred is None:
@@ -119,6 +142,8 @@ def evaluate_fields(jobs: list[dict]) -> tuple[dict, list[dict]]:
                 s["correct"] += 1
             elif field == "engagement" and pred in CONTRACT_LIKE and truth in CONTRACT_LIKE:
                 s["close"] += 1  # contract vs freelance vs contract-to-hire
+            if pred != truth and field == "engagement" and ev:
+                words[_trigger(ev)] += 1
             if pred != truth and len(wrong[field]) < MAX_EXAMPLES:
                 wrong[field].append(_row("ats_field", field, job, truth, pred, ev))
     summary = {}
@@ -133,6 +158,7 @@ def evaluate_fields(jobs: list[dict]) -> tuple[dict, list[dict]]:
         }
         if field == "engagement":
             summary[field]["accuracy_contract_types_merged_pct"] = _pct(s["correct"] + s["close"], s["predicted"])
+            summary[field]["wrong_because_of"] = [f"{w}: {n}" for w, n in words.most_common(8)]
     return summary, [r for rows in wrong.values() for r in rows]
 
 
@@ -143,76 +169,125 @@ def _norm_req(req: str | None) -> str | None:
     return r or None
 
 
-def evaluate_dedup(jobs: list[dict]) -> tuple[dict, list[dict]]:
-    """jobs: whole companies, dicts with JobInput fields + id + country. Requisition ID hidden during clustering."""
-    items, req, by_id = [], {}, {}
-    for job in jobs:
-        obj = extract(JobInput(**{k: job.get(k) for k in JobInput.__dataclass_fields__}))
-        r = _norm_req(obj["requisition_id"]["value"])
-        if r:
-            req[job["id"]] = r
-        by_id[job["id"]] = job
-        items.append(dedup.Item(job_id=job["id"], company=job.get("company"), title=job.get("title"), requisition_id=None,
-                                positions=obj["positions_explicit"]["value"],
-                                skills=tuple(s["id"] for s in obj["skills"]["mandatory"]), location_raw=job.get("location_raw"),
-                                country=job.get("country"), text_simhash=obj["text_simhash"],
-                                multi_location=bool(obj["multi_location"]["value"])))
-    keys = dedup.cluster(items)
-    item_by_id = {it.job_id: it for it in items}
-
-    groups: dict[tuple[str, str], list[int]] = defaultdict(list)  # (company, requisition) -> job ids
+def _pair_scores(keys: dict, req: dict, by_company: dict) -> dict:
+    """Pair counts over the jobs that have a requisition ID."""
+    groups: dict[tuple[str, str], list[int]] = defaultdict(list)
     for jid, r in req.items():
-        groups[(dedup.normalize_company(by_id[jid].get("company")), r)].append(jid)
-
-    same_pairs = same_merged = merged = 0
-    missed_other_place = 0
-    groups_multi = groups_whole = 0
-    misses, wrong_merges = [], []
-    for (_, r), ids in groups.items():
+        groups[(by_company[jid], r)].append(jid)
+    same_pairs = same_merged = whole = multi = 0
+    for ids in groups.values():
         if len(ids) < 2:
             continue
-        groups_multi += 1
-        if keys.get(ids[0]) and all(keys.get(j) == keys.get(ids[0]) for j in ids):
-            groups_whole += 1
+        multi += 1
+        whole += bool(keys.get(ids[0])) and all(keys.get(j) == keys.get(ids[0]) for j in ids)
         for i, a in enumerate(ids):
             for b in ids[i + 1:]:
                 same_pairs += 1
-                if keys.get(a) and keys.get(a) == keys.get(b):
-                    same_merged += 1
-                else:
-                    other_place = not dedup.same_place(item_by_id[a], item_by_id[b])
-                    missed_other_place += other_place
-                    if len(misses) < MAX_EXAMPLES:
-                        ja, jb = by_id[a], by_id[b]
-                        misses.append(_row("dedup", "missed_same_requisition", ja, r, keys.get(a),
-                                           f"other job {b}: {jb.get('title')} | {jb.get('location_raw')} -> {keys.get(b)} | "
-                                           f"this location: {ja.get('location_raw')}" + (" | different place" if other_place else "")))
+                same_merged += bool(keys.get(a)) and keys.get(a) == keys.get(b)
     clusters: dict[str, list[int]] = defaultdict(list)
     for jid in req:
         if keys.get(jid):
             clusters[keys[jid]].append(jid)
-    for key, ids in clusters.items():
+    merged = sum(len(ids) * (len(ids) - 1) // 2 for ids in clusters.values())
+    multi_groups = [ids for ids in clusters.values() if len(ids) > 1]
+    mixed = [ids for ids in multi_groups if len({req[j] for j in ids}) > 1]
+    return {"groups": multi, "whole": whole, "same_pairs": same_pairs, "same_merged": same_merged, "merged": merged,
+            "groups_put_together": len(multi_groups), "mixed_clusters": len(mixed),
+            "postings_in_mixed": sum(len(ids) for ids in mixed), "biggest_mixed": max((len(ids) for ids in mixed), default=0),
+            "mixed_ids": mixed}
+
+
+def evaluate_dedup(jobs: list[dict], cache: dict | None = None) -> tuple[dict, list[dict]]:
+    """jobs: whole companies, dicts with JobInput fields + id + country.
+    Run twice: requisition IDs hidden (do the title / place rules alone find the same openings?) and visible (production)."""
+    req, by_id, objs = {}, {}, {}
+    for job in jobs:
+        obj = _full(job, cache)
+        objs[job["id"]] = obj
+        r = _norm_req(obj["requisition_id"]["value"])
+        if r:
+            req[job["id"]] = r
+        by_id[job["id"]] = job
+
+    def items(with_ids: bool) -> list:
+        return [dedup.Item(job_id=j["id"], company=j.get("company"), title=j.get("title"),
+                           requisition_id=req.get(j["id"]) if with_ids else None,
+                           positions=objs[j["id"]]["positions_explicit"]["value"],
+                           skills=tuple(s["id"] for s in objs[j["id"]]["skills"]["mandatory"]),
+                           location_raw=j.get("location_raw"), country=j.get("country"),
+                           text_simhash=objs[j["id"]]["text_simhash"],
+                           multi_location=bool(objs[j["id"]]["multi_location"]["value"]), source=j.get("source")) for j in jobs]
+
+    hidden_items = items(False)
+    keys = dedup.cluster(hidden_items)
+    keys_ids = dedup.cluster(items(True))
+    company = {jid: dedup.normalize_company(j.get("company")) for jid, j in by_id.items()}
+    h, v = _pair_scores(keys, req, company), _pair_scores(keys_ids, req, company)
+    item_by_id = {it.job_id: it for it in hidden_items}
+    # Kratika's question: could the JD text (SimHash) tell a repost from extra headcount when there is no ID?
+    diff_pairs = near = 0
+    for ids in h["mixed_ids"]:
         for i, a in enumerate(ids):
             for b in ids[i + 1:]:
-                merged += 1
-                if req[a] != req[b] and len(wrong_merges) < MAX_EXAMPLES:
-                    wrong_merges.append(_row("dedup", "merged_different_requisition", by_id[a], req[a], key,
-                                             f"other job {b}: {by_id[b].get('title')} | requisition {req[b]}"))
-    wrong_merged = merged - same_merged
+                if req[a] != req[b]:
+                    diff_pairs += 1
+                    near += dedup._near_dup(item_by_id[a], item_by_id[b])
+
+    rows: list[dict] = []
+    groups: dict[tuple[str, str], list[int]] = defaultdict(list)
+    for jid, r in req.items():
+        groups[(company[jid], r)].append(jid)
+    missed_other_place = 0
+    for (_, r), ids in groups.items():
+        for i, a in enumerate(ids):
+            for b in ids[i + 1:]:
+                if not (keys.get(a) and keys.get(a) == keys.get(b)):
+                    other_place = not dedup.same_place(item_by_id[a], item_by_id[b])
+                    missed_other_place += other_place
+                    if len(rows) < MAX_EXAMPLES:
+                        ja, jb = by_id[a], by_id[b]
+                        rows.append(_row("dedup", "missed_same_requisition", ja, r, keys.get(a),
+                                         f"other job {b}: {jb.get('title')} | {jb.get('location_raw')} -> {keys.get(b)} | "
+                                         f"this location: {ja.get('location_raw')}" + (" | different place" if other_place else "")))
+    for ids in v["mixed_ids"]:  # should never happen: production keeps different IDs apart
+        j = by_id[ids[0]]
+        rows.append(_row("dedup", "ids_visible_still_mixed", j, ", ".join(sorted({req[x] for x in ids})[:8]), keys_ids.get(ids[0]),
+                         f"{len(ids)} postings: " + " | ".join(f"{x}: {by_id[x].get('title')} @ {by_id[x].get('location_raw')}"
+                                                                for x in ids[:6])))
+    clusters: dict[str, list[int]] = defaultdict(list)
+    for jid in req:
+        if keys.get(jid):
+            clusters[keys[jid]].append(jid)
+    for key, ids in sorted(clusters.items(), key=lambda kv: -len(kv[1])):  # biggest mixed groups first
+        reqs = sorted({req[j] for j in ids})
+        if len(reqs) > 1 and len(rows) < MAX_EXAMPLES * 2:
+            j = by_id[ids[0]]
+            rows.append(_row("dedup", "ids_hidden_merged_different_requisitions", j, f"{len(reqs)} different IDs", key,
+                             f"{len(ids)} postings, IDs {', '.join(reqs[:8])}{' ...' if len(reqs) > 8 else ''} | "
+                             f"locations: {'; '.join(sorted({str(by_id[x].get('location_raw')) for x in ids})[:4])}"))
     summary = {
         "jobs_loaded": len(jobs),
-        "companies": len({dedup.normalize_company(j.get("company")) for j in jobs}),
+        "companies": len(set(company.values())),
         "jobs_with_requisition_id": len(req),
-        "requisition_groups_with_2_plus_postings": groups_multi,
-        "groups_fully_together": groups_whole,
-        "same_requisition_pairs": same_pairs,
-        "recall_pct": _pct(same_merged, same_pairs),
+        "requisition_groups_with_2_plus_postings": h["groups"],
+        "groups_fully_together": h["whole"],
+        "same_requisition_pairs": h["same_pairs"],
+        "recall_pct": _pct(h["same_merged"], h["same_pairs"]),
         "missed_pairs_in_different_places": missed_other_place,
-        "pairs_put_together": merged,
-        "pairs_put_together_with_different_requisition": wrong_merged,
-        "precision_pct": _pct(same_merged, merged),
+        "pairs_put_together": h["merged"],
+        "pairs_put_together_with_different_requisition": h["merged"] - h["same_merged"],
+        "precision_pct": _pct(h["same_merged"], h["merged"]),
+        "groups_put_together": h["groups_put_together"],
+        "group_precision_pct": _pct(h["groups_put_together"] - h["mixed_clusters"], h["groups_put_together"]),
+        "different_id_pairs_with_near_identical_text_pct": _pct(near, diff_pairs),
+        "with_ids_mixed_groups": v["mixed_clusters"],
+        "mixed_groups": h["mixed_clusters"],
+        "postings_in_mixed_groups": h["postings_in_mixed"],
+        "biggest_mixed_group": h["biggest_mixed"],
+        "with_ids_recall_pct": _pct(v["same_merged"], v["same_pairs"]),
+        "with_ids_precision_pct": _pct(v["same_merged"], v["merged"]),
     }
-    return summary, misses + wrong_merges
+    return summary, rows
 
 
 # ---------------------------------------------------------------- 3. evidence, 4. title vs skills
@@ -242,17 +317,22 @@ def _patterns(field: str) -> list:
     if field.startswith("contracting_open."):
         return [rules.OPENNESS.get(field.split(".", 1)[1])]
     return {"engagement": [p for _, p in rules.ENGAGEMENT] + [rules.DURATION],
-            "work_model": [rules.HYBRID, rules.REMOTE, rules.ONSITE],
+            "work_model": [rules.ONSITE_STRONG, rules.HYBRID, rules.REMOTE, rules.ONSITE],
+            "commercial": [rules.RATE], "experience_years": [rules.YEARS],
             "duration": [rules.DURATION], "start": [rules.START],
             "seniority": [rules.SENIORITY_IN_JD], "requisition_id": [rules.REQUISITION]}.get(field, [])
 
 
 def from_boilerplate(field: str, quote: str) -> bool:
-    """True when the sentence that gave the value is privacy / EEO / application text."""
+    """True when the sentence that gave the value is privacy / EEO / application text (same test as production:
+    a restriction sentence that still states a real requirement, "does not sponsor", "U.S. person", is kept)."""
     for pat in _patterns(field):
         m = pat.search(quote) if pat is not None else None
         if m:
-            return bool(BOILERPLATE_SENTENCE.search(_sentence(quote, m.start(), m.end())))
+            sent = _sentence(quote, m.start(), m.end())
+            if field.startswith("restrictions.") and rules.RESTRICTION_KEEP.search(sent):
+                return False
+            return bool(BOILERPLATE_SENTENCE.search(sent))
     return bool(BOILERPLATE_SENTENCE.search(quote))
 
 
@@ -262,10 +342,11 @@ def evaluate_evidence(jobs: list[dict], cache: dict | None = None) -> tuple[dict
     shown: Counter = Counter()
     for job in jobs:
         obj = _full(job, cache)
-        haystack = ((job.get("title") or "") + "\n" + clean_text(job.get("description"))).lower()
+        haystack = ((job.get("title") or "") + "\n" + clean_text(job.get("description")) + "\n"
+                    + (job.get("location_raw") or "")).lower()  # multi_location may quote the location field
         for path, quote in _evidence_items(obj):
             field = _top(path)
-            if field in ("role_family",):  # the title itself
+            if field in ("role_family",) or quote.strip() == (job.get("title") or "").strip():  # the title itself
                 continue
             s = stats[field]
             s["values"] += 1
@@ -289,6 +370,7 @@ def evaluate_evidence(jobs: list[dict], cache: dict | None = None) -> tuple[dict
 
 def evaluate_title_vs_skills(jobs: list[dict], cache: dict | None = None) -> tuple[dict, list[dict]]:
     pairs: Counter = Counter()
+    kinds: Counter = Counter()
     rows: list[dict] = []
     checked = 0
     for job in jobs:
@@ -300,12 +382,18 @@ def evaluate_title_vs_skills(jobs: list[dict], cache: dict | None = None) -> tup
             continue
         checked += 1
         if title_fam != skills_fam and title_fam != "tech_other":
-            kind = "tech vs tech" if title_fam in TECH_FAMILIES else "title not tech, skills tech"
+            look = (title_fam not in TECH_FAMILIES and rules._strong_skills_family(mandatory)
+                    and not rules.BUSINESS_FACING.search(job.get("title") or "") and obj["role_family"]["value"] not in TECH_FAMILIES)
+            kind = "worth a look" if look else ("tech vs tech (title wins)" if title_fam in TECH_FAMILIES
+                                                else "business title using a tool (title wins)")
+            kinds[kind] += 1
             pairs[(title_fam, skills_fam)] += 1
             if len(rows) < MAX_EXAMPLES * 2:
                 rows.append(_row("title_vs_skills", kind, job, title_fam, skills_fam,
                                  f"final role_family={obj['role_family']['value']} | mandatory: {', '.join(mandatory[:6])}"))
+    rows.sort(key=lambda r: r["field"] != "worth a look")
     summary = {"jobs_with_both": checked, "disagree": sum(pairs.values()), "disagree_pct": _pct(sum(pairs.values()), checked),
+               "kinds": dict(kinds),
                "top_pairs": [f"title {t} vs skills {s}: {n}" for (t, s), n in pairs.most_common(10)]}
     return summary, rows
 
@@ -346,8 +434,8 @@ def run(db, sample: int = 3000, out: str = "eval.csv", dedup_companies: int = 25
         jobs += [_as_dict(r) for r in db.execute(select(*fields).where(Job.id.in_(picked[i:i + 500])))]
     log(f"[eval] {len(jobs)} sampled jobs loaded ({time.perf_counter() - t0:.0f} s)")
 
-    field_sum, field_rows = evaluate_fields(jobs)
     cache: dict = {}
+    field_sum, field_rows = evaluate_fields(jobs, cache)
     ev_sum, ev_rows = evaluate_evidence(jobs, cache)
     tv_sum, tv_rows = evaluate_title_vs_skills(jobs, cache)
     log(f"[eval] fields / evidence / title-vs-skills done ({time.perf_counter() - t0:.0f} s)")
@@ -362,7 +450,7 @@ def run(db, sample: int = 3000, out: str = "eval.csv", dedup_companies: int = 25
     for name, _ in with_req.most_common(dedup_companies):
         q = select(*fields).where(Job.company == name).order_by(Job.id.desc()).limit(per_company)
         company_jobs += [_as_dict(r) for r in db.execute(q)]
-    dd_sum, dd_rows = evaluate_dedup(company_jobs) if company_jobs else ({"jobs_loaded": 0}, [])
+    dd_sum, dd_rows = evaluate_dedup(company_jobs, cache) if company_jobs else ({"jobs_loaded": 0}, [])
     log(f"[eval] dedup done ({time.perf_counter() - t0:.0f} s)")
 
     with open(out, "w", newline="", encoding="utf-8-sig") as f:  # -sig: Excel shows the text right
@@ -387,8 +475,10 @@ def report(s: dict, log=print) -> None:
             f"({v['coverage_pct']}%) | accuracy {v['accuracy_pct']}%{extra}{mark(v['accuracy_pct'])}")
         for c in v["confusion_top"]:
             log(f"      {c}")
+        if v.get("wrong_because_of"):
+            log(f"      wrong because of: {'; '.join(v['wrong_because_of'])}")
     d = s["dedup_vs_requisition_id"]
-    log("\n2. Dedup vs requisition ID (ID hidden)")
+    log("\n2. Dedup vs requisition ID (first: ID hidden = title / place rules alone)")
     if d.get("jobs_loaded"):
         log(f"  {d['companies']} companies, {d['jobs_loaded']} jobs, {d['jobs_with_requisition_id']} with a requisition ID, "
             f"{d['requisition_groups_with_2_plus_postings']} IDs posted 2+ times ({d['groups_fully_together']} fully together)")
@@ -396,6 +486,16 @@ def report(s: dict, log=print) -> None:
             f"  (missed in different places: {d['missed_pairs_in_different_places']})")
         log(f"  precision {d['precision_pct']}% of {d['pairs_put_together']} pairs put together"
             f" (different ID: {d['pairs_put_together_with_different_requisition']}){mark(d['precision_pct'])}")
+        log(f"  by groups: {d['groups_put_together']} groups with 2+ ID postings, {d['mixed_groups']} mix different IDs "
+            f"({d['postings_in_mixed_groups']} postings, biggest {d['biggest_mixed_group']}) -> group precision "
+            f"{d['group_precision_pct']}%")
+        log(f"  different-ID postings in one group with near-identical JD text: "
+            f"{d['different_id_pairs_with_near_identical_text_pct']}% (high = the text cannot tell a repost from extra headcount)")
+        log(f"  share of jobs with a requisition ID: {_pct(d['jobs_with_requisition_id'], d['jobs_loaded'])}% "
+            f"(the rest is deduped by title + place only: the 'ID hidden' numbers above are the real accuracy for them)")
+        log(f"  bug check, IDs visible (NOT an accuracy: production uses the same IDs, so 100% is expected): "
+            f"groups still mixing IDs {d['with_ids_mixed_groups']}"
+            f"{'  OK' if not d['with_ids_mixed_groups'] else '  BUG: see ids_visible_still_mixed in the CSV'}")
     else:
         log("  no company with requisition IDs in the sample")
     log("\n3. Evidence quotes (rule values)")
@@ -406,5 +506,7 @@ def report(s: dict, log=print) -> None:
     log(f"  (fields not listed: every quote found, none from boilerplate)")
     t = s["title_vs_skills"]
     log(f"\n4. Title vs mandatory skills: {t['disagree']} of {t['jobs_with_both']} disagree ({t['disagree_pct']}%)")
+    for k, n in sorted(t.get("kinds", {}).items(), key=lambda kv: -kv[1]):
+        log(f"  {k}: {n}")
     for p in t["top_pairs"]:
         log(f"  {p}")

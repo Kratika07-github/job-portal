@@ -9,7 +9,7 @@ import unittest
 
 from app.intel import ontology
 from app.intel.clean import clean_text, split_sections
-from app.intel.rules import JobInput, extract
+from app.intel.rules import TECH_FAMILIES, JobInput, extract
 
 
 def run(title="", jd="", **kw):
@@ -325,7 +325,8 @@ class ExtractTests(unittest.TestCase):
         self.assertIsNone(run("Engineer", "Build APIs.")["seniority_from_years"]["value"])
 
     def test_engagement_from_gaps_csv(self):
-        self.assertEqual(run("Seasonal: General Merchandise, Inbound (Stocking)")["engagement"]["value"], "contract")
+        # Kratika, 26 Nov: "seasonal" gives no engagement from the JD
+        self.assertIsNone(run("Seasonal: General Merchandise, Inbound (Stocking)")["engagement"]["value"])
         self.assertEqual(run("Stage - Solution Engineer - 6 mois (Janvier 2027)")["engagement"]["value"], "internship")
         self.assertEqual(run("Werkstudent - Legal (M/W/D)")["engagement"]["value"], "internship")
         # contract as a business noun is not an engagement
@@ -374,86 +375,336 @@ if __name__ == "__main__":
     unittest.main()
 
 
-def test_workday_oracle_ontology():
-    from app.intel import ontology as o
 
-    wd = o.find_skills("Workday HCM consultant: EIB, Workday Studio, calculated fields, Workday Payroll")
-    assert {"workday", "wd_hcm", "wd_integrations", "wd_reporting", "wd_payroll"} <= set(wd)
-    ora = o.find_skills("Oracle Fusion Financials with OTBI and BI Publisher reports")
-    assert {"oracle_fusion", "oracle_fusion_fin", "oracle_reports"} <= set(ora)
-    # generic HR words alone are not Workday
-    assert o.find_skills("We handle absence management and time tracking for staff") == {}
-    # plain Oracle Database stays SQL, not an Oracle application
-    assert set(o.find_skills("Oracle Database and PL/SQL")) == {"sql"}
-    assert {"wd_certified", "oracle_exam"} <= set(o.find_certifications("Workday certified; Oracle 1Z0-1054"))
-    from app.intel.rules import role_family
+class Update9And10Tests(unittest.TestCase):  # module-level functions are not run by unittest
 
-    fam, _ = role_family("Consultant", ["workday", "wd_hcm"], ["workday", "wd_hcm"])
-    assert fam == "enterprise_apps"
+    def test_workday_oracle_ontology(self):
+        from app.intel import ontology as o
 
+        wd = o.find_skills("Workday HCM consultant: EIB, Workday Studio, calculated fields, Workday Payroll")
+        assert {"workday", "wd_hcm", "wd_integrations", "wd_reporting", "wd_payroll"} <= set(wd)
+        ora = o.find_skills("Oracle Fusion Financials with OTBI and BI Publisher reports")
+        assert {"oracle_fusion", "oracle_fusion_fin", "oracle_reports"} <= set(ora)
+        # generic HR words alone are not Workday
+        assert o.find_skills("We handle absence management and time tracking for staff") == {}
+        # plain Oracle Database stays SQL, not an Oracle application
+        assert set(o.find_skills("Oracle Database and PL/SQL")) == {"sql"}
+        assert {"wd_certified", "oracle_exam"} <= set(o.find_certifications("Workday certified; Oracle 1Z0-1054"))
+        from app.intel.rules import role_family
 
-def test_ontology_references_and_review_export():
-    from app.intel import ontology as o
-
-    for s in o.SKILLS:
-        for ref in s.equivalent + s.adjacent + s.needs_context:
-            assert ref in o.BY_ID, (s.id, ref)
-    for key, spec in o.SPECIALIZATIONS.items():
-        assert all(i in o.BY_ID for i in spec["core"] + spec["related"]), key
-        assert all(c in o.CERTIFICATIONS for c in spec["certs"]), key
-    rows = o.review_rows()
-    assert {r["platform"] for r in rows} == set(o.REVIEW_PLATFORMS)
-    assert all(set(r) == set(o.REVIEW_COLUMNS) for r in rows)
-    assert any(r["id"] == "wd_hcm" and r["role_in_spec"] == "core" for r in rows)
+        fam, _ = role_family("Consultant", ["workday", "wd_hcm"], ["workday", "wd_hcm"])
+        assert fam == "enterprise_apps"
 
 
-def test_engagement_ignores_privacy_boilerplate():
-    reddit = ("Build ad systems in Go.\nReddit may use your personal information to evaluate your application for employment "
-              "or an independent contractor role, as applicable.")
-    assert extract(JobInput(title="Software Engineer, Ads", description=reddit))["engagement"]["value"] is None
-    real = "This is an independent contractor role for 6 months. We process personal information per our privacy notice."
-    assert extract(JobInput(title="Developer", description=real))["engagement"]["value"] == "freelance"
-    both = "Full-time position. We evaluate your application for employment or contractor role, as applicable."
-    assert extract(JobInput(title="Developer", description=both))["engagement"]["value"] == "permanent"
-    eeo = "Duration: 6 months. See our applicant privacy notice for details."
-    assert extract(JobInput(title="Developer", description=eeo))["engagement"]["value"] == "contract"
+    def test_ontology_references_and_review_export(self):
+        from app.intel import ontology as o
+
+        for s in o.SKILLS:
+            for ref in s.equivalent + s.adjacent + s.needs_context:
+                assert ref in o.BY_ID, (s.id, ref)
+        for key, spec in o.SPECIALIZATIONS.items():
+            assert all(i in o.BY_ID for i in spec["core"] + spec["related"]), key
+            assert all(c in o.CERTIFICATIONS for c in spec["certs"]), key
+        rows = o.review_rows()
+        assert {r["platform"] for r in rows} == set(o.REVIEW_PLATFORMS)
+        assert all(set(r) == set(o.REVIEW_COLUMNS) for r in rows)
+        assert any(r["id"] == "wd_hcm" and r["role_in_spec"] == "core" for r in rows)
 
 
-def test_autoeval_truths_and_checks():
-    from app.intel import autoeval as a
-
-    assert a.work_model_truth("On-site") == "onsite" and a.work_model_truth(None) is None
-    assert a.engagement_truth("contract", None) == "contract"
-    assert a.engagement_truth(None, "FULL_TIME") == "permanent"
-    assert a.is_tech_truth("Engineering, Platform") is True
-    assert a.is_tech_truth("Retail Stores") is False
-    assert a.is_tech_truth("Mechanical Engineering") is False
-    assert a.is_tech_truth("Sales Engineering") is None  # both kinds: skipped
-    line = "Sell software. U.S. citizenship is required. Equal opportunity employer, we do not sponsor visas as applicable."
-    assert not a.from_boilerplate("restrictions.us_citizenship", line)
-    assert a.from_boilerplate("restrictions.no_sponsorship", line)
-
-    jobs = [
-        {"id": 1, "title": "Senior Java Developer", "company": "Acme", "description": "This is a fully remote role. Java, Spring.",
-         "workplace_type": "remote", "job_type": "full_time", "tags": "Engineering"},
-        {"id": 2, "title": "Store Associate", "company": "Acme", "description": "This role is hybrid.", "workplace_type": "onsite",
-         "tags": "Retail Stores"},
-    ]
-    s, rows = a.evaluate_fields(jobs)
-    assert s["work_model"]["jd_gave_a_value"] == 2 and s["work_model"]["correct"] == 1
-    assert s["is_tech"]["correct"] == 2
-    assert [r["job_id"] for r in rows] == [2]
+    def test_engagement_ignores_privacy_boilerplate(self):
+        reddit = ("Build ad systems in Go.\nReddit may use your personal information to evaluate your application for employment "
+                  "or an independent contractor role, as applicable.")
+        assert extract(JobInput(title="Software Engineer, Ads", description=reddit))["engagement"]["value"] is None
+        real = "This is an independent contractor role for 6 months. We process personal information per our privacy notice."
+        assert extract(JobInput(title="Developer", description=real))["engagement"]["value"] == "freelance"
+        both = "Full-time position. We evaluate your application for employment or contractor role, as applicable."
+        assert extract(JobInput(title="Developer", description=both))["engagement"]["value"] == "permanent"
+        eeo = "Duration: 6 months. See our applicant privacy notice for details."
+        assert extract(JobInput(title="Developer", description=eeo))["engagement"]["value"] == "contract"
 
 
-def test_autoeval_dedup_pairs():
-    from app.intel import autoeval as a
+    def test_autoeval_truths_and_checks(self):
+        from app.intel import autoeval as a
 
-    def job(i, title, req, loc):
-        return {"id": i, "title": title, "company": "Acme", "description": f"Job ID: {req}. {title} role.", "location_raw": loc}
+        assert a.work_model_truth("On-site") == "onsite" and a.work_model_truth(None) is None
+        assert a.engagement_truth("contract", None) == "contract"
+        assert a.engagement_truth(None, "FULL_TIME") == "permanent"
+        assert a.is_tech_truth("Engineering, Platform") is True
+        assert a.is_tech_truth("Retail Stores") is False
+        assert a.is_tech_truth("Mechanical Engineering") is False
+        assert a.is_tech_truth("Sales Engineering") is None  # both kinds: skipped
+        line = "Sell software. U.S. citizenship is required. Equal opportunity employer, we do not sponsor visas as applicable."
+        assert not a.from_boilerplate("restrictions.us_citizenship", line)
+        assert not a.from_boilerplate("restrictions.no_sponsorship", line)  # "do not sponsor" is a real requirement
+        pds = ("...arrest and conviction records in accordance with federal, state, and local laws and/or security clearance "
+               "requirements, including, as applicable:")
+        assert a.from_boilerplate("restrictions.security_clearance", pds)
 
-    jobs = [job(10, "Java Developer", "R-1001", "Austin, TX"), job(11, "Java Developer", "R-1001", "Austin, TX"),
-            job(12, "Java Developer", "R-1001", "Dallas, TX"), job(13, "Python Developer", "R-3003", "Austin, TX")]
-    s, rows = a.evaluate_dedup(jobs)
-    assert s["jobs_with_requisition_id"] == 4
-    assert s["same_requisition_pairs"] == 3 and s["missed_pairs_in_different_places"] == 2
-    assert s["recall_pct"] == 33.3 and s["precision_pct"] == 100.0
+        jobs = [
+            {"id": 1, "title": "Senior Java Developer", "company": "Acme", "description": "This is a fully remote role. Java, Spring.",
+             "workplace_type": "remote", "job_type": "full_time", "tags": "Engineering"},
+            {"id": 2, "title": "Store Associate", "company": "Acme", "description": "This role is hybrid.", "workplace_type": "onsite",
+             "tags": "Retail Stores"},
+        ]
+        s, rows = a.evaluate_fields(jobs)
+        assert s["work_model"]["jd_gave_a_value"] == 2 and s["work_model"]["correct"] == 1
+        assert s["is_tech"]["correct"] == 2
+        assert [r["job_id"] for r in rows] == [2]
+
+
+    def test_autoeval_dedup_pairs(self):
+        from app.intel import autoeval as a
+
+        def job(i, title, req, loc):
+            return {"id": i, "title": title, "company": "Acme", "description": f"Job ID: {req}. {title} role.", "location_raw": loc}
+
+        jobs = [job(10, "Java Developer", "R-1001", "Austin, TX"), job(11, "Java Developer", "R-1001", "Austin, TX"),
+                job(12, "Java Developer", "R-1001", "Dallas, TX"), job(13, "Python Developer", "R-3003", "Austin, TX")]
+        s, rows = a.evaluate_dedup(jobs)
+        assert s["jobs_with_requisition_id"] == 4
+        assert s["same_requisition_pairs"] == 3 and s["missed_pairs_in_different_places"] == 2
+        assert s["recall_pct"] == 33.3 and s["precision_pct"] == 100.0
+
+    def test_contract_word_is_not_the_job_type(self):
+        cases = {"Contract type: Permanent. Full time.": "permanent", "Permanent contract, 37.5 hours.": "permanent",
+                 "Type of contract: Full-time": "permanent", "We are a government contractor.": None,
+                 "Part-time, 20 hours a week. Contract type: part time": "part_time",
+                 "Seasonal associate for the holidays, part-time.": "part_time", "Seasonal associate for the holidays.": None,
+                 "This is a 6 month contract role.": "contract", "W2 contract, full-time hours": "contract",
+                 "As a federal contractor we comply with laws. This is a full-time role.": "permanent"}
+        for text, want in cases.items():
+            self.assertEqual(extract(JobInput(title="Associate", description=text))["engagement"]["value"], want, text)
+
+    def test_different_requisition_ids_never_join(self):
+        from app.intel import dedup
+        from app.intel import autoeval as a
+
+        items = [dedup.Item(1, "Acme", "Cashier", "R1", location_raw="Austin, TX"),
+                 dedup.Item(2, "Acme", "Cashier", "R2", location_raw="Austin, TX"),
+                 dedup.Item(3, "Acme", "Cashier", "R1", location_raw="Dallas, TX")]
+        keys = dedup.cluster(items)
+        self.assertEqual(keys[1], keys[3])
+        self.assertNotEqual(keys[1], keys[2])
+
+        def job(i, req, loc):
+            return {"id": i, "title": "Cashier", "company": "Acme", "description": f"Job ID: {req}. Cashier role.", "location_raw": loc}
+
+        s, rows = a.evaluate_dedup([job(1, "R-11", "Austin, TX"), job(2, "R-22", "Austin, TX"), job(3, "R-33", "Austin, TX")])
+        self.assertEqual(s["precision_pct"], 0.0)  # IDs hidden: same title + place looks like one opening
+        self.assertEqual(s["postings_in_mixed_groups"], 3)
+        self.assertIsNone(s["with_ids_precision_pct"])  # IDs visible: nothing merged, nothing wrong
+
+    def test_engagement_from_first_eval_auto_run(self):
+        cases = {"Stay current with present, future, seasonal and special ads.": None,
+                 "Ride Along with a Driver as a Seasonal Driver Helper": None,
+                 "handle review of agreements, contract records and obligations": None,
+                 "Lead commercial negotiations and contract discussions.": None,
+                 "how the technical scope of the contract aligns with the program": None,
+                 "collaborate with other government and contractor engineers": None,
+                 "Unterstütze uns intern und in spannenden Kundenprojekten": None,
+                 "5+ years of non-internship professional experience": None,
+                 "recomendar programas de aprendizagem adequados.": None,
+                 "Full-Time and part-time are available.": "permanent",
+                 "Employment Type: Contract": "contract", "We are hiring on a contract basis.": "contract",
+                 "12-month contract with possible extension": "contract", "Hybrid role in our Pune office. Contract.": "contract",
+                 "6 months of project experience required.": None, "This is a 6 month project.": "contract"}
+        for text, want in cases.items():
+            self.assertEqual(extract(JobInput(title="Associate", description=text))["engagement"]["value"], want, text)
+        self.assertEqual(extract(JobInput(title="Inspector - Contract", description="Great job."))["engagement"]["value"], "contract")
+        self.assertIsNone(extract(JobInput(title="Contract Manager", description="Great job."))["engagement"]["value"])
+
+    def test_restrictions_skip_legal_boilerplate(self):
+        def r(text):
+            return extract(JobInput(title="X", description=text))["restrictions"]
+        self.assertNotIn("security_clearance", r("arrest and conviction records in accordance with laws and/or security "
+                                                 "clearance requirements, including, as applicable:"))
+        self.assertNotIn("work_authorization", r("We provide your Form I-9 information to confirm that you are authorized to "
+                                                 "work in the U.S. If E-Verify cannot confirm it, we are required to tell you."))
+        self.assertNotIn("work_authorization", r("Each individual has the right to work in a professional atmosphere that "
+                                                 "promotes equal employment opportunities."))
+        self.assertIn("no_sponsorship", r("A background screening is a condition of employment and Holder does not sponsor "
+                                          "applicants for immigration status."))
+        self.assertIn("green_card_or_citizen", r("Due to export regulations, candidate must be a U.S. person, a U.S. permanent "
+                                                 "resident, or have protected status."))
+        self.assertIsNone(extract(JobInput(title="Driver", description="Must be at least 18 years old and pass a background "
+                                                                         "check."))["experience_years"]["value"])
+
+    def test_role_family_from_first_eval_auto_run(self):
+        from app.intel.rules import role_family
+        cases = [("Project Engineer", [], "other_engineering"), ("Engineering Technician", [], "other_engineering"),
+                 ("Architectural Designer", [], "other_engineering"), ("Experienced Procurement Engineer", [], "other_engineering"),
+                 ("Remote Mechanical Project Engineer", [], "other_engineering"),
+                 ("Contract Engineering Recruiter", [], "non_tech"), ("End User Compute Support Specialist", [], "it_support_infra"),
+                 ("Operations Specialist", ["sap_mm", "sap_ewm"], "sap"), ("Operations Specialist", ["sap"], "non_tech"),
+                 ("Strategic Account Executive", ["salesforce"], "non_tech"),
+                 ("Customer Success Manager", ["sap", "sap_successfactors"], "non_tech"),
+                 ("Quality Assurance Engineer", [], "qa_testing"), ("IT Project Engineer", [], "software_engineering")]
+        for title, skills, want in cases:
+            self.assertEqual(role_family(title, skills, skills)[0], want, title)
+        self.assertIn(role_family("IT Operations Specialist", ["iam", "sn_itsm"], ["iam", "sn_itsm"])[0], TECH_FAMILIES)
+
+    def test_work_model_from_first_eval_auto_run(self):
+        cases = {"using metrics in waterfall, agile, and hybrid program executions.": None,
+                 "threats across hybrid multi-cloud environments": None, "a data center and hybrid-cloud strategy": None,
+                 "We offer flexible working hours with hybrid working models.": None,
+                 "This position is 100% onsite and cannot accommodate telecommute work.": "onsite",
+                 "This role is based in our Hong Kong office (no remote work).": "onsite",
+                 "Free team lunch on in-office days": "hybrid", "In office two days a week in NYC.": "hybrid",
+                 "On-site presence and requirements may change depending on our client's needs": None,
+                 "All interviews are conducted either in person or virtually.": None,
+                 "This is an onsite role.": "onsite", "Hybrid, three days per week in the Berlin office.": "hybrid",
+                 "This is a fully remote role.": "remote", "You will work on-site at our Dallas plant.": "onsite"}
+        for text, want in cases.items():
+            self.assertEqual(extract(JobInput(title="X", description=text))["work_model"]["value"], want, text)
+
+    def test_second_eval_auto_run(self):
+        from app.intel import dedup
+        from app.intel.rules import role_family
+
+        # two groups never share a cluster key (Ericsson: same title + place, different IDs, skill tie in another order)
+        items = [dedup.Item(1, "Ericsson", "Intern-Software Developer", "794960", location_raw="Beijing, China",
+                            skills=("llm", "linux", "deep_learning", "python")),
+                 dedup.Item(2, "Ericsson", "Intern-Software Developer", "794961", location_raw="Beijing, China",
+                            skills=("python", "deep_learning", "linux", "llm"))]
+        keys = dedup.cluster(items)
+        self.assertNotEqual(keys[1], keys[2])
+
+        def wm(text):
+            return extract(JobInput(title="X", description=text))["work_model"]["value"]
+        self.assertIsNone(wm("We feature a fleet of Hybrid, Electric and Road bikes"))
+        self.assertIsNone(wm("Experience with RAG, embeddings, vector or hybrid retrieval."))
+        self.assertIsNone(wm("receive messages during in-person or remote (e.g., telephone) interactions."))
+        self.assertIsNone(wm("While many positions offer remote or hybrid work options, these arrangements are subject to change."))
+        self.assertEqual(wm("Coinbase is remote-first. Expect to get together quarterly for in-person working sessions."), "remote")
+        self.assertIsNone(extract(JobInput(title="LPN", description=(
+            "rates of pay or other forms of compensation and selection for training, including apprenticeship, at all "
+            "levels of employment.")))["engagement"]["value"])
+        self.assertIn(role_family("Senior SDE, Amazon Tax", ["java", "aws"], ["java", "aws"])[0], TECH_FAMILIES)
+        self.assertEqual(role_family("HCM Cloud Functional Consultant", ["oracle_fusion", "oracle_fusion_hcm"],
+                                     ["oracle_fusion", "oracle_fusion_hcm"])[0], "enterprise_apps")
+        for title, skills in [("Sourcing Specialist", ["sap", "sap_ariba"]), ("Customer Solutions Associate", ["salesforce", "sf_apex"]),
+                              ("Assistant Manager, Metadata Servicing", ["sharepoint", "m365"])]:
+            self.assertNotIn(role_family(title, skills, skills)[0], TECH_FAMILIES, title)
+        self.assertIsNone(role_family("Project Associate", ["sql", "tableau"], ["sql", "tableau"])[0])
+        self.assertEqual(role_family("Senior Supplier Quality Engineer", [], [])[0], "other_engineering")
+
+
+    def test_third_eval_auto_run(self):
+        from app.intel.rules import role_family
+
+        def eng(text):
+            return extract(JobInput(title="X", description=text))["engagement"]["value"]
+
+        def wm(text):
+            return extract(JobInput(title="X", description=text))["work_model"]["value"]
+        for text in ["As an SPP Contract Specialist, you will help move business forward",
+                     "Acts as the primary contract resource for internal teams",
+                     "Part-time employee coverage is effective the first of the month.",
+                     "Full and part-time employees have access to the same benefits when eligible.",
+                     "Benefits available for this temporary role may include the following:",
+                     "Fresh graduates with relevant internship or project experience are welcome to apply."]:
+            self.assertIsNone(eng(text), text)
+        self.assertEqual(eng("This part-time role is a great fit."), "part_time")
+        self.assertEqual(eng("This is a temporary role for 3 months."), "contract")
+        self.assertEqual(wm("This is a 100% remote position, with an opportunity to work a hybrid schedule near Chicago."), "remote")
+        self.assertEqual(wm("Work is expected to be remote; however, the company reserves the right to require onsite work."), "remote")
+        for text in ["Flexible Work Arrangements – Hybrid or remote options, flexible hours.", "across hybrid and multi-cloud environments.",
+                     "Experience managing vendors across in-house, hybrid, and outsourced delivery models",
+                     "For Hybrid Roles: If this role is Hybrid, there will be an expectation"]:
+            self.assertIsNone(wm(text), text)
+        self.assertIn(role_family("Software Dev Engineer I, Amazon University Talent Acquisition", ["java"], ["java"])[0], TECH_FAMILIES)
+        self.assertEqual(role_family("Salesforce Marketing Cloud Consultant", ["salesforce"], ["salesforce"])[0], "salesforce")
+        self.assertEqual(role_family("SAP_BTP_RAP_ABAP_Cloud Assistant Manager", ["sap_abap", "sap_btp"], ["sap_abap", "sap_btp"])[0], "sap")
+        self.assertEqual(role_family("Payroll Manager", ["sap", "sap_successfactors"], ["sap", "sap_successfactors"])[0], "non_tech")
+
+    def test_kratika_review_of_update_12(self):
+        from app.intel import ontology
+        from app.intel.rules import role_family
+
+        def eng(text):
+            return extract(JobInput(title="X", description=text))["engagement"]["value"]
+
+        def wm(text):
+            return extract(JobInput(title="X", description=text))["work_model"]["value"]
+        for text in ["Only open to applicants who can be engaged on a W-2 basis. 1099 contractors and Corp-to-Corp "
+                     "arrangements will not be considered for this position.",
+                     "Provide feedback to junior designers and freelancers as needed",
+                     "interview and recommend new hires and independent contractors",
+                     "Support annual 1099 preparation and filing activities",
+                     "Salaries for part-time roles will be prorated", "Whether you need a part-time position or a place to grow",
+                     "Seasonal Support Driver"]:
+            self.assertIsNone(eng(text), text)
+        self.assertEqual(eng("This is a 1099 independent contractor role."), "freelance")
+        self.assertEqual(eng("Independent Contractor | Part-Time | USD 700 Monthly"), "freelance")
+        # regression found by Kratika
+        self.assertEqual(wm("Full-time. Must hold an active RN license. Day shift, on-site."), "onsite")
+        self.assertIsNone(wm("demonstrations for customers, primarily remotely and occasionally on-site."))
+        # Kratika's decision: "Remote or Hybrid" = remote
+        self.assertEqual(wm("Location: United States or Canada (Remote/Hybrid)"), "remote")
+        self.assertEqual(wm("This role may be remote or hybrid."), "remote")
+        self.assertEqual(wm("Hybrid work schedule (Monday & Friday remote; Tuesday-Thursday in-office)"), "hybrid")
+        # software titles keep software; .NET is software, not Dynamics; AI as a domain word is not an AI job
+        for title, skills, want in [("Senior Software Engineer", ["python", "java", "aws", "docker", "kubernetes"], "software_engineering"),
+                                    ("Director, Software Engineering", ["aws", "azure", "gcp"], "software_engineering"),
+                                    (".Net Software Developer", ["dotnet"], "software_engineering"),
+                                    ("Developer", ["dotnet", "csharp", "sql"], "software_engineering"),
+                                    ("Lead Data Engineer - Python, AWS, Snowflake, AI", ["spark", "snowflake"], "data_engineering"),
+                                    ("Mobile Engineer - AI Finance Agent", ["kotlin", "ios"], "software_engineering"),
+                                    ("AI Engineer", [], "data_science_ai"),
+                                    ("Software Developer", ["salesforce", "sf_apex", "sf_lwc"], "salesforce")]:
+            self.assertEqual(role_family(title, skills, skills)[0], want, title)
+        # defense "SAP" = Special Access Program
+        self.assertNotIn("sap", ontology.find_skills("Must hold an active TS/SCI clearance with SAP access."))
+        self.assertIn("sap", ontology.find_skills("SAP S/4HANA and SAP FICO experience."))
+
+    def test_dedup_by_source(self):
+        from app.intel import dedup
+        I = dedup.Item
+        keys = dedup.cluster([I(1, "Acme", "Cashier", None, location_raw="Austin, TX", source="greenhouse"),
+                              I(2, "Acme", "Cashier", None, location_raw="Austin, TX", source="greenhouse"),
+                              I(3, "Acme", "Cashier", None, location_raw="Austin, TX", source="linkedin"),
+                              I(4, "Acme", "Cashier", "R9", location_raw="Austin, TX", source="greenhouse"),
+                              I(5, "Acme", "Cashier", "R9", location_raw="Dallas, TX", source="greenhouse")])
+        self.assertNotEqual(keys[1], keys[2])  # same source: two openings
+        self.assertEqual(keys[1], keys[3])  # copy on another source: one opening
+        self.assertEqual(keys[4], keys[5])  # same requisition ID: one opening
+        self.assertEqual(len(set(keys.values())), 3)
+
+    def test_kratika_review_of_update_14(self):
+        from app.intel import ontology
+        from app.intel.rules import role_family
+
+        def o(title="X", d="", **kw):
+            return extract(JobInput(title=title, description=d, **kw))
+        self.assertEqual(o(d="Independent contractors worldwide welcome.")["engagement"]["value"], "freelance")
+        for text in ["You will work on hybrid and electric vehicles.", "Lead hybrid renewable energy projects.",
+                     "This is a hybrid IC/management role.", "deploy customer-hosted or hybrid components",
+                     "Familiarity with remote and hybrid workforce models",
+                     "advise on employment matters such as remote work, leave and benefits"]:
+            self.assertIsNone(o(d=text)["work_model"]["value"], text)
+        self.assertEqual(o(d="100 % Remote, kein Hybrid-Kompromiss")["work_model"]["value"], "remote")
+        for text in ["Completed apprenticeship or equivalent training/qualification",
+                     "developing clinical apprenticeship opportunities across the trust",
+                     "You bring a background as a freelancer or agency designer.",
+                     "Benefits\navailable for this temporary role may include the following:",
+                     "Avantages : mutuelle, contrat permanent, prime annuelle"]:
+            self.assertIsNone(o(d=text)["engagement"]["value"], text)
+        self.assertEqual(o("Summer Internship - Finance", "This is a full-time role.")["engagement"]["value"], "internship")
+        self.assertEqual(o("Co-op, Human Resources", "Full-time schedule.")["engagement"]["value"], "internship")
+        self.assertEqual(o("PT Air Ramp Supervisor", "Great job.")["engagement"]["value"], "part_time")
+        self.assertIsNone(o("Physical Therapist (PT)", "Great job.")["engagement"]["value"])
+        self.assertEqual(o("Senior SDE, Amazon Tax", "Must have AWS, Docker and Kubernetes.")["role_family"]["value"],
+                         "software_engineering")
+        self.assertEqual(o("Mobile UI Designer", "Figma.")["role_family"]["value"], "product_design")
+        self.assertEqual(o("Components Engineer", "Design components.",
+                           tags="Manufacturing, Mechanical, & Electrical, components")["role_family"]["value"], "other_engineering")
+        self.assertEqual(o("Embedded Software Engineer", "C++.", tags="Manufacturing, Mechanical")["role_family"]["value"],
+                         "software_engineering")
+        self.assertEqual(role_family("Senior Tax Administrator", ["salesforce"], ["salesforce"])[0], "non_tech")
+        self.assertEqual(role_family("Systems Administrator", [], [])[0], "it_support_infra")
+        self.assertNotIn("sap", ontology.find_skills("Must pass DOT drug test. SAP (Substance Abuse Professional) process."))
+        self.assertEqual(o("Privacy Counsel", "Advise on privacy laws in APAC region.")["eligible_countries"], [])
+        self.assertEqual([c["value"] for c in o(d="Remote anywhere, including India.")["eligible_countries"]], ["anywhere", "india"])
+        # Agent 3 needs "anywhere" even when it is limited to the company's countries (it adds its own note)
+        self.assertIn("anywhere", [c["value"] for c in o(d="Work from anywhere in the countries where we have a legal presence.")["eligible_countries"]])
+

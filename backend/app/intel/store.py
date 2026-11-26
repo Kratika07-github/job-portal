@@ -224,12 +224,12 @@ def load_items(db: Session, companies: set[str] | None = None) -> list[dedup.Ite
     q = select(JobIntel.job_id, Job.company, Job.title, JobIntel.positions_explicit,
                JobIntel.data["requisition_id"]["value"].as_string(), JobIntel.mandatory_skills,
                Job.location_raw, Job.country, JobIntel.data["text_simhash"].as_string(),
-               JobIntel.data["multi_location"]["value"].as_boolean()).join(Job, Job.id == JobIntel.job_id)
+               JobIntel.data["multi_location"]["value"].as_boolean(), Job.source).join(Job, Job.id == JobIntel.job_id)
 
     def items(rows) -> list[dedup.Item]:
         return [dedup.Item(job_id=r[0], company=r[1], title=r[2], positions=r[3], requisition_id=r[4],
                            skills=tuple(r[5] or ()), location_raw=r[6], country=r[7], text_simhash=r[8],
-                           multi_location=bool(r[9])) for r in rows]
+                           multi_location=bool(r[9]), source=r[10]) for r in rows]
 
     if companies is None:
         return items(db.execute(q))
