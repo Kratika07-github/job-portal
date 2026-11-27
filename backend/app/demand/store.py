@@ -2,7 +2,9 @@
 Agent 4 tables (migration 0052) and the run that records openings. Reads jobs, job_intel (Agent 2),
 job_assessments (Agent 3) and target_companies; writes only the demand tables.
 
-    record_openings(db, today=None, force=False) -> counts
+    record_openings(db, today=None, force=False) -> counts     PR 1: ledger + daily snapshots
+    score_day(db, today) -> counts                             PR 2: velocity signals + triggers (no commit)
+    run_daily(db, today=None, force=False, dry_run=False)      record + score, the daily job
 
 Kratika calls it right before delete_old_jobs() in the fetch and once a day, after K1 / K2 are live
 (design doc, Decisions). It writes nothing while Agent 2 coverage is under settings.MIN_COVERAGE_PCT.
@@ -12,16 +14,16 @@ from __future__ import annotations
 
 from datetime import date, datetime, timedelta, timezone
 
-from sqlalchemy import (Boolean, Date, DateTime, Float, ForeignKey, Integer, String, Text, UniqueConstraint, delete,
-                        func, or_, select)
+from sqlalchemy import (Boolean, Date, DateTime, Float, ForeignKey, Integer, String, Text, UniqueConstraint, case,
+                        delete, func, or_, select)
 from sqlalchemy.orm import Mapped, Session, mapped_column
 
 from app.db import Base
-from app.demand import ledger, settings
+from app.demand import ledger, projects, score, settings
 from app.eligibility.store import JobAssessment
 from app.intel.rules import RULES_VERSION
 from app.intel.store import JobIntel
-from app.models import Job, JSONType, TargetCompany, utcnow
+from app.models import Job, JobEvent, JSONType, TargetCompany, utcnow
 
 CHUNK = 1000
 
@@ -336,3 +338,168 @@ def stats(db: Session) -> dict:
 
 def _iso_or_none(value) -> str | None:
     return value.isoformat() if value is not None else None
+
+
+# ---- PR 2: velocity signals, triggers, opportunity.prioritized -------------------------------------------------
+
+
+def _windows(today: date) -> tuple[date, date]:
+    recent_lo = today - timedelta(days=settings.RECENT_DAYS - 1)
+    return recent_lo, recent_lo - timedelta(days=settings.BASELINE_DAYS)
+
+
+def compute_signals(db: Session, today: date) -> list[dict]:
+    """Trigger C for every company x role family with MIN_RECENT+ new openings in the last 14 days; writes the fired
+    ones to demand_signals (one row per key and day, replaced on a re-run)."""
+    recent_lo, base_lo = _windows(today)
+    recent = lambda col: func.sum(case((DemandSnapshot.day >= recent_lo, col), else_=0))  # noqa: E731
+    rows = db.execute(
+        select(DemandSnapshot.company_key, DemandSnapshot.role_family, recent(DemandSnapshot.new_openings),
+               func.sum(case((DemandSnapshot.day < recent_lo, DemandSnapshot.new_openings), else_=0)),
+               recent(DemandSnapshot.eligible), recent(DemandSnapshot.unconfirmed), recent(DemandSnapshot.review),
+               recent(DemandSnapshot.restricted))
+        .where(DemandSnapshot.day >= base_lo, DemandSnapshot.day <= today)
+        .group_by(DemandSnapshot.company_key, DemandSnapshot.role_family)).all()
+    candidates = [r for r in rows if (r[2] or 0) >= settings.MIN_RECENT]
+    starts = {c.company_key: c.history_start for c in db.scalars(
+        select(DemandCompany).where(DemandCompany.company_key.in_(sorted({r[0] for r in candidates}) or [""])))}
+    db.execute(delete(DemandSignal).where(DemandSignal.signal_type == "hiring_velocity", DemandSignal.observed_on == today))
+    out = []
+    for key, family, r, b, el, un, rv, rs in candidates:
+        if score.excluded_from_triggers(key, family):  # aggregators, tech_other: kept in the ledger, no trigger
+            continue
+        r, b = int(r or 0), int(b or 0)
+        start = starts.get(key)
+        history = (today - start).days + 1 if start else 0
+        ev = score.evaluate(r, b, history)
+        if not ev["fires"]:
+            continue
+        ledger_rows = db.execute(select(OpeningLedger.cluster_key, OpeningLedger.first_seen_on, OpeningLedger.sources,
+                                        OpeningLedger.job_ids)
+                                 .where(OpeningLedger.company_key == key, OpeningLedger.role_family == family,
+                                        OpeningLedger.first_seen_on >= recent_lo)
+                                 .order_by(OpeningLedger.first_seen_on.desc())).all()
+        sources = {s for row in ledger_rows for s in (row.sources or "").split(",") if s}
+        newest = max((row.first_seen_on for row in ledger_rows), default=recent_lo)
+        cred, fresh = score.credibility(sources), score.freshness((today - newest).days)
+        classes = {"Eligible": int(el or 0), "Unconfirmed": int(un or 0), "Review": int(rv or 0),
+                   "Restricted": int(rs or 0)}
+        metrics = {"recent": r, "baseline": b, "velocity": ev["velocity"], "low_history": ev["low_history"],
+                   "history_days": history, "classes": classes, "newest_on": newest.isoformat(),
+                   "sources": sorted(sources)}
+        evidence = {"cluster_keys": [row.cluster_key for row in ledger_rows][:50],
+                    "job_ids": sorted({j for row in ledger_rows for j in (row.job_ids or [])})[:50]}
+        db.add(DemandSignal(signal_type="hiring_velocity", company_key=key, role_family=family, observed_on=today,
+                            metrics=metrics, evidence=evidence, credibility=cred, freshness=fresh))
+        out.append({"company_key": key, "role_family": family, "metrics": metrics, "credibility": cred,
+                    "freshness": fresh})
+    db.flush()
+    return out
+
+
+def update_triggers(db: Session, today: date, signals: list[dict], now: datetime) -> dict:
+    """One trigger per company x role family. Agent 4 creates (detected) and prioritizes; it never moves a status a
+    person set. Writes opportunity.prioritized to job_events when a trigger is prioritized."""
+    keys = sorted({s["company_key"] for s in signals}) or [""]
+    companies = {c.company_key: c for c in db.scalars(select(DemandCompany).where(DemandCompany.company_key.in_(keys)))}
+    existing = {(t.company_key, t.role_family): t for t in db.scalars(
+        select(DemandTrigger).where(DemandTrigger.company_key.in_(keys)))}
+    counts = {"triggers_new": 0, "triggers_updated": 0, "prioritized": 0, "excluded": 0}
+    for s in signals:
+        key, family, m = s["company_key"], s["role_family"], s["metrics"]
+        comp = companies.get(key)
+        kind = "client_demand" if comp is not None and comp.is_staffing else "own"
+        name = comp.company if comp is not None else key
+        h = score.h_score(m["velocity"], m["recent"], m["low_history"])
+        f = score.f_score(m["recent"], m["classes"])
+        c = score.c_score(s["credibility"], s["freshness"])
+        t_score = score.total(h, f, c)
+        excluded = score.excluded_reason(m["recent"], m["classes"].get("Restricted", 0))
+        trig = existing.get((key, family))
+        if trig is None:
+            trig = DemandTrigger(company_key=key, company=name, role_family=family, status="detected",
+                                 version=settings.VERSION, first_detected_at=now, last_scored_at=now)
+            db.add(trig)
+            db.flush()
+            db.add(DemandTriggerHistory(trigger_id=trig.id, from_status=None, to_status="detected", by_user=None,
+                                        at=now, note="auto: hiring velocity signal"))
+            counts["triggers_new"] += 1
+        else:
+            counts["triggers_updated"] += 1
+        trig.company, trig.target_id, trig.demand_kind = name, comp.target_id if comp is not None else None, kind
+        trig.signal_types = ["hiring_velocity"]
+        trig.signal_active, trig.h, trig.f, trig.c, trig.p, trig.r = True, h, f, c, 0.0, 0.0
+        trig.score, trig.f_provisional, trig.metrics = t_score, True, m
+        trig.why = score.why(family, m["recent"], m["baseline"], m, m["classes"], kind)
+        trig.next_action = score.next_action(name, family, kind)
+        trig.skills = projects.for_family(family)
+        trig.excluded_reason, trig.version, trig.last_scored_at = excluded, settings.VERSION, now
+        if excluded:
+            counts["excluded"] += 1
+        if trig.status == "detected" and not excluded and t_score >= settings.PRIORITIZED_SCORE:
+            db.add(DemandTriggerHistory(trigger_id=trig.id, from_status="detected", to_status="prioritized",
+                                        by_user=None, at=now, note=f"auto: score {t_score}"))
+            trig.status, trig.status_changed_at = "prioritized", now
+            _prioritized_event(db, trig, today)
+            counts["prioritized"] += 1
+    # triggers with no signal for SIGNAL_ACTIVE_DAYS: the hiring burst is over (the trigger and its history stay)
+    quiet_since = today - timedelta(days=settings.SIGNAL_ACTIVE_DAYS)
+    recent_keys = set(db.execute(select(DemandSignal.company_key, DemandSignal.role_family)
+                                 .where(DemandSignal.observed_on > quiet_since)).all())
+    stale = 0
+    for trig in db.scalars(select(DemandTrigger).where(DemandTrigger.signal_active.is_(True))):
+        if (trig.company_key, trig.role_family) not in recent_keys:
+            trig.signal_active = False
+            stale += 1
+    counts["signal_inactive"] = stale
+    db.flush()
+    return counts
+
+
+def _prioritized_event(db: Session, trig: DemandTrigger, today: date) -> None:
+    db.add(JobEvent(event_type="opportunity.prioritized", source=settings.EVENT_SOURCE, source_job_id=None, job_id=None,
+                    company=trig.company,
+                    payload={"trigger_id": trig.id, "company_key": trig.company_key, "role_family": trig.role_family,
+                             "score": trig.score, "h": trig.h, "f": trig.f, "c": trig.c, "demand_kind": trig.demand_kind,
+                             "target_id": trig.target_id, "why": trig.why, "f_provisional": True},
+                    idempotency_key=f"agent4:opportunity.prioritized:{trig.id}:{today.isoformat()}",
+                    producer_version=settings.VERSION))
+
+
+def score_day(db: Session, today: date | None = None, log=print) -> dict:
+    """Signals + triggers for one day from the snapshots (no commit: run_daily commits or rolls back)."""
+    today = today or _today()
+    signals = compute_signals(db, today)
+    counts = {"signals": len(signals), **update_triggers(db, today, signals, utcnow())}
+    log(f"[demand] {today}: {counts['signals']} velocity signals, {counts['triggers_new']} new triggers, "
+        f"{counts['prioritized']} prioritized, {counts['excluded']} excluded")
+    return counts
+
+
+def run_daily(db: Session, today: date | None = None, force: bool = False, dry_run: bool = False, log=print) -> dict:
+    """The daily job: record openings, then signals and triggers. dry_run scores the existing snapshots and rolls
+    everything back (needs the 0052 tables and a writable connection)."""
+    today = today or _today()
+    if dry_run:
+        counts = score_day(db, today, log=log)
+        out = {"dry_run": True, **counts, "queue": queue(db, limit=20)}
+        db.rollback()
+        return out
+    rec = record_openings(db, today=today, force=force, log=log)
+    if rec.get("skipped") and rec.get("reason") != "already_recorded":  # low coverage: no scoring on partial data
+        return {"record": rec, "skipped": True}
+    counts = score_day(db, today, log=log)
+    db.commit()
+    return {"record": rec, **counts}
+
+
+def queue(db: Session, limit: int = 50, include_excluded: bool = False) -> list[dict]:
+    """Open triggers, highest score first (read only)."""
+    q = select(DemandTrigger).where(DemandTrigger.status.in_(settings.OPEN_STATUSES))
+    if not include_excluded:
+        q = q.where(DemandTrigger.excluded_reason.is_(None))
+    q = q.order_by(DemandTrigger.score.desc(), DemandTrigger.id).limit(limit)
+    return [{"id": t.id, "company": t.company, "role_family": t.role_family, "score": t.score, "h": t.h, "f": t.f,
+             "c": t.c, "status": t.status, "demand_kind": t.demand_kind, "target_id": t.target_id,
+             "low_history": bool((t.metrics or {}).get("low_history")), "signal_active": t.signal_active,
+             "why": t.why, "next_action": t.next_action} for t in db.scalars(q)]

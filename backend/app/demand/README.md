@@ -47,3 +47,37 @@ Wiring (Kratika, after K1 is live): `record_openings(db)` right before `delete_o
 try / except so a failure never stops the fetch, and once a day from the scheduler.
 
 Tests: `tests/test_demand.py` (pure logic) and `tests/test_demand_store.py` (SQLite, the real models).
+
+## PR 2: velocity signals, score and triggers
+
+`store.score_day(db, today)` reads the snapshots and the ledger and writes `demand_signals` and `demand_triggers`
+(no commit); `store.run_daily(db)` = `record_openings` + `score_day` + commit, the daily job (it still scores when
+the hourly fetch already recorded the day; it stops when coverage is too low).
+
+- **Velocity (Trigger C)**: `V = (R/14 + 0.05) / (B/56 + 0.05)`, R = new openings in the last 14 days, B = in the
+  56 days before. Fires when R is 3+ and V is 2+, with 28+ days since the company's `history_start`; under 28 days
+  only a burst of 5+ fires, marked `low_history` (score: volume only).
+- **Score** (`score.py`, blueprint weights): `T = 0.30P + 0.25H + 0.20R + 0.15F + 0.10C`, with P = 0 and R = 0 in v1,
+  so the maximum is 50. H = 60 x min(1, (V - 1) / 3) + 40 x min(1, R / 20). F (provisional) = average of the recent
+  openings' Agent 3 class (Eligible 100, Unconfirmed / Review / not classified 40, Restricted 0). C = average of
+  credibility (own ATS or careers site 100, job board 60) and freshness (newest opening: 2 days 100, 7 days 80,
+  14 days 60, older 30).
+- **Triggers**: one per company x role family. New -> `detected`; score 30+ and not excluded -> `prioritized`
+  automatically, with an `opportunity.prioritized` event in `job_events` (`source` = "agent4", one per trigger and
+  day). Agent 4 never moves a status a person set. 90%+ of the recent openings Restricted -> `excluded_reason`, kept
+  but out of the queue. No signal for 14 days -> `signal_active` = false. Staffing firms -> `demand_kind` =
+  `client_demand`; `target_id` comes from `demand_companies`. Every status change writes `demand_trigger_history`.
+- **Never a trigger** (`settings.EXCLUDED_COMPANIES`, `EXCLUDED_FAMILIES`): aggregators (Jobgether, CFO Insights,
+  HRtechX, ...) and the vague `tech_other` family. They stay in the ledger and snapshots.
+- **Low history** (first ~4 weeks): the threshold stays 30; `why` says plainly that it is hiring volume, not
+  acceleration.
+- **Project-to-skills** (`projects.py`): plausible projects and ontology skills per role family, stored on the trigger
+  as `skills` ("may need", never demand).
+
+```
+python -m app.demand.cli run               # record + signals + triggers
+python -m app.demand.cli run --dry-run     # score the existing snapshots, print the queue, roll back
+python -m app.demand.cli queue --limit 20  # read only
+```
+
+Tests: `tests/test_demand_score.py` (pure) and the `Triggers` class in `tests/test_demand_store.py` (SQLite).

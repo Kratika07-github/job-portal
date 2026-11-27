@@ -33,17 +33,17 @@ class DemandStoreBase(unittest.TestCase):
         from app.eligibility.store import JobAssessment
         from app.intel.rules import RULES_VERSION
         from app.intel.store import JobIntel
-        from app.models import Job, TargetCompany, User
+        from app.models import Job, JobEvent, TargetCompany, User
 
         self.store, self.Job, self.JobIntel, self.JobAssessment = store, Job, JobIntel, JobAssessment
-        self.TargetCompany, self.RULES = TargetCompany, RULES_VERSION
+        self.TargetCompany, self.RULES, self.JobEvent = TargetCompany, RULES_VERSION, JobEvent
         self.engine = create_engine("sqlite://", connect_args={"check_same_thread": False}, poolclass=StaticPool)
 
         @event.listens_for(self.engine, "connect")
         def _fk_on(dbapi_conn, _):  # SQLite needs this for ON DELETE CASCADE / SET NULL
             dbapi_conn.execute("PRAGMA foreign_keys=ON")
 
-        tables = [Job, JobIntel, JobAssessment, TargetCompany, User] + store.TABLES
+        tables = [Job, JobIntel, JobAssessment, TargetCompany, User, JobEvent] + store.TABLES
         Base.metadata.create_all(self.engine, tables=[t.__table__ for t in tables])
         self.db = Session(self.engine)
         self.logs = []
@@ -254,6 +254,165 @@ class Stats(DemandStoreBase):
         s = self.store.stats(self.db)
         self.assertEqual((s["ledger_openings"], s["companies"], s["coverage_pct"]), (1, 1, 100.0))
         self.assertEqual(s["snapshot_last_day"], DAY1.isoformat())
+
+
+
+T = date(2026, 12, 20)
+
+
+class Triggers(DemandStoreBase):
+    """PR 2: velocity signals and triggers from snapshots + ledger rows written directly."""
+
+    def add_company(self, key, start, staffing=False, target=None, name=None):
+        target_id = None
+        if target:
+            from app.targets.lists import name_key
+            t = self.TargetCompany(name_key=name_key(target), name=target, company_type="Staffing Prime" if staffing
+                                   else "End Client / Product")
+            self.db.add(t)
+            self.db.flush()
+            target_id = t.id
+        self.db.add(self.store.DemandCompany(company_key=key, company=name or key.title(), history_start=start,
+                                             target_id=target_id, company_type="Staffing Prime" if staffing else None,
+                                             is_staffing=staffing))
+
+    def add_snap(self, day, key, family, new, **classes):
+        self.db.add(self.store.DemandSnapshot(day=day, company_key=key, role_family=family, new_openings=new,
+                                              open_openings=new, postings=new, **classes))
+
+    def add_openings(self, key, family, first, n, sources="greenhouse"):
+        for i in range(n):
+            self.db.add(self.store.OpeningLedger(cluster_key=f"{key}|{family} {first} {i}|remote", company_key=key,
+                                                 company=key, role_family=family, first_seen_on=first,
+                                                 last_seen_on=first, posting_count=1, sources=sources, job_ids=[i + 1]))
+
+    def design_example(self, key="acme", start=T - timedelta(days=39), staffing=False, target=None):
+        self.add_company(key, start, staffing=staffing, target=target)
+        self.add_snap(T - timedelta(days=30), key, "salesforce", 2)
+        self.add_snap(T - timedelta(days=20), key, "salesforce", 2)
+        self.add_snap(T - timedelta(days=1), key, "salesforce", 9, eligible=2, unconfirmed=5, restricted=2)
+        self.add_openings(key, "salesforce", T - timedelta(days=1), 9)
+        self.db.commit()
+
+    def score(self, day=T):
+        counts = self.store.score_day(self.db, day, log=self.logs.append)
+        self.db.commit()
+        return counts
+
+    def triggers(self):
+        from sqlalchemy import select
+        return list(self.db.scalars(select(self.store.DemandTrigger)))
+
+    def events(self):
+        from sqlalchemy import select
+        return list(self.db.scalars(select(self.JobEvent)))
+
+    def history(self):
+        from sqlalchemy import select
+        return [(h.from_status, h.to_status) for h in self.db.scalars(
+            select(self.store.DemandTriggerHistory).order_by(self.store.DemandTriggerHistory.id))]
+
+    def test_design_example_is_prioritized_with_one_event(self):
+        self.design_example()
+        counts = self.score()
+        (t,) = self.triggers()
+        self.assertEqual((counts["signals"], counts["triggers_new"], counts["prioritized"]), (1, 1, 1))
+        self.assertEqual((t.h, t.f, t.c, t.p, t.r, t.score), (78.0, 44.4, 100.0, 0.0, 0.0, 36.2))
+        self.assertEqual((t.status, t.demand_kind, t.f_provisional, t.signal_active), ("prioritized", "own", True, True))
+        self.assertIn("9 new Salesforce openings in 14 days vs 4", t.why)
+        self.assertEqual([p["project"] for p in t.skills], ["Salesforce Revenue Cloud rollout"])
+        self.assertEqual(self.history(), [(None, "detected"), ("detected", "prioritized")])
+        (e,) = self.events()
+        self.assertEqual((e.event_type, e.source, e.payload["trigger_id"]), ("opportunity.prioritized", "agent4", t.id))
+
+    def test_same_day_again_changes_nothing(self):
+        self.design_example()
+        self.score()
+        self.score()
+        from sqlalchemy import func, select
+        signals = self.db.scalar(select(func.count()).select_from(self.store.DemandSignal))
+        self.assertEqual((len(self.triggers()), len(self.events()), signals, len(self.history())), (1, 1, 1, 2))
+
+    def test_a_persons_status_is_never_moved(self):
+        self.design_example()
+        self.score()
+        (t,) = self.triggers()
+        t.status = "buyer_qualification"
+        self.add_snap(T + timedelta(days=1), "acme", "salesforce", 3)
+        self.db.commit()
+        self.score(T + timedelta(days=1))
+        (t,) = self.triggers()
+        self.assertEqual(t.status, "buyer_qualification")
+        self.assertEqual(len(self.events()), 1)
+
+    def test_staffing_firm_is_client_demand_with_target(self):
+        self.design_example(key="brightline", staffing=True, target="Brightline")
+        self.score()
+        (t,) = self.triggers()
+        self.assertEqual(t.demand_kind, "client_demand")
+        self.assertIsNotNone(t.target_id)
+        self.assertIn("which client", t.next_action)
+
+    def test_low_history_burst(self):
+        self.add_company("newco", T - timedelta(days=4))
+        self.add_snap(T, "newco", "sap", 5)
+        self.add_openings("newco", "sap", T, 5)
+        self.db.commit()
+        self.score()
+        (t,) = self.triggers()
+        self.assertTrue(t.metrics["low_history"])
+        self.assertEqual(t.h, 10.0)  # volume only
+        self.assertEqual(t.status, "detected")  # 0.25 x 10 + 0.15 x 40 + 0.10 x 100 = 18.5
+
+    def test_mostly_restricted_is_excluded_not_prioritized(self):
+        self.add_company("usonly", T - timedelta(days=60))
+        self.add_snap(T, "usonly", "security", 4, restricted=4)
+        self.add_openings("usonly", "security", T, 4)
+        self.db.commit()
+        self.score()
+        (t,) = self.triggers()
+        self.assertEqual((t.status, t.excluded_reason), ("detected", "4 of 4 recent openings Restricted"))
+        self.assertEqual(self.store.queue(self.db), [])
+        self.assertEqual(len(self.store.queue(self.db, include_excluded=True)), 1)
+
+    def test_aggregators_and_tech_other_make_no_trigger(self):
+        for key, family in (("jobgether", "software_engineering"), ("wipro", "tech_other")):
+            self.add_company(key, T - timedelta(days=60))
+            self.add_snap(T, key, family, 30)
+            self.add_openings(key, family, T, 30)
+        self.db.commit()
+        self.assertEqual(self.score()["signals"], 0)
+        self.assertEqual(self.triggers(), [])
+
+    def test_daily_run_scores_after_the_hourly_fetch_recorded(self):
+        self.design_example()
+        self.db.add(self.store.DemandRun(day=T, coverage_pct=100.0, counts={}))  # an earlier fetch recorded today
+        self.db.commit()
+        out = self.store.run_daily(self.db, today=T, log=self.logs.append)
+        self.assertEqual(out["record"]["reason"], "already_recorded")
+        self.assertEqual((out["signals"], out["prioritized"]), (1, 1))
+
+    def test_under_minimum_no_trigger(self):
+        self.add_company("small", T - timedelta(days=60))
+        self.add_snap(T, "small", "sap", 2)
+        self.db.commit()
+        self.assertEqual(self.score()["signals"], 0)
+        self.assertEqual(self.triggers(), [])
+
+    def test_signal_goes_quiet(self):
+        self.design_example()
+        self.score()
+        self.score(T + timedelta(days=20))  # no new openings since
+        (t,) = self.triggers()
+        self.assertFalse(t.signal_active)
+        self.assertEqual(t.status, "prioritized")  # status and history stay
+
+    def test_dry_run_writes_nothing(self):
+        self.design_example()
+        out = self.store.run_daily(self.db, today=T, dry_run=True, log=self.logs.append)
+        self.assertTrue(out["dry_run"])
+        self.assertEqual(out["queue"][0]["score"], 36.2)
+        self.assertEqual((self.triggers(), self.events()), ([], []))
 
 
 if __name__ == "__main__":

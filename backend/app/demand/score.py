@@ -1,0 +1,102 @@
+"""
+Agent 4 velocity (Trigger C) and the trigger score: pure functions, no database (store.py applies them).
+
+    V = (R/14 + k) / (B/56 + k)                      R = new openings in 14 days, B = in the 56 days before, k = 0.05
+    T = 0.30P + 0.25H + 0.20R + 0.15F + 0.10C        v1: P = 0, R = 0 (max 50); F provisional
+"""
+
+from __future__ import annotations
+
+from app.demand import projects, settings
+from app.intel.dedup import normalize_company
+
+_EXCLUDED_KEYS = {normalize_company(name) for name in settings.EXCLUDED_COMPANIES}
+
+
+def excluded_from_triggers(company_key: str, family: str | None) -> bool:
+    """Aggregators and the vague tech_other family never become triggers (settings.EXCLUDED_*)."""
+    return company_key in _EXCLUDED_KEYS or family in settings.EXCLUDED_FAMILIES
+
+
+def velocity(recent: int, baseline: int) -> float:
+    k = settings.SMOOTHING_PER_DAY
+    return (recent / settings.RECENT_DAYS + k) / (baseline / settings.BASELINE_DAYS + k)
+
+
+def evaluate(recent: int, baseline: int, history_days: int) -> dict:
+    """Does Trigger C fire? Under MIN_HISTORY_DAYS only a burst counts (low_history)."""
+    v = velocity(recent, baseline)
+    low = history_days < settings.MIN_HISTORY_DAYS
+    if recent < settings.MIN_RECENT:
+        fires = False
+    elif low:
+        fires = recent >= settings.LOW_HISTORY_MIN_RECENT
+    else:
+        fires = v >= settings.ACCELERATION_V
+    return {"velocity": round(v, 2), "low_history": low, "fires": fires}
+
+
+def h_score(v: float, recent: int, low_history: bool) -> float:
+    """Hiring activity 0-100: acceleration (60, not under low history) + volume (40)."""
+    accel = 0.0 if low_history else 60.0 * min(1.0, max(0.0, (v - 1.0) / 3.0))
+    volume = 40.0 * min(1.0, recent / 20.0)
+    return round(accel + volume, 1)
+
+
+def f_score(recent: int, classes: dict) -> float:
+    """Offshore feasibility 0-100 (provisional): average of the recent openings' Agent 3 class points."""
+    if recent <= 0:
+        return 0.0
+    counted = sum(classes.get(c, 0) for c in settings.F_POINTS)
+    points = sum(settings.F_POINTS[c] * classes.get(c, 0) for c in settings.F_POINTS)
+    points += settings.F_UNASSESSED * max(0, recent - counted)
+    return round(points / max(recent, counted), 1)
+
+
+def credibility(sources) -> float:
+    own = [s for s in sources if s and s not in settings.BOARD_SOURCES]
+    return settings.CREDIBILITY_OWN if own else settings.CREDIBILITY_BOARD
+
+
+def freshness(days_since_newest: int) -> float:
+    for limit, points in settings.FRESHNESS:
+        if days_since_newest <= limit:
+            return points
+    return settings.FRESHNESS_OLD
+
+
+def c_score(cred: float, fresh: float) -> float:
+    return round((cred + fresh) / 2.0, 1)
+
+
+def total(h: float, f: float, c: float, p: float = 0.0, r: float = 0.0) -> float:
+    w = settings.WEIGHTS
+    return round(w["p"] * p + w["h"] * h + w["r"] * r + w["f"] * f + w["c"] * c, 1)
+
+
+def excluded_reason(recent: int, restricted: int) -> str | None:
+    if recent > 0 and restricted / recent >= settings.EXCLUDE_RESTRICTED_SHARE:
+        return f"{restricted} of {recent} recent openings Restricted"
+    return None
+
+
+def why(family: str, recent: int, baseline: int, metrics: dict, classes: dict, demand_kind: str) -> str:
+    """One plain line for the card."""
+    name = projects.label(family)
+    if metrics.get("low_history"):  # Kratika, 27 Nov: say plainly that this is volume, not acceleration
+        head = (f"{recent} new {name} openings in {settings.RECENT_DAYS} days. Hiring volume, not acceleration: "
+                f"the first ~4 weeks have no history to compare with")
+    else:
+        head = (f"{recent} new {name} openings in {settings.RECENT_DAYS} days vs {baseline} in the "
+                f"{settings.BASELINE_DAYS} days before (rate x{metrics['velocity']:.1f})")
+    parts = [f"{classes.get(c, 0)} {c}" for c in ("Eligible", "Unconfirmed", "Review", "Restricted") if classes.get(c)]
+    tail = f"; {', '.join(parts)}" if parts else ""
+    note = "; staffing firm: demand of its clients" if demand_kind == "client_demand" else ""
+    return head + tail + note
+
+
+def next_action(company: str, family: str, demand_kind: str) -> str:
+    name = projects.label(family)
+    if demand_kind == "client_demand":
+        return f"Ask {company} which client needs {name} capacity and whether offshore delivery is accepted"
+    return f"Qualify whether {company} is open to offshore subcontract capacity for {name}"
