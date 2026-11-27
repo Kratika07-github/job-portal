@@ -3,8 +3,8 @@ import re
 from datetime import datetime, timedelta, timezone
 
 from fastapi import APIRouter, Depends, HTTPException, Query
-from sqlalchemy import func, or_, select
-from sqlalchemy.orm import Session
+from sqlalchemy import exists, func, or_, select
+from sqlalchemy.orm import Session, aliased
 
 from app.db import get_db
 from app.ingest.apply_email import apply_emails
@@ -100,10 +100,12 @@ def list_jobs(
         conds = jobs_intel.intel_conditions(tech, role_family, work_model, engagement, seniority)
         if conds:
             filters.append(Job.id.in_(select(JobIntel.job_id).where(*conds)))
-        if unique:  # the newest posting of every opening; jobs without a cluster stay
-            newest = select(func.max(JobIntel.job_id)).where(JobIntel.cluster_key.is_not(None)).group_by(JobIntel.cluster_key)
-            clustered = select(JobIntel.job_id).where(JobIntel.cluster_key.is_not(None))
-            filters.append(or_(Job.id.in_(newest), Job.id.not_in(clustered)))
+        if unique:  # the newest posting of every opening: hide a job when its opening has a newer posting;
+            # jobs without intel or without a cluster stay. NOT EXISTS uses the indexes (job_id, cluster_key).
+            own, newer = aliased(JobIntel), aliased(JobIntel)
+            filters.append(~exists(select(1).select_from(own)
+                                   .join(newer, newer.cluster_key == own.cluster_key)
+                                   .where(own.job_id == Job.id, newer.job_id > own.job_id)))
 
     total = db.scalar(select(func.count()).select_from(Job).where(*filters)) or 0
     rows = db.scalars(
