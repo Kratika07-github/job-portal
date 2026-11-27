@@ -3,7 +3,7 @@ from fastapi.middleware.cors import CORSMiddleware
 
 from app import auth
 from app.config import get_settings
-from app.routes import admin, ats, contacts, events, intel, jobs, sources, stats, targets
+from app.routes import admin, ats, contacts, events, intel, jobs, opportunities, sources, stats, targets
 
 settings = get_settings()
 
@@ -28,6 +28,7 @@ app.include_router(targets.router, dependencies=signed_in)
 app.include_router(events.router, dependencies=signed_in)
 app.include_router(intel.router, dependencies=signed_in)  # Agent 2 read-only API
 app.include_router(contacts.router, dependencies=signed_in)  # vendor contacts: users and admins
+app.include_router(opportunities.router, dependencies=signed_in)  # Agent 4 queue (status: see the route)
 app.include_router(admin.router)  # admins only (require_admin)
 
 
