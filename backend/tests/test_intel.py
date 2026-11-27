@@ -844,3 +844,101 @@ class RateRules20(unittest.TestCase):
                            ("$60-70/hr", (60.0, 70.0)), ("$60/hr - $70/hr", (60.0, 70.0))]:
             r = self.rate(text)
             self.assertEqual((r["min"], r["max"], r["period"]), want + ("hour",), text)
+
+
+class CurrencyRules21(unittest.TestCase):
+    """rules-21 (Kratika, 27 Nov): INR / LPA / lakh / crore, and the currency of a bare "$" from the job country.
+    Cases are real lines from production JDs (currency_check, 27 Nov)."""
+
+    def rate(self, text, country=None):
+        c = extract(JobInput(title="Developer", description=text, country=country))["commercial"]["value"]
+        return None if c is None else (c["min"], c["max"], c["currency"], c["period"])
+
+    def test_rupees(self):
+        for text, want in [("Salary: ₹450,000 – ₹1,250,000 / year", (450000.0, 1250000.0, "INR", "year")),
+                           ("Pay Range*: ₹1,875,000 – ₹2,625,000 INR Annually", (1875000.0, 2625000.0, "INR", "year")),
+                           ("full time contract, ₹1500000-2600000 INR/annually", (1500000.0, 2600000.0, "INR", "year")),
+                           ("Salary: ₹12,50,000 per annum", (1250000.0, None, "INR", "year")),
+                           ("Monthly Compensation: INR 35,000–45,000 per month (INR 4.2–5.4 LPA)",
+                            (35000.0, 45000.0, "INR", "month"))]:
+            self.assertEqual(self.rate(text, "India"), want, text)
+
+    def test_lpa_and_lakh(self):
+        for text, want in [("Salary Budget:₹25–28 LPA", (2500000.0, 2800000.0)), ("Salary: 7.80 LPA to 9 LPA", (780000.0, 900000.0)),
+                           ("Salary: Upto 6-7.8 LPA", (600000.0, 780000.0)), ("Salary: Upto 12 LPA", (1200000.0, None)),
+                           ("The compensation range for this position is $40-56 LPA.", (4000000.0, 5600000.0)),
+                           ("CTC: 15 lakhs per annum", (1500000.0, None))]:
+            self.assertEqual(self.rate(text, "India"), want + ("INR", "year"), text)
+
+    def test_indian_numbers_that_are_not_pay(self):
+        for text in ["- Coverage Amount: ₹6 lakhs annually.", "- Health Insurance of up to 7 lacs for self, spouse",
+                     "A record of carrying a quarterly quota of ₹50 lakh or more", "Rexel in India, is a fully owned INR 800 cr + subsidiary",
+                     "targeting USD 2–3 million (approximately INR 20–25 crore)", "INR 2.7 Cr of saving",
+                     "Familiarity with UART/RS232/RS422", "#LI-RS1", "We raised $1500000 in seed funding",
+                     "closing fiscal 2026 with $1,000,000 revenue"]:
+            self.assertIsNone(self.rate(text, "India"), text)
+
+    def test_dollar_by_country_and_prefix(self):
+        for text, country, want in [("Salary: $46,000 - $54,000", "Canada", "CAD"), ("Guaranteed salary of $89,600 incl. super", "Australia", "AUD"),
+                                    ("Salary: NZD $160,000–$210,000 base", "New Zealand", "NZD"),
+                                    ("Annual base salary of CAD $80,000 - $100,000", "United States", "CAD"),
+                                    ("Pay: C$45/hr", None, "CAD"), ("A$120,000 per year", None, "AUD"), ("S$6,000 per month", None, "SGD"),
+                                    ("US$50/hr", "Canada", "USD"), ("$60-70/hr", "United States", "USD"), ("$60-70/hr", None, "USD"),
+                                    ("$60-70/hr", "India", "USD"), ("$60-70/hr", "Mexico", "USD"), ("£55,000 per year", "Canada", "GBP")]:
+            self.assertEqual(self.rate(text, country)[2], want, (text, country))
+
+    def test_production_review_27_nov(self):
+        """rules21_check on production: Sonio 418665, Schneider 410713."""
+        sonio = ("Salary: $180,000k - $230,000k + 50% in comission (% of global ARR, uncapped)\n"
+                 "Health Insurance (Medical plan, vision, dental) - up to $30,000 per year + FSA & HSA\n"
+                 "Life Insurance - covering 2 times your salary, up to $200k")
+        self.assertEqual(self.rate(sonio, "United States"), (180000.0, 230000.0, "USD", "year"))
+        for text in ["Health Insurance (Medical plan, vision, dental) - up to $30,000 per year + FSA & HSA",
+                     "Life Insurance - covering 2 times your salary, up to $200k"]:
+            self.assertIsNone(self.rate(text, "United States"), text)
+        self.assertEqual(self.rate("Hourly rate: CAD22/hour", "United States"), (22.0, None, "CAD", "hour"))
+        self.assertEqual(self.rate("Salary $120k, plus health insurance"), (120000.0, None, "USD", "year"))
+        self.assertIsNone(self.rate("Arcade22/hour"))  # a code inside a word is not a currency
+        schneider = ("Schneider Electric is a \u20ac40 billion global revenue company. As an impact maker you will grow. "
+                     "For this Slovakia based position, the expected pay range is from EUR 34.000 per year.")
+        self.assertEqual(self.rate(schneider, "Canada"), (34000.0, None, "EUR", "year"))  # far "revenue" does not count
+        self.assertEqual(self.rate("Salary: \u20ac45.000 - \u20ac55.000 per year"), (45000.0, 55000.0, "EUR", "year"))
+        self.assertEqual(self.rate("$18.50/hr"), (18.5, None, "USD", "hour"))  # decimals stay decimals
+
+    def test_store_passes_country(self):
+        from types import SimpleNamespace
+        try:
+            from app.intel.store import input_hash, to_input
+        except ImportError:  # no SQLAlchemy here
+            self.skipTest("SQLAlchemy not installed")
+        fields = dict(title="Dev", company="X", description="Salary: $46,000 - $54,000", location_raw=None, countries_allowed=None,
+                      workplace_type=None, job_type=None, employment_type=None, seniority=None, salary_min=None,
+                      salary_max=None, currency=None, salary_period=None, tags=None, posted_at=None, source="greenhouse")
+        ca, us = SimpleNamespace(country="Canada", **fields), SimpleNamespace(country="United States", **fields)
+        self.assertEqual(to_input(ca).country, "Canada")
+        self.assertNotEqual(input_hash(ca), input_hash(us))  # a new country rebuilds the object (currency may change)
+
+
+class BugFixes27Nov(unittest.TestCase):
+    """rules-22: the 2 cases left from rules-21 (Kratika, 27 Nov)."""
+
+    def rate(self, text, country=None):
+        c = extract(JobInput(title="Developer", description=text, country=country))["commercial"]["value"]
+        return None if c is None else (c["min"], c["max"], c["currency"], c["period"])
+
+    def test_code_after_amount(self):
+        self.assertEqual(self.rate("Salary:2,000,000 - 2,500,000 INR/year (DOE)", "India"), (2000000.0, 2500000.0, "INR", "year"))
+        self.assertEqual(self.rate("Rate: 150 USD per hour"), (150.0, None, "USD", "hour"))
+        self.assertEqual(self.rate("Pay Range*: \u20b91,875,000 \u2013 \u20b92,625,000 INR Annually", "India"),
+                         (1875000.0, 2625000.0, "INR", "year"))  # sign before still read by the main rule
+        for text in ["We have 800 INR crore revenue", "approximately INR 20\u201325 crore", "2026 USD funding round",
+                     "Version 3 EUR"]:
+            self.assertIsNone(self.rate(text), text)
+
+    def test_bonus_a_few_words_before(self):
+        self.assertIsNone(self.rate("Competitive salary plus bonus opportunities of up to $12,000 annually", "Australia"))
+        self.assertIsNone(self.rate("Annual performance bonus potential up to $15,000 per year"))
+        for text, want in [("Bonus eligible, Salary: $120,000 per year", (120000.0, None, "USD", "year")),
+                           ("Sign-on bonus of $5,000/year. Pay $40/hr", (40.0, None, "USD", "hour")),
+                           ("$60/hr plus annual bonus", (60.0, None, "USD", "hour"))]:
+            self.assertEqual(self.rate(text), want, text)

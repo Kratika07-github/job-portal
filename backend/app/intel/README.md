@@ -50,7 +50,7 @@ python -m app.intel.cli ontology-export --out ontology_review.csv   # skills + c
 ```
 
 Speed: about 3-25 ms per job on a laptop (skills are pre-filtered by a plain substring check before the regex; dedup
-writes changed cluster keys in bulk, 1,000 per statement). A changed `RULES_VERSION` (now `rules-20`) makes `--refresh`
+writes changed cluster keys in bulk, 1,000 per statement). A changed `RULES_VERSION` (now `rules-22`) makes `--refresh`
 re-run every job.
 
 ## Called from the fetch: `process_ids`
@@ -249,6 +249,37 @@ opening; empty = its own opening), `notes`. An empty gold cell skips that row fo
 The eval prints accuracy per field, precision / recall per restriction key (what Agent 03 relies on) and dedup accuracy
 over every pair of rows of the same company, each marked against the 95% target; `--mismatches` writes every
 disagreement to a CSV for the rule fixes.
+
+## Bug fixes (27 Nov, rules-22, update 19)
+
+The 2 cases left from rules-21: (1) an amount with only a code after it and a unit ("Salary:2,000,000 - 2,500,000
+INR/year (DOE)", "150 USD per hour"); without a unit it is not read ("800 INR crore revenue"). (2) A perk word up to 2
+words before the amount ("bonus opportunities of up to $12,000 annually", "bonus potential up to $15,000 per year"),
+never across a pay word ("Bonus eligible, Salary: $120,000 per year" stays the salary). Tests: `BugFixes27Nov`.
+
+## Currency (27 Nov, rules-21, asked by Kratika; update 18)
+
+Built from a read-only survey of production JDs (75,939 jobs, 27 Nov). `commercial` from the JD now:
+- **Rupees**: "₹" and INR before or after the amount ("₹450,000 – ₹1,250,000 / year", "₹1,875,000 – ₹2,625,000 INR
+  Annually", "₹1500000-2600000 INR/annually"); numbers may have no commas or Indian grouping ("₹12,50,000").
+- **LPA** = lakh per annum: "₹25–28 LPA", "7.80 LPA to 9 LPA", "Upto 6-7.8 LPA", "INR 4.2–5.4 LPA", "$40-56 LPA" -> INR a year
+  (x 100,000). **lakh / lac / crore** only with a year word ("per annum", "annually", "p.a.") and a pay word (salary, CTC,
+  compensation, pay, package, remuneration) on the same line: in JDs they were insurance ("up to 7 lacs"), sales quotas
+  ("₹50 lakh"), revenue ("INR 800 Cr") and funding ("INR 20–25 crore"). "Rs" is not read: in JDs it was RS232 / RS422
+  and "#LI-RS1".
+- **Dollar prefixes**: "CAD $", "NZD $", "C$", "CA$", "A$", "AU$", "S$", "NZ$", "HK$", "US$", "R$" (BRL) give that currency;
+  a code after the amount wins.
+- **Bare "$"** takes the job's country (`jobs.country`, now in `JobInput.country` and in `input_hash`): Canada CAD,
+  Australia AUD, New Zealand NZD, Singapore SGD, Hong Kong HKD; every other country (US, India, Mexico, Multiple,
+  unknown) stays USD. Mexico is left USD on purpose: its "$" lines were US-company figures or USD contract pay.
+- No unit and 1,000,000 or more (not INR) is not a salary ("We raised $1500000", "$1,000,000 revenue").
+- A yearly amount up to 60 characters after insurance / coverage / quota / revenue / funding / ARR in the same sentence
+  is not the salary
+  ("Health Insurance ... up to $30,000 per year"); "k" after a number of 1,000 or more is a JD typo ("$180,000k" =
+  180,000); a code glued to the number counts ("CAD22/hour"); a yearly "34.000" is 34,000 ("EUR 34.000 per year").
+- An amount with only a code after it ("2,000,000 - 2,500,000 INR/year") is read since rules-22.
+Tests: `CurrencyRules21` in tests/test_intel.py (real production lines). Agent 3's TO_USD has no NZD / SGD / HKD / BRL:
+those jobs get no "~$/h" note (notes only, no effect on the decision).
 
 ## Rate bug fix (26 Nov, rules-20, approved by Kratika during the freeze)
 

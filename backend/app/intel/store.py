@@ -53,7 +53,8 @@ _FIELDS = (Job.id, Job.title, Job.company, Job.description, Job.location_raw, Jo
 
 def input_hash(row) -> str:
     parts = [row.title, row.company, row.description, row.location_raw, row.countries_allowed, row.workplace_type,
-             row.job_type, row.employment_type, row.seniority, row.salary_min, row.salary_max]
+             row.job_type, row.employment_type, row.seniority, row.salary_min, row.salary_max,
+             getattr(row, "country", None)]  # rules-21: a bare "$" takes the country's dollar
     return hashlib.sha256("\x1f".join("" if p is None else str(p) for p in parts).encode()).hexdigest()
 
 
@@ -68,7 +69,7 @@ def to_input(row) -> JobInput:
                     countries_allowed=row.countries_allowed, workplace_type=row.workplace_type, job_type=row.job_type,
                     employment_type=row.employment_type, seniority=row.seniority, salary_min=row.salary_min,
                     salary_max=row.salary_max, currency=row.currency, salary_period=row.salary_period, tags=row.tags,
-                    posted_at=row.posted_at, source=row.source)
+                    posted_at=row.posted_at, source=row.source, country=getattr(row, "country", None))
 
 
 def build_row(row, obj: dict, existing: JobIntel | None, now: datetime, reason: str = "") -> JobIntel:

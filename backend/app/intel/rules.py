@@ -19,7 +19,7 @@ from datetime import datetime
 from app.intel import ontology
 from app.intel.clean import clean_text, split_sections
 
-RULES_VERSION = "rules-20"
+RULES_VERSION = "rules-22"
 
 
 @dataclass
@@ -40,6 +40,7 @@ class JobInput:
     tags: str | None = None
     posted_at: datetime | None = None
     source: str | None = None           # e.g. remoteok: a remote-only board
+    country: str | None = None          # jobs.country ("Canada", ...): the currency of a bare "$" (rules-21)
 
 
 def _f(value, source: str, evidence: str | None = None) -> dict:
@@ -673,13 +674,37 @@ def restrictions(text: str) -> tuple[dict[str, dict], dict[str, dict]]:
 MONEY = r"(?:[$£€]|usd|inr|cad|gbp|eur)\s?(\d{1,3}(?:,\d{3})*(?:\.\d+)?)\s?(k)?"
 # Rates (rules-20, Kratika 26 Nov): the second amount may skip the currency ("$60-70/hr", "USD 60-70 per hour") and the
 # first may carry its own unit ("$60/hr - $70/hr"); "$60-80k" puts the k on the second amount only.
-_CUR = r"(?:[$£€]|usd|inr|cad|gbp|eur)"
-_NUM = r"\d{1,3}(?:,\d{3})*(?:\.\d+)?"
+# rules-21 (currency): "CAD $80,000", "NZD $160,000", "C$" / "CA$" / "A$" / "AU$" / "S$" / "NZ$" / "HK$" / "US$" / "R$",
+# "₹" and INR; a code after the amount ("₹1500000-2600000 INR/annually") wins; numbers may have no commas or Indian
+# grouping ("12,50,000"). A bare "$" takes the job country's dollar (DOLLAR_BY_COUNTRY), else USD.
+_CODES = r"usd|inr|cad|gbp|eur|aud|nzd|sgd|hkd"
+_CUR = r"(?:(?:" + _CODES + r")\s?\$|\b(?:us|ca|au|nz|hk|c|a|s|r)\$|[$£€₹]|\b(?:" + _CODES + r")(?=\s?\d))"
+_NUM = r"(?:\d{1,2}(?:,\d{2})+,\d{3}|\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?"
 _UNIT = r"(?:hour|hr|h|day|week|month|year|yr|annum|annually)"
-RATE = re.compile(_CUR + r"\s?(?P<lo>" + _NUM + r")\s?(?P<lok>k)?"
+RATE = re.compile(r"(?P<cur>" + _CUR + r")\s?(?P<lo>" + _NUM + r")\s?(?P<lok>k)?"
                   r"(?:\s*(?:/|per\s*|an?\s+)\s*(?P<p1>" + _UNIT + r")\b)?"
                   r"(?:\s*(?:-|–|to)\s*(?P<hicur>" + _CUR + r")?\s?(?P<hi>" + _NUM + r")\s?(?P<hik>k)?)?"
+                  r"(?:\s?(?P<code>" + _CODES + r")\b)?"
                   r"\s*(?:/|per\s*|an?\s*)?\s*(?P<p2>" + _UNIT + r")?\b", re.I)
+# rules-22: an amount with only a code after it ("Salary:2,000,000 - 2,500,000 INR/year (DOE)"); needs the unit
+CODE_AFTER = re.compile(r"(?<![\w$£€₹.,])(?P<lo>" + _NUM + r")(?:\s*(?:-|–|to)\s*(?P<hi>" + _NUM + r"))?"
+                        r"\s?(?P<code>" + _CODES + r")\b\s*(?:/|per\s*|an?\s*)?\s*(?P<p2>" + _UNIT + r")\b", re.I)
+DOLLAR_BY_COUNTRY = {"Canada": "CAD", "Australia": "AUD", "New Zealand": "NZD", "Singapore": "SGD", "Hong Kong": "HKD"}
+_CUR_NAMES = {"usd": "USD", "us": "USD", "cad": "CAD", "ca": "CAD", "c": "CAD", "aud": "AUD", "au": "AUD", "a": "AUD",
+              "nzd": "NZD", "nz": "NZD", "sgd": "SGD", "s": "SGD", "hkd": "HKD", "hk": "HKD", "r": "BRL", "inr": "INR",
+              "₹": "INR", "£": "GBP", "gbp": "GBP", "€": "EUR", "eur": "EUR"}
+# Indian salaries (rules-21): "₹25–28 LPA", "7.80 LPA to 9 LPA", "Upto 12 LPA", "INR 4.2–5.4 LPA", "$40-56 LPA" = lakh a year.
+# "lakh" / "crore" only with a year word and a pay word on the same line: in JDs they are mostly insurance, quotas,
+# revenue and funding ("Health Insurance of up to 7 lacs", "INR 800 Cr", "quota of ₹50 lakh").
+LAKH = re.compile(r"(?<![\w.])(?:(?:₹|\binr\b|\$)\s?)?(?P<lo>\d{1,3}(?:\.\d+)?)\s*(?:lpa|lakhs?|lacs?)?\s*"
+                  r"(?:(?:-|–|to)\s*(?:₹|inr\s?)?(?P<hi>\d{1,3}(?:\.\d+)?)\s*)?"
+                  r"(?P<unit>lpa|lakhs?|lacs?|crores?|cr)\b"
+                  r"(?P<per>\s*(?:per annum|p\.?\s?a\b\.?|annually|a year|per year|/\s?(?:year|annum)))?", re.I)
+# A yearly amount after one of these on the same line is not the salary ("Health Insurance ... up to $30,000 per year",
+# "Life Insurance - covering 2 times your salary, up to $200k", "quota of $1.2M", "revenue of $50,000").
+NOT_PAY_BEFORE = re.compile(r"\b(?:insurance|coverage|covering|quota|revenue|turnover|funding|raised|valuation|arr)\b", re.I)
+EURO_THOUSANDS = re.compile(r"\d{1,3}\.\d{3}")
+PAY_WORD = re.compile(r"\b(?:salary|ctc|compensation|pay|package|remuneration)\b", re.I)
 # "6 month contract", "12-month assignment", "1 year contract", "Duration: 6 months"; not "5+ years of experience in contract ..."
 DURATION = re.compile(r"\b(\d{1,2})\s*(?:\+\s*)?[- ]?(months?|mos?|weeks?)\b(?!\s+of\b)(?:[^.\n]{0,25})?\b(?:contract|assignment|project|engagement|duration|extension)\b(?!\s+experience)|"
                       r"\b(\d{1,2})[- ](years?)[- ](?:contract|assignment|engagement)\b|"
@@ -705,7 +730,7 @@ def _money(v: str | None, k: str | None) -> float | None:
     if v is None:
         return None
     n = float(v.replace(",", ""))
-    return n * 1000 if k else n
+    return n * 1000 if k and n < 1000 else n  # "$180,000k" (a typo in a JD) is 180,000, not 180 million
 
 
 def text_simhash(text: str) -> str | None:
@@ -741,7 +766,9 @@ def _perk_after(words: str) -> re.Pattern:
 
 
 def _perk_before(words: str) -> re.Pattern:
-    return re.compile(r"(?:" + words + r")[ \t]*(?:of|up to|worth|:|-|\()?[ \t]*\Z", re.I)  # same line only
+    # up to 2 words between ("bonus opportunities of up to $12,000"), never a pay word ("bonus eligible, Salary: ...")
+    return re.compile(r"(?:" + words + r")(?:[ \t]+(?!(?:salary|pay|base|compensation|rate|wage)\b)[a-z-]+){0,2}"
+                      r"(?:[ \t]*(?:of|up to|worth|:|-|\())*[ \t]*\Z", re.I)  # same line only
 
 
 PERK_AFTER, PERK_BEFORE = _perk_after(_PERK_ALL), _perk_before(_PERK_ALL)
@@ -751,8 +778,54 @@ PERK_AFTER_HOURLY, PERK_BEFORE_HOURLY = _perk_after(_PERK_PAY), _perk_before(_PE
 HOURS_AFTER = re.compile(r"\s*(?:hours|hrs|days|weeks|months|years|yrs)\b", re.I)
 
 
-def commercial_from_text(text: str) -> dict | None:
+def _currency(m, country: str | None) -> str | None:
+    if m.group("code"):
+        return m.group("code").upper()
+    cur = m.group("cur").lower()
+    name = _CUR_NAMES.get(re.sub(r"[\s$]", "", cur))
+    if name:
+        return name
+    return DOLLAR_BY_COUNTRY.get(country or "", "USD") if "$" in cur else None
+
+
+def _lakh_from_text(text: str):
+    """(start, rate) for the first Indian lakh / crore salary, or None."""
+    for m in LAKH.finditer(text):
+        unit = m.group("unit").lower()
+        line = text[text.rfind("\n", 0, m.start()) + 1:(text.find("\n", m.end()) + 1 or len(text) + 1) - 1]
+        if unit != "lpa" and not (m.group("per") and PAY_WORD.search(line)):
+            continue
+        mult = 10_000_000 if unit.startswith("cr") else 100_000
+        lo = float(m.group("lo")) * mult
+        hi = float(m.group("hi")) * mult if m.group("hi") else None
+        if lo < 50_000 or (hi is not None and hi < lo):
+            continue
+        return m.start(), {"min": lo, "max": hi, "currency": "INR", "period": "year", "evidence": _quote(text, m.start(), m.end())}
+    return None
+
+
+def _code_after_from_text(text: str):
+    """(start, rate) for the first amount written with only a currency code after it, or None (rules-22)."""
+    for m in CODE_AFTER.finditer(text):
+        lo = float(m.group("lo").replace(",", ""))
+        hi = float(m.group("hi").replace(",", "")) if m.group("hi") else None
+        period = PERIOD.get(m.group("p2").lower())
+        if lo < 5 or (hi is not None and hi < lo):
+            continue
+        after, before = (PERK_AFTER_HOURLY, PERK_BEFORE_HOURLY) if period in ("hour", "day") else (PERK_AFTER, PERK_BEFORE)
+        if after.match(text, m.end("p2")) or before.search(text[max(0, m.start() - 60):m.start()]):
+            continue
+        return m.start(), {"min": lo, "max": hi, "currency": m.group("code").upper(), "period": period,
+                           "evidence": _quote(text, m.start(), m.end())}
+    return None
+
+
+def commercial_from_text(text: str, country: str | None = None) -> dict | None:
+    others = [x for x in (_lakh_from_text(text), _code_after_from_text(text)) if x]
+    lakh = min(others, key=lambda x: x[0]) if others else None  # the earliest LPA / code-after rate
     for m in RATE.finditer(text):
+        if lakh and lakh[0] <= m.start():
+            break
         lo, hi = _money(m.group("lo"), m.group("lok")), _money(m.group("hi"), m.group("hik"))
         if hi is not None and m.group("p1") and not m.group("hicur") \
                 and PERIOD.get((m.group("p2") or "").lower()) != PERIOD.get(m.group("p1").lower()):
@@ -766,19 +839,28 @@ def commercial_from_text(text: str) -> dict | None:
             if hi < lo:  # "$120,000 - 2026 budget": not a range
                 hi = None
         period = PERIOD.get((m.group("p1") or m.group("p2") or "").lower())
+        currency = _currency(m, country)
+        if period == "year" and EURO_THOUSANDS.fullmatch(m.group("lo")) and not m.group("lok"):
+            lo = float(m.group("lo").replace(".", ""))  # "EUR 34.000 per year" = 34,000 (dot as thousands separator)
+            if m.group("hi") and EURO_THOUSANDS.fullmatch(m.group("hi")):
+                hi = float(m.group("hi").replace(".", ""))
         if period is None and lo is not None and lo >= 20000:
+            if lo >= 1_000_000 and currency != "INR":
+                continue  # "We raised $1500000", "$1,000,000 revenue": no unit and too big for a salary (rules-21)
             period = "year"
         if period is None or lo is None or lo < 5:
             continue
         after, before = (PERK_AFTER_HOURLY, PERK_BEFORE_HOURLY) if period in ("hour", "day") else (PERK_AFTER, PERK_BEFORE)
         end = max(m.end(g) for g in ("lo", "lok", "p1", "hi", "hik", "p2") if m.group(g))  # not a trailing "per " / line break
-        if after.match(text, end) or before.search(text[max(0, m.start() - 40):m.start()]):
-            continue  # "$2,500/year travel stipend", "sign-on bonus of $5,000/year": a perk, not the pay rate
-        cur_m = re.match(r"[$£€]|usd|inr|cad|gbp|eur", m.group(0), re.I)
-        sym = cur_m.group(0).lower() if cur_m else ""
-        currency = {"$": "USD", "£": "GBP", "€": "EUR"}.get(sym, sym.upper() or None)
-        return {"min": lo, "max": hi, "currency": currency, "period": period, "evidence": _quote(text, m.start(), m.end())}
-    return None
+        if after.match(text, end) or before.search(text[max(0, m.start() - 60):m.start()]):
+            continue  # "$2,500/year travel stipend", "bonus opportunities of up to $12,000 annually": a perk
+        if period == "year":
+            near = text[max(text.rfind("\n", 0, m.start()) + 1, m.start() - 60):m.start()]
+            if NOT_PAY_BEFORE.search(re.split(r"[.!?;]\s", near)[-1]):  # same sentence, 60 characters
+                continue  # "Health Insurance (Medical plan) - up to $30,000 per year": a benefit, not the salary
+        return {"min": lo, "max": hi, "currency": currency, "period": period,
+                "evidence": _quote(text, m.start(), m.end())}
+    return lakh[1] if lakh else None
 
 
 def capacity(text: str) -> tuple[dict | None, dict | None]:
@@ -945,7 +1027,7 @@ def extract(job: JobInput) -> dict:
         out["commercial"] = _f({"min": job.salary_min, "max": job.salary_max, "currency": job.currency, "period": job.salary_period},
                                "api", None)
     else:
-        c = commercial_from_text(text)
+        c = commercial_from_text(text, job.country)
         out["commercial"] = _f({k: c[k] for k in ("min", "max", "currency", "period")}, "rule", c["evidence"]) if c else _f(None, None)
 
     m, q = _first(DURATION, text)

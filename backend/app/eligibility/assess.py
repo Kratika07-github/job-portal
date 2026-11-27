@@ -43,7 +43,8 @@ JOB_KEYS = ("title", "company", "description", "location_raw", "countries_allowe
             "employment_type", "seniority", "salary_min", "salary_max", "currency", "salary_period", "tags", "posted_at")
 
 # rough rates for notes only (not for decisions)
-TO_USD = {"USD": 1.0, "CAD": 0.73, "GBP": 1.27, "EUR": 1.08, "AUD": 0.66, "INR": 0.012}
+TO_USD = {"USD": 1.0, "CAD": 0.73, "GBP": 1.27, "EUR": 1.08, "AUD": 0.66, "INR": 0.012,
+          "NZD": 0.60, "SGD": 0.74, "HKD": 0.13, "BRL": 0.18}  # NZD..BRL: rules-21 currencies (27 Nov)
 REVIEW_LABEL = {"hipaa_phi": "HIPAA / PHI", "fedramp_gov": "government / FedRAMP", "data_residency": "data residency"}
 HOURS = {"hour": 1, "day": 8, "week": 40, "month": 173, "year": 2080}
 
