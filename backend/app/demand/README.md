@@ -81,3 +81,22 @@ python -m app.demand.cli queue --limit 20  # read only
 ```
 
 Tests: `tests/test_demand_score.py` (pure) and the `Triggers` class in `tests/test_demand_store.py` (SQLite).
+
+## PR 3: API (`app/routes/opportunities.py`)
+
+Every route needs sign-in (`main.py`: `app.include_router(opportunities.router, dependencies=signed_in)`). Kratika
+builds the page on top of it.
+
+| Method and path | Returns |
+| --- | --- |
+| `GET /v1/opportunities` | ranked queue; filters `status` (default: open statuses), `role_family`, `company`, `min_score`, `include_excluded`; `page`, `page_size` (at most 100) |
+| `GET /v1/opportunities/{id}` | one trigger: score parts, metrics, skills, signals of the last 30 days, status history, company `history_start` |
+| `GET /v1/opportunities/{id}/evidence` | the openings of the last 14 days, with job links while the jobs still exist |
+| `POST /v1/opportunities/{id}/status` | `{status, note}`: `buyer_qualification`, `nurture`, `rejected` by any signed-in user, `confirmed` by an admin only (403); a step not allowed gives 409; writes `demand_trigger_history` |
+| `GET /v1/demand/velocity` | `company_key`, `role_family`, `days` (7 to 180): daily new / open openings, zero days filled |
+| `GET /v1/demand/stats` | coverage, ledger, snapshot days, triggers per status, excluded, last signal day |
+
+Allowed steps: detected / corroborated / prioritized -> buyer_qualification or rejected; buyer_qualification ->
+confirmed, rejected or nurture; nurture -> buyer_qualification or rejected; confirmed and rejected are final. Every
+item carries `score_max_now` = 50 (P and R are 0 in v1) and `signal_kind`: `volume` in the first ~4 weeks (low
+history, with `signal_note` for the page), `acceleration` after. Tests: `tests/test_demand_api.py` (route functions, SQLite).
