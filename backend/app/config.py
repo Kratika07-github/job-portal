@@ -28,6 +28,8 @@ class Settings(BaseSettings):
         "workable=1,weworkremotely=1,workingnomads=2,hnhiring=4,remoteok=1,jobicy=1,himalayas=1,"
         "greenhouse=1,ashby=1,smartrecruiters=1,recruitee=1,lever=2,workday=2,oracle=2,eightfold=2,jibe=2,phenom=2,successfactors=2,radancy=2,careerpage=1,sitemap=2,workable_board=1,dayforce=2,cybercoders=2,healthcaresupport=24,adeccogroup=2,judge=2,avionte=2,amazon=6,gem=2,kpmg=6,techmahindra=6,gdkn=6,haley=2,apple=2,paylocity=2,atlassian=6,collabera=1,personio=2,teamtailor=2,breezy=2,bamboohr=2,rippling=2"
     )
+    auto_intel_enabled: bool = True  # after every fetch run: Agent 2 + Agent 3 on new / changed jobs (app/ingest/auto_intel.py)
+    auto_intel_max_jobs: int = 5000  # at most N jobs per fetch run (newest first; the rest go next run)
     jobs_keep_days: int = 7  # after every fetch, jobs posted more than N days ago are deleted (0 = keep all)
     jobs_english_only: bool = True  # jobs written in another language are not stored (app/ingest/language.py) ...
     english_only_sources: str = "personio,teamtailor"  # ... for these sources (comma-separated; "*" = every source)
@@ -43,6 +45,8 @@ class Settings(BaseSettings):
     seeds_dir: str = "../data/seeds"  # company lists for: python -m app.ats.import_seeds
     targets_dir: str = "../data/targets"  # Ziventra target lists for: python -m app.targets.match
     user_agent: str = "Ziventra-JobResearch/0.1"
+    robots_mode: str = "log"  # fetch runs: log | enforce | off (robots.txt disallowed URLs, see app/ingest/polite.py)
+    crawl_delay_max_seconds: float = 10.0  # robots.txt Crawl-delay is kept up to this many seconds (0 = not kept)
     session_days: int = 30  # how long a sign-in lasts
     session_cookie_secure: bool = False  # True when the site runs on https (set it on the server)
     session_cookie_samesite: str = "lax"  # "none" when the frontend and the API are on different sites (+ secure)

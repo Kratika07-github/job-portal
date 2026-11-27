@@ -13,6 +13,8 @@ Agent 2 (Job Intelligence) from the command line. Reads jobs, writes only the jo
   python -m app.intel.cli golden-eval golden_filled.csv    # accuracy per field + dedup from the filled CSV (file only)
   python -m app.intel.cli unknown-titles --out unknown_titles.csv  # most common titles with no role_family (read only)
   python -m app.intel.cli gaps --sample 2000 --out gaps.csv  # why fields stay empty: rule miss or JD silent (read only)
+  python -m app.intel.cli unknown-skills --out unknown_skills.csv  # tech words not in the ontology yet (read only)
+  python -m app.intel.cli unparsed-money --out unparsed_money.csv  # pay text the rules did not read (read only)
   python -m app.intel.cli process-ids 101 102 103            # what the fetch will call: these jobs only (writes job_intel)
   python -m app.intel.cli process-ids --last 200             # the newest 200 jobs, to time it
 """
@@ -157,6 +159,26 @@ def cmd_gaps(args) -> int:
     return 0
 
 
+def cmd_unknown_skills(args) -> int:
+    from app.db import SessionLocal
+    from app.intel.reports import unknown_skills
+
+    with SessionLocal() as db:
+        unknown_skills(db, args.out, sample=args.sample, top=args.top)
+        db.rollback()  # read only
+    return 0
+
+
+def cmd_unparsed_money(args) -> int:
+    from app.db import SessionLocal
+    from app.intel.reports import unparsed_money
+
+    with SessionLocal() as db:
+        unparsed_money(db, args.out, sample=args.sample, top=args.top)
+        db.rollback()  # read only
+    return 0
+
+
 def cmd_process_ids(args) -> int:
     from sqlalchemy import select
 
@@ -222,6 +244,14 @@ def main(argv: list[str] | None = None) -> int:
     gp.add_argument("--sample", type=int, default=2000)
     gp.add_argument("--per-field", type=int, default=40, help="examples per field in the CSV")
     gp.add_argument("--out", default="gaps.csv")
+    us = sub.add_parser("unknown-skills", help="tech words frequent in tech JDs but not in the ontology (read only)")
+    us.add_argument("--sample", type=int, default=3000, help="newest N tech and N non-tech JDs")
+    us.add_argument("--top", type=int, default=150)
+    us.add_argument("--out", default="unknown_skills.csv")
+    um = sub.add_parser("unparsed-money", help="pay-like text in jobs with no rate, grouped by format (read only)")
+    um.add_argument("--sample", type=int, default=5000, help="newest N jobs without a source salary")
+    um.add_argument("--top", type=int, default=200)
+    um.add_argument("--out", default="unparsed_money.csv")
     pi = sub.add_parser("process-ids", help="build / update job_intel for these job ids (what the fetch will call)")
     pi.add_argument("ids", type=int, nargs="*")
     pi.add_argument("--last", type=int, default=0, help="also the newest N job ids")
@@ -241,7 +271,8 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
     return {"sample": cmd_sample, "run": cmd_run, "show": cmd_show, "dedup": cmd_dedup, "stats": cmd_stats,
             "golden-export": cmd_golden_export, "golden-eval": cmd_golden_eval, "unknown-titles": cmd_unknown_titles,
-            "gaps": cmd_gaps, "process-ids": cmd_process_ids, "ontology-export": cmd_ontology_export, "eval-auto": cmd_eval_auto}[args.cmd](args)
+            "gaps": cmd_gaps, "unknown-skills": cmd_unknown_skills, "unparsed-money": cmd_unparsed_money,
+            "process-ids": cmd_process_ids, "ontology-export": cmd_ontology_export, "eval-auto": cmd_eval_auto}[args.cmd](args)
 
 
 if __name__ == "__main__":

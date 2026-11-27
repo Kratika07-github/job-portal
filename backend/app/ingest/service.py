@@ -19,6 +19,7 @@ from app.ats import adeccogroup, amazon, apple, atlassian, avionte, collabera, g
 from app.ats.feed_boards import Blocked, BoardGone
 from app.ats.providers import BoardNotFound, fetch_board_conditional, posted_at
 from app.ingest.connectors import CONNECTORS, FetchOptions, make_session
+from app.ingest.polite import polite_session
 from app.ingest.rawstore import cleanup_raw, write_raw
 from app.models import AtsBoard, Job, Source, SyncRun
 
@@ -204,7 +205,7 @@ def _fetch_ats(db: Session, provider: str, opts: FetchOptions, log,
     if provider == "smartrecruiters" and boards:
         boards = _smartrecruiters_due(db, boards, opts, log)
         try:
-            smartrecruiters.check_robots(make_session(opts.user_agent))
+            smartrecruiters.check_robots(make_session(opts.user_agent))  # own strict check, plain session
         except smartrecruiters.RobotsDisallowed as exc:
             log(f"[{provider}] {exc}: nothing fetched this run")
             return [], 0, [], []
@@ -232,7 +233,7 @@ def _fetch_ats(db: Session, provider: str, opts: FetchOptions, log,
         if blocked.is_set():
             raise _Skipped(slug)
         if not hasattr(local, "session"):
-            local.session = make_session(opts.user_agent)
+            local.session = polite_session(opts.user_agent, log)  # robots.txt + Crawl-delay (app/ingest/polite.py)
         try:
             if provider in FEEDS:  # every job in one request; the date filter runs on the list
                 max_age = opts.ats_posted_within_days if opts.ats_posted_within_days > 0 else None
@@ -521,7 +522,7 @@ def _sync_one(db: Session, name: str, opts: FetchOptions, log) -> SyncRun:
                 since = datetime.now(timezone.utc) - timedelta(days=30)
                 opts.known_ids = set(db.scalars(select(Job.source_job_id).where(
                     Job.source == name, Job.last_seen_at >= since)).all())
-            raw, jobs = fetch(make_session(opts.user_agent), opts)
+            raw, jobs = fetch(polite_session(opts.user_agent, log), opts)
         now = datetime.now(timezone.utc)
 
         rows: dict[str, dict] = {}
@@ -656,6 +657,12 @@ def run_sync(source_names: list[str] | None = None, log=print, overrides: dict |
                     {"source": name, "status": run.status, "jobs_fetched": run.jobs_fetched,
                      "jobs_new": run.jobs_new, "jobs_updated": run.jobs_updated, "error": run.error}
                 )
+            try:  # K1: Agent 2 + Agent 3 on new / changed jobs (own session, never raises)
+                from app.ingest.auto_intel import after_fetch
+
+                after_fetch(log)
+            except Exception as exc:
+                log(f"[auto-intel] not run: {exc}")
             keep_days = settings.jobs_keep_days
             if keep_days > 0:  # jobs posted more than JOBS_KEEP_DAYS days ago are removed after every run
                 try:
