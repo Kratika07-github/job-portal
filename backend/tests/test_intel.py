@@ -758,3 +758,89 @@ class Update9And10Tests(unittest.TestCase):  # module-level functions are not ru
                             ("Solution Architect (.NET / Azure)", "software_engineering"), ("Cloud Engineer (AWS)", "devops_cloud")]:
             self.assertEqual(o("Azure, AWS, GCP.", title)["role_family"]["value"], want, title)
 
+
+
+class RateRules20(unittest.TestCase):
+    """rules-20 (Kratika, 26 Nov): rate ranges without a second currency sign or with a unit after each amount."""
+
+    def rate(self, text):
+        return extract(JobInput(title="Developer", description=text))["commercial"]["value"]
+
+    def test_kratika_cases(self):
+        for text in ["$60-70/hr", "USD 60-70 per hour", "$60/hr - $70/hr"]:
+            r = self.rate(text)
+            self.assertEqual((r["min"], r["max"], r["currency"], r["period"]), (60.0, 70.0, "USD", "hour"), text)
+
+    def test_single_rate_unchanged(self):
+        r = self.rate("$60/hr")
+        self.assertEqual((r["min"], r["max"], r["period"]), (60.0, None, "hour"))
+        self.assertEqual(self.rate("Rate: $65/hour")["min"], 65.0)
+        self.assertEqual(self.rate("$25 an hour")["period"], "hour")
+        r = self.rate("$75/hr W2 or $85/hr C2C")  # two separate rates, not a range
+        self.assertEqual((r["min"], r["max"]), (75.0, None))
+
+    def test_ranges_unchanged(self):
+        for text, want in [("$60 - $70 per hour", (60.0, 70.0, "hour")), ("$60–$70/hr", (60.0, 70.0, "hour")),
+                           ("Pay: $18.50-$22.75/hr", (18.5, 22.75, "hour")),
+                           ("$120,000 - $150,000 per year", (120000.0, 150000.0, "year")),
+                           ("$120k - $150k", (120000.0, 150000.0, "year")), ("€60k-€80k a year", (60000.0, 80000.0, "year")),
+                           ("£500 per day", (500.0, None, "day"))]:
+            r = self.rate(text)
+            self.assertEqual((r["min"], r["max"], r["period"]), want, text)
+
+    def test_k_on_the_second_amount_and_no_fake_ranges(self):
+        r = self.rate("$60-80k")
+        self.assertEqual((r["min"], r["max"], r["period"]), (60000.0, 80000.0, "year"))
+        self.assertEqual(self.rate("$100k - 120k annually")["max"], 120000.0)
+        self.assertIsNone(self.rate("Salary: $120,000 - 2026 budget")["max"])  # a year number is not the top of a range
+        self.assertIsNone(self.rate("$50 - 100 employees"))
+        self.assertIsNone(self.rate("We raised $20M in 2024"))
+
+    def test_hours_are_not_the_top_of_a_range(self):
+        """Kratika, 27 Nov: a second number without currency after "$25/hr", or followed by hours / days / ..., is not a rate."""
+        self.assertIsNone(self.rate("$25 - 40 hours per week"))  # no unit on $25 and 40 is hours: no rate, not 25-40
+        self.assertIsNone(self.rate("$500 - 6 months"))
+        for text in ["$25/hr - 40 hours per week", "$25 per hour - 40 hrs/week",
+                     "$25/hr - 40/week", "$30/hr, 6 months contract", "$40 per hour - 12 months"]:
+            r = self.rate(text)
+            self.assertEqual((r["min"], r["max"]), (float(text[1:3]), None), text)
+            self.assertEqual(r["period"], "hour", text)
+
+    def test_perks_are_not_the_rate(self):
+        """27 Nov, job 312247 (VEG): "$2,500/year travel stipend" was taken as the pay rate."""
+        veg = ("- Competitive compensation, including base (Pay Range: $18.50-$44) and 401K match\n"
+               "Full-time credentialed VEGgies receive a $2,500/year travel stipend. "
+               "Full-time uncredentialed VEGgies receive a $1,000/year travel stipend.")
+        self.assertIsNone(self.rate(veg))  # the pay range has no unit, the rest are stipends: no rate
+        for text in ["$1,000/year relocation allowance", "Bonus: $10,000 per year", "Sign-on bonus of $5,000/year"]:
+            self.assertIsNone(self.rate(text), text)
+        for text, want in [("Sign-on bonus of $5,000/year. Pay $40/hr", (40.0, None, "hour")),
+                           ("$60/hr plus annual bonus", (60.0, None, "hour")), ("$60/hr, bonus eligible", (60.0, None, "hour")),
+                           ("$120,000 - $150,000 per year + bonus", (120000.0, 150000.0, "year")),
+                           ("- Annual base salary range: $70,000.00 - $80,000.00\n- Bonus eligible", (70000.0, 80000.0, "year")),
+                           ("Summary Pay Range: $122,400- $165,600\nRelocation assistance available",
+                            (122400.0, 165600.0, "year")),
+                           ("Competitive compensation ($25/hr-$44/hr), including base and 401K match. "
+                            "$2,500/year travel stipend.", (25.0, 44.0, "hour"))]:
+            r = self.rate(text)
+            self.assertEqual((r["min"], r["max"], r["period"]), want, text)
+
+    def test_kratika_17c_review(self):
+        """Kratika, 27 Nov (17d): a unit on both amounts keeps the range; hourly / daily perks only for pay-like words."""
+        for text, want in [("$25/hr-44/hr", (25.0, 44.0, "hour")), ("$18.50/hr - 44/hr", (18.5, 44.0, "hour")),
+                           ("$45/hr relocation assistance available", (45.0, None, "hour")),
+                           ("$70/hr DOE referral bonus program", (70.0, None, "hour")),
+                           ("$600/day, sign-on bonus available", (600.0, None, "day"))]:
+            r = self.rate(text)
+            self.assertEqual((r["min"], r["max"], r["period"]), want, text)
+        for text in ["$500/day per diem", "$30/hr travel stipend", "$25/hr tuition reimbursement",
+                     "$5,000/year sign-on bonus", "$10,000 per year relocation bonus", "$5,000 sign-on bonus"]:
+            self.assertIsNone(self.rate(text), text)
+        r = self.rate("$25/hr - 40/week")  # different units: not a range
+        self.assertEqual((r["min"], r["max"], r["period"]), (25.0, None, "hour"))
+
+    def test_ranges_without_second_currency_still_ranges(self):
+        for text, want in [("$30 - 35 an hour", (30.0, 35.0)), ("$18.50 - 44 per hour", (18.5, 44.0)),
+                           ("$60-70/hr", (60.0, 70.0)), ("$60/hr - $70/hr", (60.0, 70.0))]:
+            r = self.rate(text)
+            self.assertEqual((r["min"], r["max"], r["period"]), want + ("hour",), text)

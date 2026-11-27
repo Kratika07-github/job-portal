@@ -50,7 +50,7 @@ python -m app.intel.cli ontology-export --out ontology_review.csv   # skills + c
 ```
 
 Speed: about 3-25 ms per job on a laptop (skills are pre-filtered by a plain substring check before the regex; dedup
-writes changed cluster keys in bulk, 1,000 per statement). A changed `RULES_VERSION` (now `rules-18`) makes `--refresh`
+writes changed cluster keys in bulk, 1,000 per statement). A changed `RULES_VERSION` (now `rules-20`) makes `--refresh`
 re-run every job.
 
 ## Called from the fetch: `process_ids`
@@ -249,6 +249,31 @@ opening; empty = its own opening), `notes`. An empty gold cell skips that row fo
 The eval prints accuracy per field, precision / recall per restriction key (what Agent 03 relies on) and dedup accuracy
 over every pair of rows of the same company, each marked against the 95% target; `--mismatches` writes every
 disagreement to a CSV for the rule fixes.
+
+## Rate bug fix (26 Nov, rules-20, approved by Kratika during the freeze)
+
+commercial rate from the JD: the second amount may skip the currency sign ("$60-70/hr", "USD 60-70 per hour" -> 60-70
+per hour, were empty), the first amount may carry its own unit ("$60/hr - $70/hr" -> 60-70, the max was lost), and
+"$60-80k" / "$100k - 120k annually" are 60,000-80,000 / 100,000-120,000 a year. A single rate ("$60/hr") and every
+earlier range format are unchanged; a lower second number is not a range ("$120,000 - 2026 budget"). Tests:
+`RateRules20` in tests/test_intel.py. New test files: tests/test_intel_contract.py (output contract, robustness,
+speed, lifecycle, dedup keys) and tests/test_intel_store.py (SQLite store, process / process_ids, events, dedup,
+lifecycle, read API; skipped without SQLAlchemy / FastAPI).
+
+27 Nov (Kratika's review, still rules-20 because it had not been run yet): a second number is not the top of a range
+when (1) the first amount has its own unit and the second no currency ("$25/hr - 40 hours per week",
+"$25 per hour - 40 hrs/week" -> 25 per hour, no max), or (2) it is followed by hours / hrs / days / weeks / months /
+years ("$25 - 40 hours per week" -> no rate). "$30 - 35 an hour" and "$18.50 - 44 per hour" stay ranges.
+Perks are not the rate (update 17c, approved by Kratika): an amount right next to stipend / bonus / allowance /
+reimbursement / per diem / relocation / sign-on / referral / tuition is skipped ("$2,500/year travel stipend" was the
+rate of job 312247). "$60/hr plus annual bonus" and "$120,000 - $150,000 per year + bonus" are still rates.
+Same line only ("- Bonus eligible" under a salary line does not remove it).
+Kratika's review of 17c (update 17d, still rules-20): (1) "$25/hr-44/hr", "$18.50/hr - 44/hr" are ranges again: the
+"first unit, second no currency" rule applies only when the second number has no unit or a different one ("$25/hr -
+40/week"); (2) hourly / daily amounts are a perk only next to stipend / allowance / per diem / reimbursement / tuition
+("$45/hr relocation assistance available", "$70/hr DOE referral bonus program" stay rates); weekly / monthly / yearly
+amounts use the full list ("$5,000/year sign-on bonus" is not a rate). Currency work (Rs / INR / LPA / lakh / crore,
+bare $ by job country) is a separate update (rules-21).
 
 ## Bug fixes after Agent 2 was declared complete (26 Nov, update 16, rules-18)
 

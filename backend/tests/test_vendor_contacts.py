@@ -5,7 +5,7 @@ import unittest
 import zipfile
 from pathlib import Path
 
-from app.targets.contacts import channel, companies_matching, contact_from_row, location_match, rank, read_sheet, read_xlsx, tech_match
+from app.targets.contacts import channel, companies_matching, is_staffing, contact_from_row, location_match, rank, read_sheet, read_xlsx, tech_match
 
 
 def _row(**kw):
@@ -15,7 +15,7 @@ def _row(**kw):
     return base
 
 
-def _xlsx(path, rows):
+def _xlsx(path, rows, sheets=("Contacts",)):
     shared, idx = [], {}
 
     def s(v):
@@ -31,9 +31,14 @@ def _xlsx(path, rows):
     ns = 'xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"'
     rns = 'xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"'
     with zipfile.ZipFile(path, "w") as z:
-        z.writestr("xl/workbook.xml", f'<workbook {ns} {rns}><sheets><sheet name="Contacts" sheetId="1" r:id="rId1"/></sheets></workbook>')
+        names = "".join(f'<sheet name="{n}" sheetId="{i + 1}" r:id="rId{i + 1}"/>' for i, n in enumerate(sheets))
+        z.writestr("xl/workbook.xml", f'<workbook {ns} {rns}><sheets>{names}</sheets></workbook>')
+        rels = "".join(f'<Relationship Id="rId{i + 1}" Target="worksheets/sheet{i + 1}.xml" Type="x"/>' for i in range(len(sheets)))
         z.writestr("xl/_rels/workbook.xml.rels", '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">'
-                   '<Relationship Id="rId1" Target="worksheets/sheet1.xml" Type="x"/></Relationships>')
+                   + rels + "</Relationships>")
+        for i in range(1, len(sheets)):  # the other sheets: one row that is not a contact
+            z.writestr(f"xl/worksheets/sheet{i + 1}.xml", f'<worksheet {ns}><sheetData><row r="1"><c r="A1" t="inlineStr">'
+                       f'<is><t>company</t></is></c></row></sheetData></worksheet>')
         z.writestr("xl/sharedStrings.xml", f"<sst {ns}>" + "".join(f"<si><t>{v}</t></si>" for v in shared) + "</sst>")
         z.writestr("xl/worksheets/sheet1.xml", f"<worksheet {ns}><sheetData>{sheet_rows}</sheetData></worksheet>")
 
@@ -114,6 +119,25 @@ class VendorContacts(unittest.TestCase):
     def test_companies_matching(self):
         got = companies_matching(["Acme Staffing, Inc.", "ACME STAFFING", "Beta Corp", None, ""], {"acme staffing"})
         self.assertEqual(got, ["ACME STAFFING", "Acme Staffing, Inc."])
+
+    def test_contacts_sheet_is_read_even_when_not_first(self):
+        p = self.tmp / "two.xlsx"
+        _xlsx(p, [["Company"], ["Acme"]], sheets=("Companies", "Contacts"))
+        # put the contact rows in the second sheet ("Contacts") and a one-cell sheet first ("Companies")
+        with zipfile.ZipFile(p) as z:
+            files = {n: z.read(n) for n in z.namelist()}
+        files["xl/worksheets/sheet1.xml"], files["xl/worksheets/sheet2.xml"] = files["xl/worksheets/sheet2.xml"], files["xl/worksheets/sheet1.xml"]
+        with zipfile.ZipFile(p, "w") as z:
+            for n, b in files.items():
+                z.writestr(n, b)
+        self.assertEqual(read_xlsx(p), [{"company": "Acme"}])  # the Contacts sheet, not the first one
+
+    def test_is_staffing(self):
+        self.assertTrue(is_staffing("Staffing Prime"))
+        self.assertTrue(is_staffing("Recruitment agency"))
+        self.assertFalse(is_staffing("End Client / Product"))
+        self.assertFalse(is_staffing("MSP / VMS"))
+        self.assertFalse(is_staffing(None))
 
     def test_read_csv(self):
         p = self.tmp / "c.csv"

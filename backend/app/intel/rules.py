@@ -19,7 +19,7 @@ from datetime import datetime
 from app.intel import ontology
 from app.intel.clean import clean_text, split_sections
 
-RULES_VERSION = "rules-19"
+RULES_VERSION = "rules-20"
 
 
 @dataclass
@@ -671,7 +671,15 @@ def restrictions(text: str) -> tuple[dict[str, dict], dict[str, dict]]:
 # ---------------------------------------------------------------- commercial, timeline, capacity
 
 MONEY = r"(?:[$£€]|usd|inr|cad|gbp|eur)\s?(\d{1,3}(?:,\d{3})*(?:\.\d+)?)\s?(k)?"
-RATE = re.compile(MONEY + r"(?:\s*(?:-|–|to)\s*" + MONEY + r")?\s*(?:/|per\s*|an?\s*)?\s*(hour|hr|h|day|week|month|year|yr|annum|annually)?\b", re.I)
+# Rates (rules-20, Kratika 26 Nov): the second amount may skip the currency ("$60-70/hr", "USD 60-70 per hour") and the
+# first may carry its own unit ("$60/hr - $70/hr"); "$60-80k" puts the k on the second amount only.
+_CUR = r"(?:[$£€]|usd|inr|cad|gbp|eur)"
+_NUM = r"\d{1,3}(?:,\d{3})*(?:\.\d+)?"
+_UNIT = r"(?:hour|hr|h|day|week|month|year|yr|annum|annually)"
+RATE = re.compile(_CUR + r"\s?(?P<lo>" + _NUM + r")\s?(?P<lok>k)?"
+                  r"(?:\s*(?:/|per\s*|an?\s+)\s*(?P<p1>" + _UNIT + r")\b)?"
+                  r"(?:\s*(?:-|–|to)\s*(?P<hicur>" + _CUR + r")?\s?(?P<hi>" + _NUM + r")\s?(?P<hik>k)?)?"
+                  r"\s*(?:/|per\s*|an?\s*)?\s*(?P<p2>" + _UNIT + r")?\b", re.I)
 # "6 month contract", "12-month assignment", "1 year contract", "Duration: 6 months"; not "5+ years of experience in contract ..."
 DURATION = re.compile(r"\b(\d{1,2})\s*(?:\+\s*)?[- ]?(months?|mos?|weeks?)\b(?!\s+of\b)(?:[^.\n]{0,25})?\b(?:contract|assignment|project|engagement|duration|extension)\b(?!\s+experience)|"
                       r"\b(\d{1,2})[- ](years?)[- ](?:contract|assignment|engagement)\b|"
@@ -719,14 +727,53 @@ def text_simhash(text: str) -> str | None:
     return f"{value:016x}"
 
 
+# An amount right next to one of these words is a perk, not the pay rate ("$2,500/year travel stipend",
+# "sign-on bonus of $5,000/year"). "$60/hr plus annual bonus" is still a rate: plus / and / with break the link.
+# Same line only: a "- Bonus eligible" line under "Salary: $70,000 - $80,000" does not touch the salary.
+# Hourly / daily amounts (Kratika, 27 Nov): only stipend / allowance / per diem / reimbursement / tuition make them a
+# perk; "$45/hr relocation assistance available", "$70/hr DOE referral bonus program" stay rates.
+_PERK_PAY = r"stipends?|allowances?|reimburse\w*|per diem|tuition"
+_PERK_ALL = _PERK_PAY + r"|bonus(?:es)?|relocation|sign[- ]?on|referral"
+
+
+def _perk_after(words: str) -> re.Pattern:
+    return re.compile(r"[ \t)]*(?!(?:plus|and|with|or)\b)(?:[a-z][a-z-]*[ \t]+)?(?:" + words + r")\b", re.I)
+
+
+def _perk_before(words: str) -> re.Pattern:
+    return re.compile(r"(?:" + words + r")[ \t]*(?:of|up to|worth|:|-|\()?[ \t]*\Z", re.I)  # same line only
+
+
+PERK_AFTER, PERK_BEFORE = _perk_after(_PERK_ALL), _perk_before(_PERK_ALL)
+PERK_AFTER_HOURLY, PERK_BEFORE_HOURLY = _perk_after(_PERK_PAY), _perk_before(_PERK_PAY)  # hour / day amounts
+
+# A number followed by one of these is a duration ("40 hours per week", "6 months"), never the top of a rate range
+HOURS_AFTER = re.compile(r"\s*(?:hours|hrs|days|weeks|months|years|yrs)\b", re.I)
+
+
 def commercial_from_text(text: str) -> dict | None:
     for m in RATE.finditer(text):
-        lo, hi = _money(m.group(1), m.group(2)), _money(m.group(3), m.group(4))
-        period = PERIOD.get((m.group(5) or "").lower())
+        lo, hi = _money(m.group("lo"), m.group("lok")), _money(m.group("hi"), m.group("hik"))
+        if hi is not None and m.group("p1") and not m.group("hicur") \
+                and PERIOD.get((m.group("p2") or "").lower()) != PERIOD.get(m.group("p1").lower()):
+            hi = None  # "$25/hr - 40 hours per week": first amount has its own unit, the second no currency and no
+            #            same unit ("$25/hr-44/hr" stays a range)
+        if hi is not None and HOURS_AFTER.match(text, m.end("hik") if m.group("hik") else m.end("hi")):
+            hi = None  # "$25 - 40 hours per week": the second number counts hours / days / ..., not money
+        if lo is not None and hi is not None:
+            if m.group("hik") and not m.group("lok") and lo < 1000:  # "$60-80k"
+                lo *= 1000
+            if hi < lo:  # "$120,000 - 2026 budget": not a range
+                hi = None
+        period = PERIOD.get((m.group("p1") or m.group("p2") or "").lower())
         if period is None and lo is not None and lo >= 20000:
             period = "year"
         if period is None or lo is None or lo < 5:
             continue
+        after, before = (PERK_AFTER_HOURLY, PERK_BEFORE_HOURLY) if period in ("hour", "day") else (PERK_AFTER, PERK_BEFORE)
+        end = max(m.end(g) for g in ("lo", "lok", "p1", "hi", "hik", "p2") if m.group(g))  # not a trailing "per " / line break
+        if after.match(text, end) or before.search(text[max(0, m.start() - 40):m.start()]):
+            continue  # "$2,500/year travel stipend", "sign-on bonus of $5,000/year": a perk, not the pay rate
         cur_m = re.match(r"[$£€]|usd|inr|cad|gbp|eur", m.group(0), re.I)
         sym = cur_m.group(0).lower() if cur_m else ""
         currency = {"$": "USD", "£": "GBP", "€": "EUR"}.get(sym, sym.upper() or None)
