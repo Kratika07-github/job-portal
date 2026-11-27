@@ -663,6 +663,12 @@ def run_sync(source_names: list[str] | None = None, log=print, overrides: dict |
                 after_fetch(log)
             except Exception as exc:
                 log(f"[auto-intel] not run: {exc}")
+            try:  # Agent 4, once a day: ledger + snapshots + velocity triggers (before the cleanup deletes jobs)
+                from app.ingest.demand_daily import after_fetch as demand_after_fetch
+
+                demand_after_fetch(log)
+            except Exception as exc:
+                log(f"[demand] not run: {exc}")
             keep_days = settings.jobs_keep_days
             if keep_days > 0:  # jobs posted more than JOBS_KEEP_DAYS days ago are removed after every run
                 try:

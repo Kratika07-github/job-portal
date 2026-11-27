@@ -3,6 +3,60 @@ from datetime import datetime
 from pydantic import BaseModel, ConfigDict, field_validator
 
 
+class JobTags(BaseModel):
+    """Agent 2 (Job Intelligence) labels for a job card."""
+
+    role_family: str | None = None
+    is_tech: bool | None = None
+    seniority: str | None = None
+    work_model: str | None = None
+    engagement: str | None = None
+    rate: str | None = None  # from the description ("$70–80/hr"), when the source gave no salary
+    duplicates: int = 0  # other postings of the same opening (Agent 2 dedup)
+    restricted: bool = False  # the post states a restriction (citizenship, W2 only, local only, ...)
+
+
+class LabelledLine(BaseModel):
+    key: str
+    label: str
+    evidence: str | None = None
+
+
+class DuplicatePosting(BaseModel):
+    id: int
+    source: str
+    title: str | None = None
+    company: str | None = None
+    url: str | None = None
+
+
+class JobInsights(BaseModel):
+    """Agent 2's reading of one job; every *_evidence is the line of the post the value comes from."""
+
+    role_family: str | None = None
+    is_tech: bool | None = None
+    seniority: str | None = None
+    seniority_evidence: str | None = None
+    work_model: str | None = None
+    work_model_evidence: str | None = None
+    engagement: str | None = None
+    engagement_evidence: str | None = None
+    experience_min: int | None = None
+    experience_max: int | None = None
+    duration: str | None = None
+    positions: int | None = None
+    skills_mandatory: list[str] = []
+    skills_preferred: list[str] = []
+    certifications: list[str] = []
+    rate: str | None = None
+    rate_evidence: str | None = None
+    restrictions: list[LabelledLine] = []
+    open_to: list[LabelledLine] = []
+    countries: list[str] = []
+    duplicates: list[DuplicatePosting] = []
+    rules_version: str | None = None
+
+
 class JobSummary(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
@@ -23,6 +77,7 @@ class JobSummary(BaseModel):
     posted_at: datetime | None
     has_apply_email: bool = False  # the post gives an e-mail to apply (jobs.apply_emails)
     has_vendor_contact: bool = False  # the company is a vendor in the contact sheet (Contact vendor button)
+    intel: JobTags | None = None  # Agent 2 labels (None while the job has no job_intel yet)
 
 
 class JobDetail(JobSummary):
@@ -36,6 +91,7 @@ class JobDetail(JobSummary):
     first_seen_at: datetime
     last_seen_at: datetime
     apply_emails: list[str] = []  # addresses the post gives for applying (app.ingest.apply_email), worked out on read
+    insights: JobInsights | None = None  # Agent 2 (None while the job has no job_intel yet)
 
     @field_validator("apply_emails", mode="before")
     @classmethod

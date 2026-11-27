@@ -1,0 +1,132 @@
+import { useState } from "react";
+
+import type { JobInsights as Insights, LabelledLine } from "../api";
+import { ENGAGEMENT_LABELS, label, ROLE_FAMILY_LABELS, SENIORITY_LABELS, WORKPLACE_LABELS } from "../lib/format";
+
+/**
+ * Agent 2's reading of the post (K3): what kind of job it is, skills, rate, restrictions and other postings of the
+ * same opening. Every value can show the line of the post it came from ("why?"), so a wrong reading is easy to see.
+ */
+
+function Why({ text }: { text: string | null | undefined }) {
+  const [open, setOpen] = useState(false);
+  if (!text) return null;
+  return (
+    <span className="inline-flex flex-col">
+      <button
+        type="button"
+        onClick={() => setOpen(!open)}
+        aria-expanded={open}
+        className="self-start text-[11px] font-semibold text-brand bg-transparent border-0 p-0 cursor-pointer"
+      >
+        {open ? "hide" : "why?"}
+      </button>
+      {open ? <q className="mt-0.5 text-xs text-muted italic">{text.length > 240 ? `${text.slice(0, 240)}…` : text}</q> : null}
+    </span>
+  );
+}
+
+function Row({ name, value, why }: { name: string; value: string | null | undefined; why?: string | null }) {
+  if (!value) return null;
+  return (
+    <div className="flex flex-col gap-0.5 min-w-[140px]">
+      <dt className="text-xs font-medium text-muted">{name}</dt>
+      <dd className="m-0 text-sm font-semibold text-body flex items-baseline gap-2 flex-wrap">
+        {value}
+        <Why text={why} />
+      </dd>
+    </div>
+  );
+}
+
+function Lines({ title, items, tone }: { title: string; items: LabelledLine[]; tone: "warn" | "good" }) {
+  if (!items.length) return null;
+  const cls = tone === "warn" ? "bg-[#FEF3F2] text-[#B42318]" : "bg-[#ECFDF5] text-[#047857]";
+  return (
+    <div className="flex flex-col gap-1.5">
+      <h4 className="m-0 text-xs font-medium text-muted">{title}</h4>
+      <ul className="m-0 p-0 list-none flex flex-col gap-1">
+        {items.map((r) => (
+          <li key={r.key} className="flex flex-wrap items-baseline gap-2">
+            <span className={`px-2 py-0.5 rounded-md text-xs font-semibold ${cls}`}>{r.label}</span>
+            <Why text={r.evidence} />
+          </li>
+        ))}
+      </ul>
+    </div>
+  );
+}
+
+function experience(i: Insights): string | null {
+  if (i.experience_min == null && i.experience_max == null) return null;
+  if (i.experience_max != null && i.experience_min != null && i.experience_max !== i.experience_min)
+    return `${i.experience_min}–${i.experience_max} years`;
+  return `${i.experience_min ?? i.experience_max}+ years`;
+}
+
+export default function JobInsights({ insights: i, hasSalary }: { insights: Insights | null | undefined; hasSalary: boolean }) {
+  if (!i) return null;
+  const skills = [...i.skills_mandatory.map((s) => ({ s, must: true })), ...i.skills_preferred.map((s) => ({ s, must: false }))];
+  return (
+    <section aria-labelledby="insights-title" className="bg-white border border-line rounded-xl p-6 flex flex-col gap-4">
+      <div className="flex flex-wrap items-baseline justify-between gap-2">
+        <h3 id="insights-title" className="m-0 text-base font-semibold">Job insights</h3>
+        <span className="text-xs text-muted">Read from the post by our rules; tap "why?" to see the line</span>
+      </div>
+
+      <dl className="m-0 flex flex-wrap gap-x-8 gap-y-3">
+        <Row name="Role" value={i.is_tech === false ? "Not a tech role" : label(ROLE_FAMILY_LABELS, i.role_family) || null} />
+        <Row name="Level" value={label(SENIORITY_LABELS, i.seniority) || null} why={i.seniority_evidence} />
+        <Row name="Work model" value={label(WORKPLACE_LABELS, i.work_model) || null} why={i.work_model_evidence} />
+        <Row name="Engagement" value={label(ENGAGEMENT_LABELS, i.engagement) || null} why={i.engagement_evidence} />
+        <Row name="Experience" value={experience(i)} />
+        <Row name="Duration" value={i.duration} />
+        <Row name="Openings" value={i.positions ? String(i.positions) : null} />
+        {!hasSalary ? <Row name="Rate (from the post)" value={i.rate} why={i.rate_evidence} /> : null}
+        <Row name="Location limit" value={i.countries.length ? i.countries.join(", ") : null} />
+      </dl>
+
+      {skills.length || i.certifications.length ? (
+        <div className="flex flex-col gap-1.5">
+          <h4 className="m-0 text-xs font-medium text-muted">Skills (bold = required)</h4>
+          <div className="flex flex-wrap gap-1.5">
+            {skills.map(({ s, must }) => (
+              <span
+                key={`${s}-${must}`}
+                className={`px-2 py-0.5 rounded-md text-xs ${must ? "bg-brand-soft text-brand-dark font-semibold" : "bg-[#F2F4F7] text-body"}`}
+              >
+                {s}
+              </span>
+            ))}
+            {i.certifications.map((c) => (
+              <span key={c} className="px-2 py-0.5 rounded-md text-xs bg-[#FFF7E6] text-[#8A5A00]">🎓 {c}</span>
+            ))}
+          </div>
+        </div>
+      ) : null}
+
+      <Lines title="Restrictions in the post" items={i.restrictions} tone="warn" />
+      <Lines title="Open to" items={i.open_to} tone="good" />
+
+      {i.duplicates.length ? (
+        <div className="flex flex-col gap-1.5">
+          <h4 className="m-0 text-xs font-medium text-muted">Same opening, also posted on</h4>
+          <ul className="m-0 p-0 list-none flex flex-col gap-1">
+            {i.duplicates.map((d) => (
+              <li key={d.id} className="text-sm">
+                {d.url ? (
+                  <a href={d.url} target="_blank" rel="noreferrer" className="text-brand font-medium no-underline hover:underline">
+                    {d.source}
+                  </a>
+                ) : (
+                  <span className="font-medium">{d.source}</span>
+                )}
+                <span className="text-muted"> · {d.title}</span>
+              </li>
+            ))}
+          </ul>
+        </div>
+      ) : null}
+    </section>
+  );
+}

@@ -9,7 +9,8 @@ from sqlalchemy.orm import Session
 from app.db import get_db
 from app.ingest.apply_email import apply_emails
 from app.models import Job
-from app.schemas import JobDetail, JobList, JobSummary, NameCount
+from app import jobs_intel
+from app.schemas import JobDetail, JobInsights, JobList, JobSummary, JobTags, NameCount
 from app.targets.contacts import vendor_companies
 
 router = APIRouter(prefix="/v1/jobs", tags=["jobs"])
@@ -54,6 +55,12 @@ def list_jobs(
     remote: bool = Query(False, description="only remote jobs (workplace field, or 'remote' in location or title)"),
     apply_email: bool = Query(False, description="only jobs whose post gives an e-mail to send a resume to"),
     vendor: bool = Query(False, description="only jobs of vendors in the contact sheet (Contact vendor button)"),
+    tech: bool = Query(False, description="Agent 2: only tech jobs"),
+    role_family: str | None = Query(None, max_length=400, description="Agent 2, comma-separated: sap, salesforce, ..."),
+    work_model: str | None = Query(None, max_length=100, description="Agent 2 from the post, comma-separated: remote, hybrid, onsite"),
+    engagement: str | None = Query(None, max_length=200, description="Agent 2, comma-separated: contract, contract_to_hire, permanent, ..."),
+    seniority: str | None = Query(None, max_length=200, description="Agent 2, comma-separated: junior, mid, senior, lead, ..."),
+    unique: bool = Query(False, description="one posting per opening (Agent 2 dedup): the newest one"),
     page: int = Query(1, ge=1),
     page_size: int = Query(25, ge=1, le=100),
     db: Session = Depends(get_db),
@@ -87,6 +94,16 @@ def list_jobs(
         filters.append(Job.company.in_(vendor_names))
     if posted_within_days:
         filters.append(Job.posted_at >= datetime.now(timezone.utc) - timedelta(days=posted_within_days))
+    if tech or role_family or work_model or engagement or seniority or unique:
+        from app.intel.store import JobIntel
+
+        conds = jobs_intel.intel_conditions(tech, role_family, work_model, engagement, seniority)
+        if conds:
+            filters.append(Job.id.in_(select(JobIntel.job_id).where(*conds)))
+        if unique:  # the newest posting of every opening; jobs without a cluster stay
+            newest = select(func.max(JobIntel.job_id)).where(JobIntel.cluster_key.is_not(None)).group_by(JobIntel.cluster_key)
+            clustered = select(JobIntel.job_id).where(JobIntel.cluster_key.is_not(None))
+            filters.append(or_(Job.id.in_(newest), Job.id.not_in(clustered)))
 
     total = db.scalar(select(func.count()).select_from(Job).where(*filters)) or 0
     rows = db.scalars(
@@ -98,10 +115,12 @@ def list_jobs(
     ).all()
 
     vendor_set = set(vendor_names)
+    intel = _page_intel(db, [r.id for r in rows])
     items = []
     for r in rows:
         item = JobSummary.model_validate(r)
         item.has_vendor_contact = r.company in vendor_set
+        item.intel = intel.get(r.id)
         items.append(item)
     return JobList(
         items=items,
@@ -110,6 +129,39 @@ def list_jobs(
         page_size=page_size,
         pages=max(1, math.ceil(total / page_size)),
     )
+
+
+def _page_intel(db: Session, ids: list[int]) -> dict[int, JobTags]:
+    """Agent 2 labels for the jobs of one page (one query + one for the duplicate counts); {} if no job_intel table."""
+    if not ids:
+        return {}
+    try:
+        from app.intel.store import JobIntel
+
+        recs = db.scalars(select(JobIntel).where(JobIntel.job_id.in_(ids))).all()
+        keys = {r.cluster_key for r in recs if r.cluster_key}
+        sizes = dict(db.execute(select(JobIntel.cluster_key, func.count()).where(JobIntel.cluster_key.in_(keys))
+                                .group_by(JobIntel.cluster_key)).all()) if keys else {}
+    except Exception:  # older database without job_intel: the page still works
+        db.rollback()
+        return {}
+    return {r.job_id: JobTags(**jobs_intel.tags_from(r, max(0, sizes.get(r.cluster_key, 1) - 1))) for r in recs}
+
+
+@router.get("/intel-facets")
+def intel_facets(db: Session = Depends(get_db)) -> dict:
+    """Agent 2 filter values with counts: role families (tech jobs), work models, engagements, seniority levels."""
+    from app.intel.store import JobIntel
+
+    def counts(column, *where):
+        rows = db.execute(select(column, func.count()).where(column.is_not(None), *where)
+                          .group_by(column).order_by(func.count().desc())).all()
+        return [{"name": n, "count": c} for n, c in rows]
+
+    return {"role_family": counts(JobIntel.role_family, JobIntel.is_tech.is_(True)),
+            "work_model": counts(JobIntel.work_model), "engagement": counts(JobIntel.engagement),
+            "seniority": counts(JobIntel.seniority),
+            "tech": db.scalar(select(func.count()).select_from(JobIntel).where(JobIntel.is_tech.is_(True))) or 0}
 
 
 @router.get("/countries", response_model=list[NameCount])
@@ -134,4 +186,19 @@ def get_job(job_id: int, db: Session = Depends(get_db)) -> JobDetail:
         raise HTTPException(status_code=404, detail="Job not found")
     out = JobDetail.model_validate(job)
     out.apply_emails = apply_emails(job.description, job.apply_url)
+    try:
+        from app.intel.store import JobIntel
+
+        rec = db.get(JobIntel, job_id)
+        if rec is not None:
+            dups = []
+            if rec.cluster_key:
+                for d in db.execute(select(Job.id, Job.source, Job.title, Job.company, Job.job_url, Job.apply_url)
+                                    .join(JobIntel, JobIntel.job_id == Job.id)
+                                    .where(JobIntel.cluster_key == rec.cluster_key, Job.id != job_id).limit(10)):
+                    dups.append({"id": d.id, "source": d.source, "title": d.title, "company": d.company,
+                                 "url": d.job_url or d.apply_url})
+            out.insights = JobInsights(**jobs_intel.insights_from(rec, dups))
+    except Exception:  # no job_intel table (older database): the job still opens
+        db.rollback()
     return out

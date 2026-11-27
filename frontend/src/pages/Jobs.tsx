@@ -2,10 +2,13 @@ import { useEffect, useRef, useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 import { keepPreviousData, useQuery } from "@tanstack/react-query";
 
-import { fetchJobCountries, fetchJobs, fetchJobTypes } from "../api";
+import { fetchIntelFacets, fetchJobCountries, fetchJobs, fetchJobTypes } from "../api";
 import JobPanel from "../components/JobPanel";
 import { ErrorBox, PageHeader } from "../components/ui";
-import { formatSalary, JOB_TYPE_LABELS, locationText, timeAgo, WORKPLACE_LABELS } from "../lib/format";
+import {
+  ENGAGEMENT_LABELS, formatSalary, JOB_TYPE_LABELS, label, locationText, ROLE_FAMILY_LABELS, SENIORITY_LABELS, timeAgo,
+  WORKPLACE_LABELS,
+} from "../lib/format";
 
 const PAGE_SIZE = 25;
 const SOURCES = [
@@ -185,6 +188,13 @@ export default function Jobs() {
   const remote = params.get("remote") === "1";
   const applyEmail = params.get("email") === "1";
   const vendor = params.get("vendor") === "1";
+  // Agent 2 (Job Intelligence) filters
+  const tech = params.get("tech") === "1";
+  const role = params.get("role") ?? "";
+  const wm = params.get("wm") ?? "";
+  const eng = params.get("eng") ?? "";
+  const level = params.get("level") ?? "";
+  const unique = params.get("unique") === "1";
   const selected = Number(params.get("job") ?? "") || null;
   const page = Math.max(1, Number(params.get("page") ?? "1") || 1);
   const wide = useWide();
@@ -216,17 +226,21 @@ export default function Jobs() {
   }, [qInput, locInput]);
 
   const jobs = useQuery({
-    queryKey: ["jobs", { q, source, location, country, hasSalary, posted, types, remote, applyEmail, vendor, page }],
+    queryKey: ["jobs", { q, source, location, country, hasSalary, posted, types, remote, applyEmail, vendor, tech, role, wm, eng, level, unique, page }],
     queryFn: () =>
       fetchJobs({
         q, source, location, country, hasSalary, page, pageSize: PAGE_SIZE,
         jobTypes: types, postedDays: posted ? Number(posted) : undefined, remote, applyEmail, vendor,
+        tech, roleFamilies: role ? [role] : [], workModels: wm ? [wm] : [], engagements: eng ? [eng] : [],
+        seniorities: level ? [level] : [], unique,
       }),
     placeholderData: keepPreviousData,
   });
   const countries = useQuery({ queryKey: ["job-countries"], queryFn: fetchJobCountries, staleTime: 5 * 60_000 });
   const typeCounts = useQuery({ queryKey: ["job-types"], queryFn: fetchJobTypes, staleTime: 5 * 60_000 });
   const typeCount = (t: string) => typeCounts.data?.find((c) => c.name === t)?.count;
+  const facets = useQuery({ queryKey: ["intel-facets"], queryFn: fetchIntelFacets, staleTime: 10 * 60_000, retry: false });
+  const intelOn = Boolean(tech || role || wm || eng || level || unique);
 
   const toggleType = (t: string) => {
     const next = types.includes(t) ? types.filter((x) => x !== t) : [...types, t];
@@ -335,6 +349,56 @@ export default function Jobs() {
           </button>
         </div>
 
+        {facets.data ? (
+          <div role="group" aria-label="Job insights filters" className="flex flex-wrap items-end gap-4 pt-1 border-t border-line-soft">
+            <button
+              type="button"
+              aria-pressed={tech}
+              onClick={() => update({ tech: tech ? "" : "1" })}
+              title="Only tech roles (read from the title and the post)"
+              className={`inline-flex items-center gap-2 min-h-11 px-4 rounded-lg border text-sm font-semibold ${
+                tech ? "border-brand bg-brand text-white" : "border-[#D0D5DD] bg-white text-body hover:border-brand"
+              }`}
+            >
+              Tech only
+            </button>
+            <IntelSelect
+              id="f-role" name="Role" value={role} onChange={(v) => update({ role: v })}
+              options={facets.data.role_family} labels={ROLE_FAMILY_LABELS} all="All roles"
+            />
+            <IntelSelect
+              id="f-level" name="Level" value={level} onChange={(v) => update({ level: v })}
+              options={facets.data.seniority} labels={SENIORITY_LABELS} all="Any level"
+            />
+            <IntelSelect
+              id="f-eng" name="Engagement (from the post)" value={eng} onChange={(v) => update({ eng: v })}
+              options={facets.data.engagement} labels={ENGAGEMENT_LABELS} all="Any"
+            />
+            <IntelSelect
+              id="f-wm" name="Work model (from the post)" value={wm} onChange={(v) => update({ wm: v })}
+              options={facets.data.work_model} labels={WORKPLACE_LABELS} all="Any"
+            />
+            <label className="flex items-center gap-2.5 min-h-11 text-sm text-body cursor-pointer">
+              <input
+                type="checkbox"
+                checked={unique}
+                onChange={(e) => update({ unique: e.target.checked ? "1" : "" })}
+                className="w-[18px] h-[18px] accent-brand"
+              />
+              One posting per opening
+            </label>
+            {intelOn ? (
+              <button
+                type="button"
+                onClick={() => update({ tech: "", role: "", wm: "", eng: "", level: "", unique: "" })}
+                className="min-h-11 text-sm font-semibold text-brand bg-transparent border-0 cursor-pointer"
+              >
+                Clear
+              </button>
+            ) : null}
+          </div>
+        ) : null}
+
         <div className="flex flex-col gap-3">
           <button
             type="button"
@@ -413,6 +477,12 @@ export default function Jobs() {
                       {salary !== "—" ? <span className="px-2 py-0.5 rounded-md bg-[#E7F6EC] text-xs font-medium text-[#11692F]">{salary}</span> : null}
                       {job.has_apply_email ? <span className="px-2 py-0.5 rounded-md bg-[#EEF2FF] text-xs font-medium text-brand">✉ Email to apply</span> : null}
                       {job.has_vendor_contact ? <span className="px-2 py-0.5 rounded-md bg-[#ECFDF5] text-xs font-medium text-[#047857]">👤 Contacts</span> : null}
+                      {job.intel?.is_tech && job.intel.role_family ? <span className="px-2 py-0.5 rounded-md bg-brand-soft text-xs font-semibold text-brand-dark">{label(ROLE_FAMILY_LABELS, job.intel.role_family)}</span> : null}
+                      {job.intel?.seniority ? <span className="px-2 py-0.5 rounded-md bg-[#F2F4F7] text-xs font-medium text-body">{label(SENIORITY_LABELS, job.intel.seniority)}</span> : null}
+                      {!job.job_type && job.intel?.engagement ? <span className="px-2 py-0.5 rounded-md bg-[#F2F4F7] text-xs font-medium text-body">{label(ENGAGEMENT_LABELS, job.intel.engagement)}</span> : null}
+                      {!job.workplace_type && job.intel?.work_model ? <span className="px-2 py-0.5 rounded-md bg-[#F2F4F7] text-xs font-medium text-body">{label(WORKPLACE_LABELS, job.intel.work_model)}</span> : null}
+                      {salary === "—" && job.intel?.rate ? <span className="px-2 py-0.5 rounded-md bg-[#E7F6EC] text-xs font-medium text-[#11692F]">{job.intel.rate}</span> : null}
+                      {job.intel?.duplicates ? <span className="px-2 py-0.5 rounded-md bg-[#F2F4F7] text-xs font-medium text-muted">+{job.intel.duplicates} more posting{job.intel.duplicates > 1 ? "s" : ""}</span> : null}
                     </span>
                   </Link>
                 </li>
@@ -450,5 +520,31 @@ export default function Jobs() {
         ) : null}
       </div>
     </>
+  );
+}
+
+function IntelSelect({ id, name, value, onChange, options, labels, all }: {
+  id: string; name: string; value: string; onChange: (v: string) => void;
+  options: { name: string; count: number }[]; labels: Record<string, string>; all: string;
+}) {
+  return (
+    <div className="flex flex-col gap-1.5">
+      <label htmlFor={id} className="text-[13px] font-medium text-body">{name}</label>
+      <select
+        id={id}
+        value={value}
+        onChange={(e) => onChange(e.target.value)}
+        className={`min-h-11 min-w-[160px] box-border px-3 border rounded-lg text-sm bg-white ${
+          value ? "border-brand text-brand font-semibold" : "border-[#D0D5DD]"
+        }`}
+      >
+        <option value="">{all}</option>
+        {options.map((o) => (
+          <option key={o.name} value={o.name}>
+            {label(labels, o.name)} ({o.count.toLocaleString()})
+          </option>
+        ))}
+      </select>
+    </div>
   );
 }

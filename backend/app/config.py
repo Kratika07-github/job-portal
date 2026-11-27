@@ -30,6 +30,7 @@ class Settings(BaseSettings):
     )
     auto_intel_enabled: bool = True  # after every fetch run: Agent 2 + Agent 3 on new / changed jobs (app/ingest/auto_intel.py)
     auto_intel_max_jobs: int = 5000  # at most N jobs per fetch run (newest first; the rest go next run)
+    demand_daily_enabled: bool = True  # Agent 4 once a day after a fetch: ledger, snapshots, triggers (app/ingest/demand_daily.py)
     jobs_keep_days: int = 7  # after every fetch, jobs posted more than N days ago are deleted (0 = keep all)
     jobs_english_only: bool = True  # jobs written in another language are not stored (app/ingest/language.py) ...
     english_only_sources: str = "personio,teamtailor"  # ... for these sources (comma-separated; "*" = every source)

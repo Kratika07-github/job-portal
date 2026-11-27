@@ -18,6 +18,55 @@ export type JobSummary = {
   posted_at: string | null;
   has_apply_email?: boolean; // the post gives an e-mail to send a resume to
   has_vendor_contact?: boolean; // the company is a vendor in the contact sheet
+  intel?: JobTags | null; // Agent 2 labels (null while the job is not processed yet)
+};
+
+/** Agent 2 (Job Intelligence) labels for a job card. */
+export type JobTags = {
+  role_family: string | null;
+  is_tech: boolean | null;
+  seniority: string | null;
+  work_model: "remote" | "hybrid" | "onsite" | null;
+  engagement: string | null;
+  rate: string | null; // read from the description, e.g. "$70–80/hr"
+  duplicates: number; // other postings of the same opening
+  restricted: boolean;
+};
+
+export type LabelledLine = { key: string; label: string; evidence: string | null };
+
+/** Agent 2's reading of one job; *_evidence = the line of the post the value comes from. */
+export type JobInsights = {
+  role_family: string | null;
+  is_tech: boolean | null;
+  seniority: string | null;
+  seniority_evidence: string | null;
+  work_model: string | null;
+  work_model_evidence: string | null;
+  engagement: string | null;
+  engagement_evidence: string | null;
+  experience_min: number | null;
+  experience_max: number | null;
+  duration: string | null;
+  positions: number | null;
+  skills_mandatory: string[];
+  skills_preferred: string[];
+  certifications: string[];
+  rate: string | null;
+  rate_evidence: string | null;
+  restrictions: LabelledLine[];
+  open_to: LabelledLine[];
+  countries: string[];
+  duplicates: { id: number; source: string; title: string | null; company: string | null; url: string | null }[];
+  rules_version: string | null;
+};
+
+export type IntelFacets = {
+  role_family: NameCount[];
+  work_model: NameCount[];
+  engagement: NameCount[];
+  seniority: NameCount[];
+  tech: number;
 };
 
 export type JobDetail = JobSummary & {
@@ -31,6 +80,7 @@ export type JobDetail = JobSummary & {
   first_seen_at: string;
   last_seen_at: string;
   apply_emails?: string[]; // addresses the post gives for applying (empty for most jobs)
+  insights?: JobInsights | null; // Agent 2 (null while the job is not processed yet)
 };
 
 export type JobList = {
@@ -190,6 +240,12 @@ export type JobFilters = {
   remote?: boolean;
   applyEmail?: boolean; // only jobs whose post gives an e-mail to apply
   vendor?: boolean; // only jobs of companies in the contact sheet (vendors, end clients, integrators, MSPs)
+  tech?: boolean; // Agent 2: only tech jobs
+  roleFamilies?: string[]; // Agent 2 role families
+  workModels?: string[]; // Agent 2, from the post: remote / hybrid / onsite
+  engagements?: string[]; // Agent 2: contract, contract_to_hire, permanent, ...
+  seniorities?: string[]; // Agent 2: junior, mid, senior, lead, ...
+  unique?: boolean; // one posting per opening (Agent 2 dedup)
   page: number;
   pageSize: number;
 };
@@ -265,6 +321,12 @@ export function fetchJobs(f: JobFilters): Promise<JobList> {
   if (f.remote) p.set("remote", "true");
   if (f.applyEmail) p.set("apply_email", "true");
   if (f.vendor) p.set("vendor", "true");
+  if (f.tech) p.set("tech", "true");
+  if (f.roleFamilies?.length) p.set("role_family", f.roleFamilies.join(","));
+  if (f.workModels?.length) p.set("work_model", f.workModels.join(","));
+  if (f.engagements?.length) p.set("engagement", f.engagements.join(","));
+  if (f.seniorities?.length) p.set("seniority", f.seniorities.join(","));
+  if (f.unique) p.set("unique", "true");
   p.set("page", String(f.page));
   p.set("page_size", String(f.pageSize));
   return request<JobList>(`/v1/jobs?${p.toString()}`);
@@ -272,6 +334,7 @@ export function fetchJobs(f: JobFilters): Promise<JobList> {
 
 export const fetchJobCountries = () => request<NameCount[]>("/v1/jobs/countries");
 export const fetchJobTypes = () => request<NameCount[]>("/v1/jobs/job-types");
+export const fetchIntelFacets = () => request<IntelFacets>("/v1/jobs/intel-facets");
 export const fetchJob = (id: string | number) => request<JobDetail>(`/v1/jobs/${id}`);
 /** Vendor contacts for a job, best first (empty when the job's company is not in the contact sheet). */
 export const fetchJobVendorContacts = (id: string | number) =>

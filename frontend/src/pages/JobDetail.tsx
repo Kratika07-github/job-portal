@@ -5,6 +5,7 @@ import { fetchJob } from "../api";
 import ApplyEmailButton from "../components/ApplyEmails";
 import ContactVendorButton from "../components/ContactVendor";
 import Description from "../components/Description";
+import JobInsights from "../components/JobInsights";
 import { Card, Chip, ErrorBox, Loading, SectionTitle } from "../components/ui";
 import { formatDate, formatDateTime, formatSalaryLong, JOB_TYPE_LABELS } from "../lib/format";
 
@@ -63,6 +64,8 @@ export default function JobDetailPage() {
               ) : null}
             </div>
           </header>
+
+          <JobInsights insights={j.insights} hasSalary={Boolean(j.salary_min || j.salary_max)} />
 
           <div className="flex flex-wrap gap-5 items-start">
             <Card className="flex-[2_1_480px] min-w-0 flex flex-col gap-3.5">

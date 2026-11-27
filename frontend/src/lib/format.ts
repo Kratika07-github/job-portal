@@ -79,3 +79,21 @@ export const JOB_TYPE_LABELS: Record<string, string> = {
 };
 
 export const WORKPLACE_LABELS: Record<string, string> = { remote: "Remote", hybrid: "Hybrid", onsite: "On-site" };
+
+/** Agent 2 role families, seniority levels and engagements in plain words. */
+export const ROLE_FAMILY_LABELS: Record<string, string> = {
+  salesforce: "Salesforce", servicenow: "ServiceNow", sap: "SAP", microsoft_dynamics_power: "Dynamics / Power Platform",
+  enterprise_apps: "Enterprise apps (Oracle, Workday …)", data_engineering: "Data engineering",
+  data_science_ai: "Data science / AI", devops_cloud: "DevOps / Cloud", qa_testing: "QA / Testing", security: "Security",
+  software_engineering: "Software engineering", it_support_infra: "IT support / Infra", business_analysis: "Business analysis",
+  project_delivery: "Project / Delivery", product_design: "Product / Design", tech_other: "Other tech",
+};
+export const SENIORITY_LABELS: Record<string, string> = {
+  intern: "Intern", junior: "Junior", mid: "Mid level", senior: "Senior", lead: "Lead", manager: "Manager", executive: "Executive",
+};
+export const ENGAGEMENT_LABELS: Record<string, string> = {
+  contract: "Contract", contract_to_hire: "Contract to hire", permanent: "Permanent", part_time: "Part time",
+  internship: "Internship", freelance: "Freelance", seasonal: "Seasonal", temporary: "Temporary",
+};
+export const label = (map: Record<string, string>, key: string | null | undefined) =>
+  key ? map[key] ?? key.replace(/_/g, " ") : "";
