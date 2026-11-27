@@ -325,13 +325,13 @@ export default function Jobs() {
             type="button"
             aria-pressed={vendor}
             onClick={() => update({ vendor: vendor ? "" : "1" })}
-            title="Only jobs of vendors in Ziventra's contact sheet (Contact vendor button on the job)"
+            title="Only jobs of companies in Ziventra's contact sheet (vendors, end clients, integrators, MSPs)"
             className={`inline-flex items-center gap-2 min-h-11 px-4 rounded-lg border text-sm font-semibold ${
               vendor ? "border-brand bg-brand text-white" : "border-[#D0D5DD] bg-white text-body hover:border-brand"
             }`}
           >
             <span aria-hidden="true">👤</span>
-            Vendor contact
+            Company contacts
           </button>
         </div>
 
@@ -412,7 +412,7 @@ export default function Jobs() {
                       {job.workplace_type ? <span className="px-2 py-0.5 rounded-md bg-[#F2F4F7] text-xs font-medium text-body">{WORKPLACE_LABELS[job.workplace_type]}</span> : null}
                       {salary !== "—" ? <span className="px-2 py-0.5 rounded-md bg-[#E7F6EC] text-xs font-medium text-[#11692F]">{salary}</span> : null}
                       {job.has_apply_email ? <span className="px-2 py-0.5 rounded-md bg-[#EEF2FF] text-xs font-medium text-brand">✉ Email to apply</span> : null}
-                      {job.has_vendor_contact ? <span className="px-2 py-0.5 rounded-md bg-[#ECFDF5] text-xs font-medium text-[#047857]">👤 Vendor contact</span> : null}
+                      {job.has_vendor_contact ? <span className="px-2 py-0.5 rounded-md bg-[#ECFDF5] text-xs font-medium text-[#047857]">👤 Contacts</span> : null}
                     </span>
                   </Link>
                 </li>

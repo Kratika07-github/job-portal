@@ -164,6 +164,7 @@ export type VendorContact = {
   linkedin_url: string | null;
   channel: "work_email" | "personal_email" | "linkedin" | null;
   tech_match: boolean;
+  staffing?: boolean; // staffing firm: "Contact vendor"; end client / integrator / MSP: "Contact recruiter"
 };
 
 export type TargetSummary = {
@@ -188,7 +189,7 @@ export type JobFilters = {
   postedDays?: number; // posted in the last N days
   remote?: boolean;
   applyEmail?: boolean; // only jobs whose post gives an e-mail to apply
-  vendor?: boolean; // only jobs of vendors in the contact sheet
+  vendor?: boolean; // only jobs of companies in the contact sheet (vendors, end clients, integrators, MSPs)
   page: number;
   pageSize: number;
 };

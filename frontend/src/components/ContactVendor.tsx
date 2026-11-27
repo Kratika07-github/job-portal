@@ -137,7 +137,10 @@ const ICON = (
   </svg>
 );
 
-/** "Contact vendor" next to Apply now: best contact on the button (Gmail, or LinkedIn when there is no email). */
+/**
+ * Next to Apply now: best contact on the button (Gmail, or LinkedIn when there is no email). "Contact vendor" for a
+ * staffing firm, "Contact recruiter" for an end client, integrator or MSP.
+ */
 export default function ContactVendorButton({
   jobId,
   title,
@@ -179,12 +182,13 @@ export default function ContactVendorButton({
   const who = best.name ? ` ${firstName(best.name)}` : "";
   const href = email ? gmail(email, mailText(best, job)) : (best.linkedin_url as string);
   const hint = email ? `Write to ${best.name || email} (${best.vendor}) in Gmail` : `Open ${best.name || "contact"}'s LinkedIn`;
+  const label = best.staffing ? "Contact vendor" : "Contact recruiter";
 
   return (
     <div ref={box} className="relative inline-flex items-center gap-1.5">
       <a href={href} target="_blank" rel="noreferrer" title={hint} className={cls}>
         {ICON}
-        Contact vendor{who}
+        {label}{who}
         {!email ? <span className="text-xs font-normal">(LinkedIn)</span> : null}
       </a>
       {contacts.length > 1 ? (
@@ -192,7 +196,7 @@ export default function ContactVendorButton({
           type="button"
           aria-haspopup="true"
           aria-expanded={open}
-          aria-label={`${contacts.length - 1} more vendor contacts`}
+          aria-label={`${contacts.length - 1} more contacts at ${best.vendor}`}
           onClick={() => setOpen(!open)}
           className={`inline-flex items-center gap-1 min-h-11 px-3 border border-brand bg-white text-brand text-sm font-semibold hover:bg-[#EEF2FF] ${round}`}
         >

@@ -8,7 +8,7 @@ and on the Targets page.
 The sheet stays on the laptop (it holds personal data); only the database gets the rows. Running the import again
 with a newer sheet adds new people and updates changed ones (matched on LinkedIn URL, else e-mail, else vendor + name).
 
-Expected columns (first sheet, first row): vendor, name, title, role, tech, location, priority, email, email_status,
+Expected columns (the "Contacts" sheet if the file has one, else the first sheet; first row): vendor, name, title, role, tech, location, priority, email, email_status,
 personal_email, work_email, phone, company_phone, linkedin_url. Extra columns are ignored.
 
 How a person is reached, in this order (Kratika, 26 Nov): work email, personal email, LinkedIn; phones shown when
@@ -84,8 +84,8 @@ def _col_index(ref: str) -> int:
     return n - 1
 
 
-def read_xlsx(path: str | Path) -> list[dict]:
-    """First sheet of an .xlsx as dicts keyed by the first row (lower-cased, trimmed)."""
+def read_xlsx(path: str | Path, prefer: str = "contacts") -> list[dict]:
+    """The sheet named `prefer` (any case; else the first sheet) as dicts keyed by its first row (lower-cased)."""
     with zipfile.ZipFile(path) as z:
         shared: list[str] = []
         if "xl/sharedStrings.xml" in z.namelist():
@@ -93,7 +93,8 @@ def read_xlsx(path: str | Path) -> list[dict]:
             for si in root.findall("m:si", _NS):
                 shared.append("".join(t.text or "" for t in si.iter("{%s}t" % _NS["m"])))
         wb = ET.fromstring(z.read("xl/workbook.xml"))
-        first = wb.find("m:sheets/m:sheet", _NS)
+        sheets = wb.findall("m:sheets/m:sheet", _NS)
+        first = next((sh for sh in sheets if (sh.get("name") or "").strip().lower() == prefer), sheets[0])
         rels = ET.fromstring(z.read("xl/_rels/workbook.xml.rels"))
         target = next(r.get("Target") for r in rels if r.get("Id") == first.get(_REL))
         sheet_path = "xl/" + target.lstrip("/").removeprefix("xl/")
@@ -172,6 +173,11 @@ def channel(c: dict) -> str | None:
     if c.get("linkedin_url"):
         return "linkedin"
     return None
+
+
+def is_staffing(company_type: str | None) -> bool:
+    """Staffing firm (button says "Contact vendor") or anyone else (end client, integrator, MSP: "Contact recruiter")."""
+    return bool(re.search(r"staff|recruit", company_type or "", re.I))
 
 
 # ---------------------------------------------------------------- best contact for a job

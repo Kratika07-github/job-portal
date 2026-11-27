@@ -206,3 +206,4 @@ class VendorContactOut(BaseModel):
     linkedin_url: str | None = None
     channel: str | None = None
     tech_match: bool = False
+    staffing: bool = False  # the company is a staffing firm ("Contact vendor"); else "Contact recruiter"
