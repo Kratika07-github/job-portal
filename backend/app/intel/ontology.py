@@ -164,7 +164,7 @@ SKILLS: list[Skill] = [
     S("gcp", "Google Cloud", "cloud", ("gcp", "google cloud"), adjacent=("aws", "azure")),
     S("docker", "Docker", "cloud", ("docker", "containerization")),
     S("kubernetes", "Kubernetes", "cloud", ("kubernetes", "k8s", "eks", "aks", "gke", "openshift")),
-    S("terraform", "Terraform", "cloud", ("terraform", "infrastructure as code", "iac"), adjacent=("cloudformation",)),
+    S("terraform", "Terraform", "cloud", ("terraform",), adjacent=("cloudformation", "iac")),
     S("cloudformation", "CloudFormation", "cloud", ("cloudformation", "aws cdk", "bicep"), adjacent=("terraform",)),
     S("ansible", "Ansible", "cloud", ("ansible", "puppet")),
     S("ci_cd", "CI/CD", "cloud", ("ci/cd", "jenkins", "github actions", "gitlab ci", "azure devops", "circleci")),
@@ -275,6 +275,22 @@ SKILLS += [
     S("grpc", "gRPC", "software", ("grpc", "protobuf")),
     S("auth_protocols", "OAuth / SAML / SSO", "software", ("oauth", "oauth2", "saml", "openid connect", "oidc", "single sign-on", "sso")),
     S("unit_testing", "Unit testing", "software", ("junit", "pytest", "jest", "mocha", "xunit", "nunit", "unit testing", "tdd")),
+]
+
+
+# ---------------- v4 additions (30 Nov, unknown-skills report): general engineering skills seen at many companies.
+# "IaC" is its own skill now (it was a Terraform synonym, but IaC can be CloudFormation, Bicep, Pulumi or Ansible).
+SKILLS += [
+    S("iac", "Infrastructure as Code", "cloud", ("infrastructure as code", "infrastructure-as-code", "iac", "pulumi"),
+      adjacent=("terraform", "cloudformation", "ansible")),
+    S("git", "Git / version control", "software", ("git", "github", "gitlab", "bitbucket", "version control", "source control")),
+    S("nosql", "NoSQL databases", "data", ("nosql", "no-sql"), adjacent=("mongodb", "dynamodb", "cosmos_db", "cassandra")),
+    S("powershell", "PowerShell", "microsoft", ("powershell", "power shell"), adjacent=("linux",)),
+    S("rbac", "RBAC / access control", "security", ("rbac", "role-based access control", "role based access control"),
+      adjacent=("iam",)),
+    S("sre", "SRE / SLOs", "cloud", ("sre", "site reliability engineering", "slo", "slos", "sli", "slis", "error budget",
+                                     "error budgets"), adjacent=("observability",)),
+    S("cloud_native", "Cloud-native", "cloud", ("cloud-native", "cloud native"), adjacent=("kubernetes", "docker", "microservices")),
 ]
 
 

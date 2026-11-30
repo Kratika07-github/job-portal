@@ -50,85 +50,73 @@ def _row_dict(row) -> dict:
 
 
 def cmd_show(args) -> int:
-    from sqlalchemy import select
-
-    from app.db import SessionLocal
     from app.eligibility.assess import assess
-    from app.intel.store import _FIELDS, JobIntel
-    from app.models import Job
+    from app.eligibility.store import _mdb
+    from app.mongo import jobsread
 
-    with SessionLocal() as db:
-        row = db.execute(select(*_FIELDS).where(Job.id == args.job_id)).first()
-        if row is None:
-            print(f"No job with id {args.job_id}")
-            return 1
-        intel = db.scalar(select(JobIntel.data).where(JobIntel.job_id == args.job_id))
-        print(f"{row.title} @ {row.company}   (intel: {'job_intel' if intel else 'computed now'})")
-        _print(assess(_row_dict(row), intel=intel))
-        try:
-            from app.eligibility.store import JobAssessment
-
-            saved = db.get(JobAssessment, args.job_id)
-        except Exception:  # job_assessments not created yet
-            db.rollback()
-            saved = None
-        if saved is None:
-            print("saved: none yet (python -m app.eligibility.cli run)")
-        else:
-            print(f"saved: {saved.classification} (assessed {saved.assessed_at:%Y-%m-%d %H:%M}, version {saved.assess_version}, "
-                  f"classification since {saved.changed_at:%Y-%m-%d %H:%M})")
+    rows = jobsread.by_ids([args.job_id])
+    if not rows:
+        print(f"No job with id {args.job_id}")
+        return 1
+    row = rows[0]
+    rec = jobsread.intel_by_ids([args.job_id]).get(args.job_id)
+    intel = rec.data if rec is not None else None
+    print(f"{row.title} @ {row.company}   (intel: {'job_intel' if intel else 'computed now'})")
+    _print(assess(_row_dict(row), intel=intel))
+    saved = _mdb()["job_assessments"].find_one({"_id": args.job_id})
+    if saved is None:
+        print("saved: none yet (python -m app.eligibility.cli run)")
+    else:
+        print(f"saved: {saved['classification']} (assessed {saved['assessed_at']:%Y-%m-%d %H:%M}, version "
+              f"{saved['assess_version']}, classification since {saved['changed_at']:%Y-%m-%d %H:%M})")
     return 0
 
 
 def cmd_scan(args) -> int:
-    from sqlalchemy import select
-
-    from app.db import SessionLocal
     from app.eligibility.assess import assess
-    from app.intel.store import _FIELDS, JobIntel
-    from app.models import Job
+    from app.mongo import jobsread
+    from app.mongo.client import main_db
 
     counts, examples = Counter(), {}
-    with SessionLocal() as db:
-        q = select(*_FIELDS, JobIntel.data).outerjoin(JobIntel, JobIntel.job_id == Job.id)
-        if args.tech:
-            q = q.where(JobIntel.is_tech.is_(True))
-        if args.source:
-            q = q.where(Job.source == args.source)
-        q = q.order_by(Job.id.desc()).limit(args.limit)
-        for row in db.execute(q):
-            r = assess(_row_dict(row), intel=row.data)
-            counts[r["classification"]] += 1
-            examples.setdefault(r["classification"], []).append((row.id, row.title, row.company, r))
+    if args.tech:
+        ids = [d["_id"] for d in main_db()["job_intel"].find({"is_tech": True}, {"_id": 1}).sort("_id", -1)]
+        flt = {"_id": {"$in": ids}}
+    else:
+        flt = {}
+    if args.source:
+        flt["source"] = args.source
+    rows = jobsread.find(flt, sort=[("_id", -1)], limit=args.limit)
+    intel = jobsread.intel_by_ids([r.id for r in rows])
+    for row in rows:
+        rec = intel.get(row.id)
+        r = assess(_row_dict(row), intel=rec.data if rec is not None else None)
+        counts[r["classification"]] += 1
+        examples.setdefault(r["classification"], []).append((row.id, row.title, row.company, r))
     total = sum(counts.values())
     print(f"jobs assessed: {total}")
     for label in ("Eligible", "Review", "Unconfirmed", "Restricted"):
         print(f"  {label:<12} {counts[label]:>6}  ({100 * counts[label] / total:.0f}%)" if total else f"  {label}: 0")
     for label in ("Eligible", "Review", "Unconfirmed", "Restricted"):
-        rows = examples.get(label, [])[: args.examples]
-        if rows:
+        rows_ = examples.get(label, [])[: args.examples]
+        if rows_:
             print(f"\n--- {label} (examples)")
-            for jid, title, company, r in rows:
+            for jid, title, company, r in rows_:
                 print(f"  #{jid} {title} @ {company}\n    {_short(r)}")
     return 0
 
 
 def cmd_run(args) -> int:
-    from app.db import SessionLocal
     from app.eligibility.store import run
 
-    with SessionLocal() as db:
-        counts = run(db, limit=None if args.all else args.limit, refresh=args.refresh, dry_run=args.dry_run,
-                     tech_only=args.tech, source=args.source)
+    counts = run(None, limit=None if args.all else args.limit, refresh=args.refresh, dry_run=args.dry_run,
+                 tech_only=args.tech, source=args.source)
     return 1 if "skipped" in counts else 0
 
 
 def cmd_stats(_args) -> int:
-    from app.db import SessionLocal
     from app.eligibility.store import stats
 
-    with SessionLocal() as db:
-        s = stats(db)
+    s = stats(None)
     if "skipped" in s:
         print(s["skipped"])
         return 1

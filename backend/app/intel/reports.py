@@ -95,13 +95,11 @@ def print_summary(summary: dict, out=print) -> None:
 
 
 def gaps(db, out: str, sample: int = 2000, per_field: int = 40, log=print) -> dict:
-    """Random sample of jobs (read only) -> summary printed + examples CSV."""
-    from sqlalchemy import func, select
+    """Random sample of jobs (read only, MongoDB) -> summary printed + examples CSV."""
+    from app.mongo import jobsread
 
-    from app.models import Job
-
-    fields = [Job.id] + [getattr(Job, f) for f in JobInput.__dataclass_fields__]
-    jobs = [dict(r._mapping) for r in db.execute(select(*fields).order_by(func.random()).limit(sample))]
+    keep = ("id", *JobInput.__dataclass_fields__)
+    jobs = [{k: r.get(k) for k in keep} for r in jobsread.sample(sample)]
     summary, examples = analyse(jobs, per_field)
     with open(out, "w", newline="", encoding="utf-8-sig") as f:
         w = csv.DictWriter(f, fieldnames=COLUMNS)
@@ -197,16 +195,13 @@ def unknown_skill_terms(tech_texts: list, other_texts: list, known: set[str] | N
 
 def unknown_skills(db, out: str, sample: int = 3000, top: int = 150, log=print) -> int:
     """Newest `sample` tech and non-tech JDs (job_intel.is_tech) -> candidate terms to a CSV. Read only."""
-    from sqlalchemy import select
-
     from app.intel.clean import clean_text
-    from app.intel.store import JobIntel
-    from app.models import Job
+    from app.mongo import jobsread
+    from app.mongo.client import main_db
 
     def texts(is_tech: bool) -> list[tuple]:
-        q = (select(Job.company, Job.description).join(JobIntel, JobIntel.job_id == Job.id)
-             .where(JobIntel.is_tech.is_(is_tech)).order_by(Job.id.desc()).limit(sample))
-        return [(c or "", clean_text(d)) for c, d in db.execute(q)]
+        ids = [d["_id"] for d in main_db()["job_intel"].find({"is_tech": is_tech}, {"_id": 1}).sort("_id", -1).limit(sample)]
+        return [(r.company or "", clean_text(r.description)) for r in jobsread.by_ids(ids)]
 
     tech, other = texts(True), texts(False)
     rows = unknown_skill_terms(tech, other, top=top)
@@ -271,18 +266,15 @@ def money_snippets(text: str, width: int = 50) -> list[str]:
 
 def unparsed_money(db, out: str, sample: int = 5000, top: int = 200, log=print) -> int:
     """Newest `sample` jobs with no rate from the source or the rules, whose JD has money-like text -> CSV by shape."""
-    from sqlalchemy import select
-
     from app.intel.clean import clean_text
-    from app.intel.store import JobIntel
-    from app.models import Job
+    from app.mongo import jobsread
 
-    q = (select(Job.id, Job.source, Job.title, Job.description, JobIntel.data)
-         .join(JobIntel, JobIntel.job_id == Job.id)
-         .where(Job.salary_min.is_(None)).order_by(Job.id.desc()).limit(sample))
+    rows = jobsread.find({"salary_min": None}, sort=[("_id", -1)], limit=sample)
+    intel = jobsread.intel_by_ids([r.id for r in rows])
+    picked = [(r.id, r.source, r.title, r.description, intel[r.id].data) for r in rows if r.id in intel]
     shapes: dict[str, dict] = {}
     jobs = with_money = 0
-    for job_id, source, title, description, data in db.execute(q):
+    for job_id, source, title, description, data in picked:
         jobs += 1
         commercial = ((data or {}).get("commercial") or {}).get("value")
         if commercial and commercial.get("min") is not None:

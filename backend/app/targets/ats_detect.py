@@ -539,12 +539,11 @@ def _check_board(session: requests.Session, system: str, ref: str) -> tuple[int,
 def _register_saved(db, targets, session, dry_run: bool) -> int:
     from datetime import datetime, timezone
 
-    from sqlalchemy import select
-
-    from app.models import AtsBoard
+    from app.mongo import registry
+    from app.mongo.docs import save
     from app.targets.match import refresh_targets
 
-    known = {(p, s.lower()) for p, s in db.execute(select(AtsBoard.provider, AtsBoard.slug)).all()}
+    known = {(p, s.lower()) for p, s in registry.board_keys()}
     now = datetime.now(timezone.utc)
     added = 0
     print(f"Targets with a saved board we can fetch: {len(targets)}")
@@ -565,27 +564,26 @@ def _register_saved(db, targets, session, dry_run: bool) -> int:
         print(f"  {t.name:<32} {t.career_ats} {t.career_ats_ref}  [{jobs}]")
         if dry_run or not board or board[0] <= 0:
             continue
-        db.add(AtsBoard(
+        registry.add_board(
             provider=t.career_ats, slug=t.career_ats_ref, company_name=t.name, board_name=board[1],
             status="verified", verify_reason=f"linked from the company's careers page ({t.career_page})"[:500],
             discovered_via="career_page", enabled=True, open_jobs=board[0], last_checked_at=now,
-        ))
+        )
         known.add((t.career_ats, t.career_ats_ref.lower()))
         added += 1
     if not dry_run:
-        db.commit()
+        for t in targets:  # board_ref() / iCIMS -> Jibe may have changed the saved reference
+            save(t)
         refresh_targets(db)
     print(f"Registered {added} boards.")
     return 0
 
 
 def main() -> int:
-    from sqlalchemy import or_, select
-
     from app.config import get_settings
-    from app.db import SessionLocal
     from app.ingest.connectors import make_session
-    from app.models import AtsBoard, TargetCompany
+    from app.mongo import registry
+    from app.mongo.docs import save
     from app.targets.match import refresh_targets
 
     parser = argparse.ArgumentParser(description="Detect the job system on each target company's careers pages.")
@@ -602,126 +600,119 @@ def main() -> int:
     args = parser.parse_args()
     settings = get_settings()
 
-    with SessionLocal() as db:
-        q = select(TargetCompany)
-        if not args.all:
-            q = q.where(TargetCompany.ats_match.notin_(("confirmed", "likely")))
-        if args.name:
-            q = q.where(TargetCompany.name.ilike(f"%{args.name}%"))
-        if args.system:
-            q = q.where(TargetCompany.career_ats == args.system.lower())
-        if args.staffing:
-            q = q.where(or_(TargetCompany.company_type.ilike("%staff%"), TargetCompany.company_type.ilike("%recruit%")))
-        targets = db.scalars(q.order_by(TargetCompany.priority, TargetCompany.name)).all()
-        if args.from_saved:
-            saved = []
-            for t in targets:
-                if t.career_ats in FETCHABLE and t.career_ats_ref:
-                    t.career_ats_ref = board_ref(t.career_ats, t.career_ats_ref, t.website, t.career_page) or t.career_ats_ref
-                    saved.append(t)
-            return _register_saved(db, saved, make_session(settings.user_agent), args.dry_run)
-        def is_staffing(t) -> bool:
-            kind = (t.company_type or "").lower()
-            return "staff" in kind or "recruit" in kind
+    db = None  # MongoDB
+    targets = registry.find_targets(not_matched=not args.all, name=args.name,
+                                    career_ats=args.system.lower() if args.system else None, staffing=args.staffing)
+    if args.from_saved:
+        saved = []
+        for t in targets:
+            if t.career_ats in FETCHABLE and t.career_ats_ref:
+                t.career_ats_ref = board_ref(t.career_ats, t.career_ats_ref, t.website, t.career_page) or t.career_ats_ref
+                saved.append(t)
+        return _register_saved(db, saved, make_session(settings.user_agent), args.dry_run)
+    def is_staffing(t) -> bool:
+        kind = (t.company_type or "").lower()
+        return "staff" in kind or "recruit" in kind
 
-        work = [(t.id, t.name, t.career_url, t.website, is_staffing(t)) for t in targets if (t.career_url or t.website)]
-        print(f"Targets to check: {len(work)} (skipped {len(targets) - len(work)} without a website)")
-        if not work:
-            return 0
+    work = [(t.id, t.name, t.career_url, t.website, is_staffing(t)) for t in targets if (t.career_url or t.website)]
+    print(f"Targets to check: {len(work)} (skipped {len(targets) - len(work)} without a website)")
+    if not work:
+        return 0
 
-        local = threading.local()
+    local = threading.local()
 
-        def run(item):
-            if not hasattr(local, "session"):
-                local.session = make_session(settings.user_agent)
-            tid, name, career, site, staffing = item
-            res = detect(local.session, career, site, staffing=staffing)
-            res.ref = board_ref(res.system, res.ref, site, res.page) if res.system in FETCHABLE else res.ref
-            if res.system == "icims" and res.ref:
-                from app.ats.jibe import site_behind_icims
+    def run(item):
+        if not hasattr(local, "session"):
+            local.session = make_session(settings.user_agent)
+        tid, name, career, site, staffing = item
+        res = detect(local.session, career, site, staffing=staffing)
+        res.ref = board_ref(res.system, res.ref, site, res.page) if res.system in FETCHABLE else res.ref
+        if res.system == "icims" and res.ref:
+            from app.ats.jibe import site_behind_icims
 
-                host = site_behind_icims(local.session, res.ref)
-                if host:  # otherwise a classic iCIMS page: nothing we can fetch
-                    res.system, res.ref = "jibe", host
-            board = None
-            if res.system in FETCHABLE and res.ref:
-                board = _check_board(local.session, res.system, res.ref)
-            if not (board and board[0] > 0) and not res.corporate and not staffing and not args.no_guess:
-                for system, guesser in (("workday", guess_workday), ("eightfold", guess_eightfold)):
-                    guess = guesser(local.session, name, site)
-                    if not guess:
-                        continue
-                    if res.system and res.system != system:
-                        res.others = sorted({*res.others, res.system})
-                    res.system, res.ref, board = system, guess[0], (guess[1], None)
-                    if system == "workday":
-                        tenant, pod, wsite = guess[0].split("|")
-                        res.page = res.page or f"https://{tenant}.{pod}.myworkdayjobs.com/{wsite}"
-                    else:
-                        res.page = res.page or f"https://{guess[0].split('|')[0]}.eightfold.ai/careers"
-                    res.guessed = True
-                    break
-            time.sleep(0.3)
-            return tid, name, res, board
-
-        results = []
-        pool = ThreadPoolExecutor(max_workers=max(1, args.workers))
-        futures = {pool.submit(run, w): w[1] for w in work}
-        pending = set(futures)
-        try:
-            i = 0
-            while pending:
-                done, pending = wait(pending, timeout=30, return_when=FIRST_COMPLETED)
-                if not done:  # heartbeat: which companies are still being read
-                    busy = [futures[f] for f in pending if f.running()][:6]
-                    print(f"  ... still reading: {', '.join(busy)}", flush=True)
+            host = site_behind_icims(local.session, res.ref)
+            if host:  # otherwise a classic iCIMS page: nothing we can fetch
+                res.system, res.ref = "jibe", host
+        board = None
+        if res.system in FETCHABLE and res.ref:
+            board = _check_board(local.session, res.system, res.ref)
+        if not (board and board[0] > 0) and not res.corporate and not staffing and not args.no_guess:
+            for system, guesser in (("workday", guess_workday), ("eightfold", guess_eightfold)):
+                guess = guesser(local.session, name, site)
+                if not guess:
                     continue
-                for f in done:
-                    i += 1
-                    tid, name, res, board = f.result()
-                    results.append((tid, name, res, board))
-                    extra = f" (+{', '.join(res.others)})" if res.others else ""
-                    what = f"{res.system}{' ' + res.ref if res.ref else ''}{extra}" if res.system else f"not found{' - ' + res.error if res.error else ''}"
-                    jobs = f"  [{board[0]} open jobs]" if board else ""
-                    corp = "  (staff-hiring page only)" if res.corporate else ("  (found by name)" if res.guessed else "")
-                    print(f"  {i:>3}/{len(work)} {name[:32]:<32} {what[:80]}{jobs}{corp}", flush=True)
-        except KeyboardInterrupt:
-            print("\nStopped (Ctrl+C): nothing was saved.", flush=True)
-            pool.shutdown(wait=False, cancel_futures=True)
-            os._exit(130)
-        pool.shutdown(wait=True)
+                if res.system and res.system != system:
+                    res.others = sorted({*res.others, res.system})
+                res.system, res.ref, board = system, guess[0], (guess[1], None)
+                if system == "workday":
+                    tenant, pod, wsite = guess[0].split("|")
+                    res.page = res.page or f"https://{tenant}.{pod}.myworkdayjobs.com/{wsite}"
+                else:
+                    res.page = res.page or f"https://{guess[0].split('|')[0]}.eightfold.ai/careers"
+                res.guessed = True
+                break
+        time.sleep(0.3)
+        return tid, name, res, board
 
-        counts = Counter((f"{r.system} (staff page)" if r.corporate else r.system) or "not found" for _, _, r, _ in results)
-        print("\nWhere the targets post their jobs:")
-        for system, n in counts.most_common():
-            tag = "  <- fetched today" if system in FETCHABLE and system != "icims" else ("  <- jobs come from the Workable search" if system == "workable" else "")
-            print(f"  {system:<16} {n}{tag}")
-        if args.dry_run:
-            return 0
+    results = []
+    pool = ThreadPoolExecutor(max_workers=max(1, args.workers))
+    futures = {pool.submit(run, w): w[1] for w in work}
+    pending = set(futures)
+    try:
+        i = 0
+        while pending:
+            done, pending = wait(pending, timeout=30, return_when=FIRST_COMPLETED)
+            if not done:  # heartbeat: which companies are still being read
+                busy = [futures[f] for f in pending if f.running()][:6]
+                print(f"  ... still reading: {', '.join(busy)}", flush=True)
+                continue
+            for f in done:
+                i += 1
+                tid, name, res, board = f.result()
+                results.append((tid, name, res, board))
+                extra = f" (+{', '.join(res.others)})" if res.others else ""
+                what = f"{res.system}{' ' + res.ref if res.ref else ''}{extra}" if res.system else f"not found{' - ' + res.error if res.error else ''}"
+                jobs = f"  [{board[0]} open jobs]" if board else ""
+                corp = "  (staff-hiring page only)" if res.corporate else ("  (found by name)" if res.guessed else "")
+                print(f"  {i:>3}/{len(work)} {name[:32]:<32} {what[:80]}{jobs}{corp}", flush=True)
+    except KeyboardInterrupt:
+        print("\nStopped (Ctrl+C): nothing was saved.", flush=True)
+        pool.shutdown(wait=False, cancel_futures=True)
+        os._exit(130)
+    pool.shutdown(wait=True)
 
-        now = datetime.now(timezone.utc)
-        known = {(p, s.lower()) for p, s in db.execute(select(AtsBoard.provider, AtsBoard.slug)).all()}
-        added = 0
-        for tid, name, res, board in results:
-            t = db.get(TargetCompany, tid)
-            t.career_ats = res.system
-            t.career_ats_ref = res.ref
-            t.career_page = res.page
-            t.career_checked_at = now
-            if res.corporate:
-                continue  # a staffing firm's own staff hiring, not the client jobs it recruits for
-            if res.system in FETCHABLE and res.ref and board and board[0] > 0 and (res.system, res.ref.lower()) not in known:
-                db.add(AtsBoard(
-                    provider=res.system, slug=res.ref, company_name=name, board_name=board[1], status="verified",
-                    verify_reason=(f"found by trying the company name and domain on {res.system}" if res.guessed
-                                   else f"linked from the company's careers page ({res.page})")[:500],
-                    discovered_via="career_page", enabled=True, open_jobs=board[0], last_checked_at=now,
-                ))
-                known.add((res.system, res.ref.lower()))
-                added += 1
-        db.commit()
-        refresh_targets(db)
-        print(f"\nRegistered {added} new boards from careers pages; they are fetched in the next scheduled run.")
+    counts = Counter((f"{r.system} (staff page)" if r.corporate else r.system) or "not found" for _, _, r, _ in results)
+    print("\nWhere the targets post their jobs:")
+    for system, n in counts.most_common():
+        tag = "  <- fetched today" if system in FETCHABLE and system != "icims" else ("  <- jobs come from the Workable search" if system == "workable" else "")
+        print(f"  {system:<16} {n}{tag}")
+    if args.dry_run:
+        return 0
+
+    now = datetime.now(timezone.utc)
+    known = {(p, s.lower()) for p, s in registry.board_keys()}
+    by_id = {t.id: t for t in targets}
+    added = 0
+    for tid, name, res, board in results:
+        t = by_id[tid]
+        t.career_ats = res.system
+        t.career_ats_ref = res.ref
+        t.career_page = res.page
+        t.career_checked_at = now
+        save(t)
+        if res.corporate:
+            continue  # a staffing firm's own staff hiring, not the client jobs it recruits for
+        if res.system in FETCHABLE and res.ref and board and board[0] > 0 and (res.system, res.ref.lower()) not in known:
+            registry.add_board(
+                provider=res.system, slug=res.ref, company_name=name, board_name=board[1], status="verified",
+                verify_reason=(f"found by trying the company name and domain on {res.system}" if res.guessed
+                               else f"linked from the company's careers page ({res.page})")[:500],
+                discovered_via="career_page", enabled=True, open_jobs=board[0], last_checked_at=now,
+            )
+            known.add((res.system, res.ref.lower()))
+            added += 1
+    refresh_targets(db)
+    print(f"\nRegistered {added} new boards from careers pages; they are fetched in the next scheduled run.")
     return 0
 
 

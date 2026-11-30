@@ -1,71 +1,65 @@
 """
-Agent 2 read-only API (Job Intelligence). Reads job_intel and jobs; never writes.
+Agent 2 read-only API (Job Intelligence). Reads job_intel and jobs in MongoDB; never writes.
 
     GET /v1/intel/stats            -> coverage and counts for the dashboard
     GET /v1/intel/jobs/{job_id}    -> the Job Intelligence Object of one job (404 if not built yet)
-
-main.py needs one line:  app.include_router(intel.router, dependencies=signed_in)
 """
 
-from fastapi import APIRouter, Depends, HTTPException
-from sqlalchemy import distinct, func, select
-from sqlalchemy.orm import Session
+from fastapi import APIRouter, HTTPException
 
-from app.db import get_db
 from app.intel.rules import RULES_VERSION
-from app.intel.store import JobIntel
-from app.models import Job
 
 router = APIRouter(prefix="/v1/intel", tags=["intel"])
 
-# Columns counted in /stats: name in the response -> job_intel column
-GROUP_COLUMNS = {
-    "lifecycle_state": JobIntel.lifecycle_state,
-    "role_family": JobIntel.role_family,
-    "is_tech": JobIntel.is_tech,
-    "seniority": JobIntel.seniority,
-    "engagement": JobIntel.engagement,
-    "work_model": JobIntel.work_model,
-    "rules_version": JobIntel.rules_version,
-}
+# Fields counted in /stats (name in the response = field of job_intel)
+GROUP_COLUMNS = ("lifecycle_state", "role_family", "is_tech", "seniority", "engagement", "work_model", "rules_version")
 
 
-def _counts(db: Session, col) -> list[dict]:
-    rows = db.execute(select(col, func.count()).group_by(col).order_by(func.count().desc())).all()
-    return [{"value": value, "count": n} for value, n in rows]
+def _db():
+    from app.mongo.client import main_db
+
+    return main_db()
+
+
+def _counts(col, field: str) -> list[dict]:
+    rows = col.aggregate([{"$group": {"_id": f"${field}", "n": {"$sum": 1}}}, {"$sort": {"n": -1}}])
+    return [{"value": r["_id"], "count": r["n"]} for r in rows]
 
 
 @router.get("/stats")
-def intel_stats(db: Session = Depends(get_db)) -> dict:
-    total_jobs = db.scalar(select(func.count()).select_from(Job)) or 0
-    with_intel = db.scalar(select(func.count()).select_from(JobIntel)) or 0
-    current = db.scalar(select(func.count()).select_from(JobIntel).where(JobIntel.rules_version == RULES_VERSION)) or 0
-    restricted = db.scalar(select(func.count()).select_from(JobIntel).where(JobIntel.has_restriction.is_(True))) or 0
-    postings = db.scalar(select(func.count()).select_from(JobIntel).where(JobIntel.cluster_key.is_not(None))) or 0
-    openings = db.scalar(select(func.count(distinct(JobIntel.cluster_key)))) or 0
-    last = db.scalar(select(func.max(JobIntel.processed_at)))
+def intel_stats() -> dict:
+    db = _db()
+    intel = db["job_intel"]
+    total_jobs = db["jobs"].count_documents({})
+    with_intel = intel.count_documents({})
+    keys = [k for k in intel.distinct("cluster_key") if k is not None]
+    last = list(intel.find({}, {"processed_at": 1}).sort("processed_at", -1).limit(1))
+    last_at = last[0].get("processed_at") if last else None
     return {
         "rules_version": RULES_VERSION,
         "total_jobs": total_jobs,
         "with_intel": with_intel,
         "coverage_pct": round(100 * with_intel / total_jobs, 1) if total_jobs else 0.0,
-        "on_current_rules": current,
-        "with_restriction": restricted,
-        "postings_with_company_and_title": postings,
-        "unique_openings": openings,
-        "last_processed_at": last.isoformat() if last else None,
-        "by": {name: _counts(db, col) for name, col in GROUP_COLUMNS.items()},
+        "on_current_rules": intel.count_documents({"rules_version": RULES_VERSION}),
+        "with_restriction": intel.count_documents({"has_restriction": True}),
+        "postings_with_company_and_title": intel.count_documents({"cluster_key": {"$ne": None}}),
+        "unique_openings": len(keys),
+        "last_processed_at": last_at.isoformat() if last_at else None,
+        "by": {name: _counts(intel, name) for name in GROUP_COLUMNS},
     }
 
 
 @router.get("/jobs/{job_id}")
-def intel_job(job_id: int, db: Session = Depends(get_db)) -> dict:
-    rec = db.get(JobIntel, job_id)
+def intel_job(job_id: int) -> dict:
+    from app.mongo.web import intel_doc
+
+    col = _db()["job_intel"]
+    rec = intel_doc(col.find_one({"_id": job_id}))
     if rec is None:
         raise HTTPException(status_code=404, detail="No job intelligence for this job yet")
     duplicates = 0
     if rec.cluster_key:
-        duplicates = (db.scalar(select(func.count()).select_from(JobIntel).where(JobIntel.cluster_key == rec.cluster_key)) or 1) - 1
+        duplicates = max(0, col.count_documents({"cluster_key": rec.cluster_key}) - 1)
     return {
         "job_id": rec.job_id,
         "rules_version": rec.rules_version,

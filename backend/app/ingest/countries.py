@@ -320,24 +320,46 @@ def country_of(location: str | None, allowed: str | None = None) -> str | None:
     return None
 
 
-def backfill(db, batch: int = 2000, log=print) -> int:
-    """Fill jobs.country for jobs stored before the column existed (or all, after rules change)."""
-    from sqlalchemy import select, update
+def _each_job(fields: tuple, with_text: bool, batch: int):
+    """Yield lists of job documents (id order), with `description` filled from job_texts when asked."""
+    from app.mongo import jobsread
+    from app.mongo.registry import mdb
 
-    from app.models import Job
-
-    done = 0
-    last_id = 0
+    col = mdb()["jobs"]
+    last_id = None
     while True:
-        rows = db.execute(select(Job.id, Job.location_raw, Job.countries_allowed)
-                          .where(Job.id > last_id).order_by(Job.id).limit(batch)).all()
+        flt = {"_id": {"$gt": last_id}} if last_id is not None else {}
+        rows = list(col.find(flt, {f: 1 for f in fields}).sort("_id", 1).limit(batch))
         if not rows:
-            break
-        for jid, loc, allowed in rows:
-            db.execute(update(Job).where(Job.id == jid).values(country=country_of(loc, allowed)))
-        db.commit()
+            return
+        if with_text:
+            texts = jobsread.descriptions([r["_id"] for r in rows])
+            for r in rows:
+                r["description"] = texts.get(r["_id"])
+        last_id = rows[-1]["_id"]
+        yield rows
+
+
+def _write(changes: dict) -> None:
+    from pymongo import UpdateOne
+
+    from app.mongo.registry import mdb
+
+    if changes:
+        mdb()["jobs"].bulk_write([UpdateOne({"_id": i}, {"$set": v}) for i, v in changes.items()], ordered=False)
+
+
+def backfill(db=None, batch: int = 2000, log=print) -> int:
+    """Fill jobs.country for every stored job (after a rules change). Writes only changed values."""
+    done = 0
+    for rows in _each_job(("location_raw", "countries_allowed", "country"), False, batch):
+        changes = {}
+        for r in rows:
+            value = country_of(r.get("location_raw"), r.get("countries_allowed"))
+            if value != r.get("country"):
+                changes[r["_id"]] = {"country": value}
+        _write(changes)
         done += len(rows)
-        last_id = rows[-1][0]
         log(f"  {done} jobs done")
     return done
 
@@ -345,25 +367,19 @@ def backfill(db, batch: int = 2000, log=print) -> int:
 def main() -> int:
     import argparse
 
+    from app.mongo.registry import mdb
+
     parser = argparse.ArgumentParser(description="Job countries")
     parser.add_argument("--backfill", action="store_true", help="fill the country of every stored job")
     args = parser.parse_args()
     if not args.backfill:
         parser.print_help()
         return 0
-    from collections import Counter
-
-    from sqlalchemy import select
-
-    from app.db import SessionLocal
-    from app.models import Job
-
-    with SessionLocal() as db:
-        n = backfill(db)
-        counts = Counter(c or "(not known)" for (c,) in db.execute(select(Job.country)).all())
+    n = backfill()
+    rows = mdb()["jobs"].aggregate([{"$group": {"_id": "$country", "n": {"$sum": 1}}}, {"$sort": {"n": -1}}, {"$limit": 15}])
     print(f"Filled the country of {n} jobs. Most common:")
-    for name, count in counts.most_common(15):
-        print(f"  {name:<24} {count}")
+    for r in rows:
+        print(f"  {r['_id'] or '(not known)':<24} {r['n']}")
     return 0
 
 

@@ -11,12 +11,8 @@ from datetime import datetime
 
 from fastapi import APIRouter, Depends
 from pydantic import BaseModel
-from sqlalchemy import select
-from sqlalchemy.orm import Session
 
 from app.auth import require_admin
-from app.db import get_db
-from app.models import User
 
 router = APIRouter(prefix="/v1/admin", tags=["admin"], dependencies=[Depends(require_admin)])
 
@@ -32,10 +28,12 @@ class AdminUserOut(BaseModel):
 
 
 @router.get("/users", response_model=list[AdminUserOut])
-def list_users(db: Session = Depends(get_db)) -> list[AdminUserOut]:
-    users = db.scalars(select(User).order_by(User.created_at.desc())).all()
+def list_users() -> list[AdminUserOut]:
+    from app.mongo.client import main_db
+
+    users = main_db()["users"].find().sort("created_at", -1)
     return [
-        AdminUserOut(id=u.id, email=u.email, name=u.name, is_admin=bool(u.is_admin), created_at=u.created_at,
-                     last_login_at=u.last_login_at, last_seen_at=u.last_seen_at)
+        AdminUserOut(id=u.get("id", u["_id"]), email=u["email"], name=u.get("name"), is_admin=bool(u.get("is_admin")),
+                     created_at=u["created_at"], last_login_at=u.get("last_login_at"), last_seen_at=u.get("last_seen_at"))
         for u in users
     ]

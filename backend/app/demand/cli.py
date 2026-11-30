@@ -1,11 +1,11 @@
 """
-Agent 4 (Project Trigger Detective) from the command line. Uses DATABASE_URL from backend/.env.
+Agent 4 (Project Trigger Detective) from the command line. Uses MongoDB (MONGODB_URI_MAIN in backend/.env).
 
   python -m app.demand.cli stats             # read only: coverage, ledger, companies, snapshot days
   python -m app.demand.cli record            # save today's unique tech openings + rebuild the last 5 days of snapshots
   python -m app.demand.cli record --force    # even when Agent 2 coverage is under MIN_COVERAGE_PCT (tests only)
   python -m app.demand.cli run               # the daily job: record, then velocity signals and triggers
-  python -m app.demand.cli run --dry-run     # score the existing snapshots, print the queue, write nothing
+  python -m app.demand.cli run --dry-run     # score the existing snapshots in memory, print the queue, write nothing
   python -m app.demand.cli queue [--limit N] [--all]   # read only: open triggers, highest score first
 
 On the shared DB, record runs from the fetch (before cleanup) and once a day, wired by Kratika after K1 is live.
@@ -19,7 +19,6 @@ from datetime import date
 
 
 def main(argv: list[str] | None = None) -> int:
-    from app.db import SessionLocal
     from app.demand import store
 
     parser = argparse.ArgumentParser(description="Agent 4: opening ledger and daily demand snapshots.")
@@ -37,19 +36,19 @@ def main(argv: list[str] | None = None) -> int:
     que.add_argument("--all", action="store_true", help="include excluded triggers")
     args = parser.parse_args(argv)
 
-    with SessionLocal() as db:
-        if args.command == "stats":
-            print(json.dumps(store.stats(db), indent=2))
-            return 0
-        if args.command == "queue":
-            print(json.dumps(store.queue(db, limit=args.limit, include_excluded=args.all), indent=2, default=str))
-            return 0
-        if args.command == "run":
-            counts = store.run_daily(db, today=args.today, force=args.force, dry_run=args.dry_run)
-        else:
-            counts = store.record_openings(db, today=args.today, force=args.force)
-        print(json.dumps(counts, indent=2, default=str))
+    db = None  # MongoDB (backend/.env MONGODB_URI_MAIN)
+    if args.command == "stats":
+        print(json.dumps(store.stats(db), indent=2))
         return 0
+    if args.command == "queue":
+        print(json.dumps(store.queue(db, limit=args.limit, include_excluded=args.all), indent=2, default=str))
+        return 0
+    if args.command == "run":
+        counts = store.run_daily(db, today=args.today, force=args.force, dry_run=args.dry_run)
+    else:
+        counts = store.record_openings(db, today=args.today, force=args.force)
+    print(json.dumps(counts, indent=2, default=str))
+    return 0
 
 
 if __name__ == "__main__":

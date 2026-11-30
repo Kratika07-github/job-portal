@@ -1,5 +1,5 @@
 """
-Agent 2 (Job Intelligence) from the command line. Reads jobs, writes only the job_intel table.
+Agent 2 (Job Intelligence) from the command line. Reads jobs, writes only job_intel (MongoDB).
 
   python -m app.intel.cli sample                     # run the rules on built-in example JDs (no database)
   python -m app.intel.cli run --dry-run --limit 200  # extract for 200 jobs, write nothing, print counts
@@ -51,80 +51,64 @@ def cmd_sample(_args) -> int:
 
 
 def cmd_run(args) -> int:
-    from app.db import SessionLocal
     from app.intel.store import process
 
-    with SessionLocal() as db:
-        counts = process(db, limit=args.limit, refresh=args.refresh, dry_run=args.dry_run, source=args.source)
+    counts = process(None, limit=args.limit, refresh=args.refresh, dry_run=args.dry_run, source=args.source)
     print(f"[intel] done: {counts}")
     return 0
 
 
 def cmd_show(args) -> int:
-    from sqlalchemy import select
-
-    from app.db import SessionLocal
     from app.intel.rules import extract
-    from app.intel.store import _FIELDS, to_input
-    from app.models import Job
+    from app.intel.store import to_input
+    from app.mongo import jobsread
 
-    with SessionLocal() as db:
-        row = db.execute(select(*_FIELDS).where(Job.id == args.job_id)).first()
-        if row is None:
-            print(f"No job with id {args.job_id}")
-            return 1
-        print(f"{row.title} @ {row.company}")
-        _print(extract(to_input(row)))
+    rows = jobsread.by_ids([args.job_id])
+    if not rows:
+        print(f"No job with id {args.job_id}")
+        return 1
+    row = rows[0]
+    print(f"{row.title} @ {row.company}")
+    _print(extract(to_input(row)))
     return 0
 
 
 def cmd_dedup(_args) -> int:
-    from app.db import SessionLocal
     from app.intel.store import recluster
 
-    with SessionLocal() as db:
-        recluster(db, companies=None)
+    recluster(None, companies=None)
     return 0
 
 
 def cmd_stats(_args) -> int:
-    from sqlalchemy import func, select
+    from app.mongo.client import main_db
 
-    from app.db import SessionLocal
-    from app.intel.store import JobIntel
-    from app.models import Job
-
-    with SessionLocal() as db:
-        total_jobs = db.scalar(select(func.count()).select_from(Job))
-        done = db.scalar(select(func.count()).select_from(JobIntel))
-        print(f"jobs: {total_jobs}   with job_intel: {done}")
-        for col in (JobIntel.lifecycle_state, JobIntel.role_family, JobIntel.is_tech, JobIntel.engagement, JobIntel.work_model,
-                    JobIntel.seniority):
-            rows = db.execute(select(col, func.count()).group_by(col).order_by(func.count().desc())).all()
-            print(f"\n{col.key}:")
-            for value, n in rows:
-                print(f"  {str(value):<28} {n}")
-        restricted = db.scalar(select(func.count()).select_from(JobIntel).where(JobIntel.has_restriction.is_(True)))
-        postings = db.scalar(select(func.count()).select_from(JobIntel).where(JobIntel.cluster_key.is_not(None)))
-        openings = db.scalar(select(func.count(func.distinct(JobIntel.cluster_key))))
-        print(f"\nwith a restriction (citizenship, clearance, W2 only, no agencies ...): {restricted}")
-        print(f"postings with company + title: {postings}   unique openings (after dedup): {openings}")
-        top = db.execute(select(JobIntel.cluster_key, func.count()).where(JobIntel.cluster_key.is_not(None))
-                         .group_by(JobIntel.cluster_key).having(func.count() > 1).order_by(func.count().desc()).limit(10)).all()
-        if top:
-            print("\nmost repeated openings (postings per opening):")
-            for key, n in top:
-                print(f"  {n:>4}  {key}")
+    db = main_db()
+    intel = db["job_intel"]
+    print(f"jobs: {db['jobs'].count_documents({})}   with job_intel: {intel.count_documents({})}")
+    for field in ("lifecycle_state", "role_family", "is_tech", "engagement", "work_model", "seniority"):
+        print(f"\n{field}:")
+        for r in intel.aggregate([{"$group": {"_id": f"${field}", "n": {"$sum": 1}}}, {"$sort": {"n": -1}}]):
+            print(f"  {str(r['_id']):<28} {r['n']}")
+    restricted = intel.count_documents({"has_restriction": True})
+    postings = intel.count_documents({"cluster_key": {"$ne": None}})
+    openings = len([k for k in intel.distinct("cluster_key") if k is not None])
+    print(f"\nwith a restriction (citizenship, clearance, W2 only, no agencies ...): {restricted}")
+    print(f"postings with company + title: {postings}   unique openings (after dedup): {openings}")
+    top = list(intel.aggregate([{"$match": {"cluster_key": {"$ne": None}}},
+                                {"$group": {"_id": "$cluster_key", "n": {"$sum": 1}}},
+                                {"$match": {"n": {"$gt": 1}}}, {"$sort": {"n": -1}}, {"$limit": 10}]))
+    if top:
+        print("\nmost repeated openings (postings per opening):")
+        for r in top:
+            print(f"  {r['n']:>4}  {r['_id']}")
     return 0
 
 
 def cmd_golden_export(args) -> int:
-    from app.db import SessionLocal
     from app.intel.golden import export
 
-    with SessionLocal() as db:
-        export(db, args.out, n_tech=args.tech, n_other=args.other, n_dup_groups=args.groups, seed=args.seed)
-        db.rollback()  # read only
+    export(None, args.out, n_tech=args.tech, n_other=args.other, n_dup_groups=args.groups, seed=args.seed)
     return 0
 
 
@@ -140,57 +124,41 @@ def cmd_golden_eval(args) -> int:
 
 
 def cmd_unknown_titles(args) -> int:
-    from app.db import SessionLocal
     from app.intel.golden import unknown_titles
 
-    with SessionLocal() as db:
-        unknown_titles(db, args.out, limit=args.limit)
-        db.rollback()  # read only
+    unknown_titles(None, args.out, limit=args.limit)
     return 0
 
 
 def cmd_gaps(args) -> int:
-    from app.db import SessionLocal
     from app.intel.reports import gaps
 
-    with SessionLocal() as db:
-        gaps(db, args.out, sample=args.sample, per_field=args.per_field)
-        db.rollback()  # read only
+    gaps(None, args.out, sample=args.sample, per_field=args.per_field)
     return 0
 
 
 def cmd_unknown_skills(args) -> int:
-    from app.db import SessionLocal
     from app.intel.reports import unknown_skills
 
-    with SessionLocal() as db:
-        unknown_skills(db, args.out, sample=args.sample, top=args.top)
-        db.rollback()  # read only
+    unknown_skills(None, args.out, sample=args.sample, top=args.top)
     return 0
 
 
 def cmd_unparsed_money(args) -> int:
-    from app.db import SessionLocal
     from app.intel.reports import unparsed_money
 
-    with SessionLocal() as db:
-        unparsed_money(db, args.out, sample=args.sample, top=args.top)
-        db.rollback()  # read only
+    unparsed_money(None, args.out, sample=args.sample, top=args.top)
     return 0
 
 
 def cmd_process_ids(args) -> int:
-    from sqlalchemy import select
-
-    from app.db import SessionLocal
     from app.intel.store import process_ids
-    from app.models import Job
+    from app.mongo.client import main_db
 
-    with SessionLocal() as db:
-        ids = list(args.ids)
-        if args.last:
-            ids += list(db.scalars(select(Job.id).order_by(Job.id.desc()).limit(args.last)))
-        process_ids(db, ids)
+    ids = list(args.ids)
+    if args.last:
+        ids += [d["_id"] for d in main_db()["jobs"].find({}, {"_id": 1}).sort("_id", -1).limit(args.last)]
+    process_ids(None, ids)
     return 0
 
 
@@ -210,12 +178,11 @@ def cmd_ontology_export(args) -> int:
 
 
 def cmd_eval_auto(args) -> int:
-    from app.db import SessionLocal
     from app.intel.autoeval import run
 
-    with SessionLocal() as db:  # read only: nothing is written to the database
-        run(db, sample=args.sample, out=args.out, dedup_companies=args.dedup_companies, per_company=args.per_company,
-            seed=args.seed)
+    # read only: nothing is written to the database
+    run(None, sample=args.sample, out=args.out, dedup_companies=args.dedup_companies, per_company=args.per_company,
+        seed=args.seed)
     return 0
 
 

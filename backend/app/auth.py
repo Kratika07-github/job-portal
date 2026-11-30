@@ -10,7 +10,7 @@ python -m app.admin) also get the /v1/admin routes; everyone else gets the same 
                                                      the email has an account, so it cannot be used to find accounts)
   POST /v1/auth/reset-password  {token, password} -> sets the new password and signs out every browser
 
-A signed-in browser holds a random token in an httpOnly cookie; the database keeps only its SHA-256, so a copy
+Stored in MongoDB (users, user_sessions, password_resets; app/mongo). A signed-in browser holds a random token in an httpOnly cookie; the database keeps only its SHA-256, so a copy
 of the database cannot be used to sign in. Passwords are stored as scrypt hashes (Python standard library).
 Every other /v1 route needs a signed-in user (require_user); /v1/admin needs an admin (require_admin). Too many wrong passwords for one email in a short
 time are refused for a while.
@@ -29,13 +29,9 @@ from datetime import datetime, timedelta, timezone
 
 from fastapi import APIRouter, BackgroundTasks, Cookie, Depends, HTTPException, Request, Response
 from pydantic import BaseModel
-from sqlalchemy import delete, select, update
-from sqlalchemy.orm import Session
-
 from app.config import get_settings
-from app.db import get_db
 from app.mailer import send_email
-from app.models import PasswordReset, User, UserSession
+from app.mongo.docs import Doc, save
 
 COOKIE = "jp_session"
 EMAIL = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
@@ -69,49 +65,84 @@ def check_password(password: str, stored: str) -> bool:
     return hmac.compare_digest(got.hex(), digest)
 
 
+# ---------------------------------------------------------------- storage (MongoDB, cluster 1)
+
+def _db():
+    from app.mongo.client import main_db
+
+    return main_db()
+
+
+def find_user(**query) -> Doc | None:
+    col = _db()["users"]
+    d = col.find_one(query)
+    return Doc(d, col) if d else None
+
+
+def _insert(collection: str, data: dict) -> Doc:
+    from app.mongo import ids
+
+    db = _db()
+    new_id = ids.next_id(db, collection)
+    doc = {"_id": new_id, "id": new_id, **data}
+    db[collection].insert_one(doc)
+    return Doc(doc, db[collection])
+
+
+def create_user(email: str, name: str | None, password_hash: str, is_admin: bool) -> Doc:
+    """Raises pymongo DuplicateKeyError when the email is taken (unique index)."""
+    now = datetime.now(timezone.utc)
+    return _insert("users", {"email": email, "name": name, "password_hash": password_hash, "is_admin": is_admin,
+                             "created_at": now, "last_login_at": None, "last_seen_at": None})
+
+
 # ---------------------------------------------------------------- sessions
 
 def _token_hash(token: str) -> str:
     return hashlib.sha256(token.encode()).hexdigest()
 
 
-def _start_session(db: Session, user: User, response: Response) -> None:
+def _start_session(user: Doc, response: Response) -> None:
     settings = get_settings()
     token = secrets.token_urlsafe(32)
     now = datetime.now(timezone.utc)
-    db.add(UserSession(token_hash=_token_hash(token), user_id=user.id, created_at=now,
-                       expires_at=now + timedelta(days=settings.session_days)))
+    _insert("user_sessions", {"token_hash": _token_hash(token), "user_id": user.id, "created_at": now,
+                              "expires_at": now + timedelta(days=settings.session_days)})
     user.last_login_at = now
     user.last_seen_at = now
-    db.execute(delete(UserSession).where(UserSession.expires_at < now))  # tidy up old sessions
-    db.commit()
+    save(user)
+    _db()["user_sessions"].delete_many({"expires_at": {"$lt": now}})  # tidy up old sessions
     response.set_cookie(COOKIE, token, max_age=settings.session_days * 86400, httponly=True,
                         secure=settings.session_cookie_secure, samesite=settings.session_cookie_samesite, path="/")
 
 
-def current_user(db: Session, token: str | None) -> User | None:
+def _aware(dt: datetime | None) -> datetime | None:
+    return dt.replace(tzinfo=timezone.utc) if dt is not None and dt.tzinfo is None else dt
+
+
+def current_user(db, token: str | None) -> Doc | None:
     if not token:
         return None
-    row = db.scalars(select(UserSession).where(UserSession.token_hash == _token_hash(token))).first()
+    row = _db()["user_sessions"].find_one({"token_hash": _token_hash(token)})
     now = datetime.now(timezone.utc)
-    if row is None or row.expires_at < now:
+    if row is None or _aware(row["expires_at"]) < now:
         return None
-    user = db.get(User, row.user_id)
-    if user is not None and (user.last_seen_at is None or now - user.last_seen_at > SEEN_EVERY):
+    user = find_user(_id=row["user_id"])
+    if user is not None and (user.last_seen_at is None or now - _aware(user.last_seen_at) > SEEN_EVERY):
         user.last_seen_at = now  # "last active" on the admin Users page
-        db.commit()
+        save(user)
     return user
 
 
-def require_user(jp_session: str | None = Cookie(default=None), db: Session = Depends(get_db)) -> User:
+def require_user(jp_session: str | None = Cookie(default=None)) -> Doc:
     """Dependency for every protected route: 401 when not signed in."""
-    user = current_user(db, jp_session)
+    user = current_user(None, jp_session)
     if user is None:
         raise HTTPException(status_code=401, detail="Please sign in")
     return user
 
 
-def require_admin(user: User = Depends(require_user)) -> User:
+def require_admin(user: Doc = Depends(require_user)) -> Doc:
     """Dependency for the admin routes: 403 for a signed-in user who is not an admin."""
     if not user.is_admin:
         raise HTTPException(status_code=403, detail="Only admins can open this page")
@@ -153,7 +184,7 @@ class UserOut(BaseModel):
     is_admin: bool = False
 
 
-def _out(user: User) -> UserOut:
+def _out(user: Doc) -> UserOut:
     return UserOut(id=user.id, email=user.email, name=user.name, is_admin=bool(user.is_admin))
 
 
@@ -165,38 +196,55 @@ def _clean_email(email: str) -> str:
 
 
 @router.post("/signup", response_model=UserOut)
-def signup(body: SignupIn, response: Response, db: Session = Depends(get_db)) -> UserOut:
+def signup(body: SignupIn, response: Response) -> UserOut:
+    from pymongo.errors import DuplicateKeyError
+
     email = _clean_email(body.email)
     if len(body.password or "") < MIN_PASSWORD:
         raise HTTPException(status_code=400, detail=f"Password must be at least {MIN_PASSWORD} characters")
-    if db.scalars(select(User).where(User.email == email)).first():
-        raise HTTPException(status_code=409, detail="An account with this email already exists. Sign in instead")
+    taken = HTTPException(status_code=409, detail="An account with this email already exists. Sign in instead")
+    if find_user(email=email):
+        raise taken
     name = (body.name or "").strip()[:120] or None
-    user = User(email=email, name=name, password_hash=hash_password(body.password), is_admin=False)
-    db.add(user)
-    db.flush()
-    _start_session(db, user, response)
+    try:
+        user = create_user(email, name, hash_password(body.password), is_admin=False)
+    except DuplicateKeyError:  # signed up a moment ago in another tab
+        raise taken
+    _start_session(user, response)
+    _notify("user.created", f"New account: {name or email}", email, link="/admin/users")
     return _out(user)
 
 
+def _notify(kind: str, title: str, message: str = "", **kw) -> None:
+    from app.notify import notify
+
+    notify(kind, title, message, **kw)
+
+
 @router.post("/login", response_model=UserOut)
-def login(body: LoginIn, response: Response, db: Session = Depends(get_db)) -> UserOut:
+def login(body: LoginIn, response: Response) -> UserOut:
     email = _clean_email(body.email)
     if _too_many(email):
         raise HTTPException(status_code=429, detail="Too many wrong passwords. Try again in 15 minutes")
-    user = db.scalars(select(User).where(User.email == email)).first()
-    if user is None or not check_password(body.password or "", user.password_hash):
+    user = find_user(email=email)
+    if user is None or not check_password(body.password or "", user.password_hash or ""):
         _failed(email)
+        if _too_many(email):  # this wrong password started the 15-minute block
+            _notify("user.blocked", f"Sign-in blocked: {email}",
+                    f"{MAX_FAILS} wrong passwords" + ("" if user else " (no account with this email)")
+                    + ". Blocked for 15 minutes.", level="warning", link="/admin/users",
+                    key=f"blocked:{email}", dedupe_hours=0.25)
         raise HTTPException(status_code=401, detail="Email or password is wrong")
-    _start_session(db, user, response)
+    _start_session(user, response)
+    _notify("user.login", f"{user.name or user.email} signed in", ("Admin · " if user.is_admin else "") + user.email,
+            link="/admin/users")
     return _out(user)
 
 
 @router.post("/logout")
-def logout(response: Response, jp_session: str | None = Cookie(default=None), db: Session = Depends(get_db)) -> dict:
+def logout(response: Response, jp_session: str | None = Cookie(default=None)) -> dict:
     if jp_session:
-        db.execute(delete(UserSession).where(UserSession.token_hash == _token_hash(jp_session)))
-        db.commit()
+        _db()["user_sessions"].delete_one({"token_hash": _token_hash(jp_session)})
     settings = get_settings()
     response.delete_cookie(COOKIE, path="/", secure=settings.session_cookie_secure,
                            samesite=settings.session_cookie_samesite)
@@ -204,7 +252,7 @@ def logout(response: Response, jp_session: str | None = Cookie(default=None), db
 
 
 @router.get("/me", response_model=UserOut)
-def me(user: User = Depends(require_user)) -> UserOut:
+def me(user: Doc = Depends(require_user)) -> UserOut:
     return _out(user)
 
 
@@ -230,7 +278,7 @@ def _reset_mail_allowed(email: str) -> bool:
         return True
 
 
-def _reset_email(user: User, link: str, minutes: int) -> tuple[str, str, str]:
+def _reset_email(user: Doc, link: str, minutes: int) -> tuple[str, str, str]:
     hello = f"Hi {user.name}," if user.name else "Hi,"
     safe_hello = htmllib.escape(hello)
     subject = "Reset your Ziventra password"
@@ -249,21 +297,20 @@ The link works once, for {minutes} minutes.</p>
 
 
 @router.post("/forgot-password")
-def forgot_password(body: ForgotIn, background: BackgroundTasks, db: Session = Depends(get_db)) -> dict:
+def forgot_password(body: ForgotIn, background: BackgroundTasks) -> dict:
     email = _clean_email(body.email)
     answer = {"ok": True, "message": "If an account exists for this email, a reset link is on its way."}
-    user = db.scalars(select(User).where(User.email == email)).first()
+    user = find_user(email=email)
     if user is None or not _reset_mail_allowed(email):
         return answer  # same answer: nobody learns which emails have accounts
     settings = get_settings()
     token = secrets.token_urlsafe(32)
     now = datetime.now(timezone.utc)
-    db.execute(delete(PasswordReset).where(PasswordReset.expires_at < now))  # tidy up
-    db.execute(update(PasswordReset).where(PasswordReset.user_id == user.id, PasswordReset.used_at.is_(None))
-               .values(used_at=now))  # only the newest link works
-    db.add(PasswordReset(token_hash=_token_hash(token), user_id=user.id, created_at=now,
-                         expires_at=now + timedelta(minutes=settings.reset_link_minutes)))
-    db.commit()
+    resets = _db()["password_resets"]
+    resets.delete_many({"expires_at": {"$lt": now}})  # tidy up
+    resets.update_many({"user_id": user.id, "used_at": None}, {"$set": {"used_at": now}})  # only the newest link works
+    _insert("password_resets", {"token_hash": _token_hash(token), "user_id": user.id, "created_at": now,
+                                "expires_at": now + timedelta(minutes=settings.reset_link_minutes), "used_at": None})
     link = f"{settings.app_url.rstrip('/')}/reset-password?token={token}"
     subject, text, html = _reset_email(user, link, settings.reset_link_minutes)
     background.add_task(send_email, user.email, subject, text, html)  # after the answer: same timing for everyone
@@ -271,20 +318,21 @@ def forgot_password(body: ForgotIn, background: BackgroundTasks, db: Session = D
 
 
 @router.post("/reset-password")
-def reset_password(body: ResetIn, db: Session = Depends(get_db)) -> dict:
+def reset_password(body: ResetIn) -> dict:
     if len(body.password or "") < MIN_PASSWORD:
         raise HTTPException(status_code=400, detail=f"Password must be at least {MIN_PASSWORD} characters")
     now = datetime.now(timezone.utc)
-    row = db.scalars(select(PasswordReset).where(PasswordReset.token_hash == _token_hash(body.token or ""))).first()
-    if row is None or row.used_at is not None or row.expires_at < now:
-        raise HTTPException(status_code=400, detail="This reset link is invalid or has expired. Ask for a new one")
-    user = db.get(User, row.user_id)
+    resets = _db()["password_resets"]
+    # used_at is set in the same step, so one link can never be used twice (even two clicks at once)
+    row = resets.find_one_and_update({"token_hash": _token_hash(body.token or ""), "used_at": None,
+                                      "expires_at": {"$gte": now}}, {"$set": {"used_at": now}})
+    user = find_user(_id=row["user_id"]) if row else None
     if user is None:
         raise HTTPException(status_code=400, detail="This reset link is invalid or has expired. Ask for a new one")
     user.password_hash = hash_password(body.password)
-    row.used_at = now
-    db.execute(delete(UserSession).where(UserSession.user_id == user.id))  # sign out every browser
-    db.commit()
+    save(user)
+    _db()["user_sessions"].delete_many({"user_id": user.id})  # sign out every browser
     with _fails_lock:
         _fails.pop(user.email, None)  # a fresh password starts with a clean wrong-password count
+    _notify("user.password_reset", f"Password changed: {user.name or user.email}", user.email, link="/admin/users")
     return {"ok": True, "message": "Password changed. Sign in with the new password."}

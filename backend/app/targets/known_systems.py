@@ -256,12 +256,10 @@ def allowed(session, url: str) -> bool:
 
 
 def main() -> int:
-    from sqlalchemy import select
-
     from app.config import get_settings
-    from app.db import SessionLocal
     from app.ingest.connectors import make_session
-    from app.models import AtsBoard, TargetCompany
+    from app.mongo import registry
+    from app.mongo.docs import save
     from app.targets.match import refresh_targets
 
     parser = argparse.ArgumentParser(description="Try targets on job systems we already read (Phenom, Eightfold, ...)")
@@ -271,49 +269,48 @@ def main() -> int:
     session = make_session(get_settings().user_agent)
     now = datetime.now(timezone.utc)
     added = 0
-    with SessionLocal() as db:
-        targets = {t.name.lower(): t for t in db.scalars(select(TargetCompany)).all()}
-        for company, options in CANDIDATES.items():
-            if args.name and args.name.lower() not in company.lower():
+    targets = {t.name.lower(): t for t in registry.targets()}
+    for company, options in CANDIDATES.items():
+        if args.name and args.name.lower() not in company.lower():
+            continue
+        target = targets.get(company.lower())
+        print(f"\n{company}  (target match now: {target.ats_match if target else 'not a target'})")
+        chosen = None
+        working = []
+        for provider, slug in options:
+            existing = next(iter(registry.boards({"provider": provider, "slug": slug})), None)
+            note = (f"board exists: {existing.status}, {'on' if existing.enabled else 'OFF'}"
+                    + (f" ({existing.verify_reason})" if existing.verify_reason else "")) if existing else "no board yet"
+            url = list_address(provider, slug)
+            ok = allowed(session, url)
+            n = total(session, provider, slug) if ok else None
+            state = "robots.txt says no" if not ok else ("no answer" if n is None else f"{n} open jobs")
+            print(f"   {provider:<15} {slug:<40} {state:<20} {note}")
+            if ok and n:
+                working.append((provider, slug, n, existing))
+                if chosen is None:
+                    chosen = working[-1]
+        if not chosen:
+            print("   -> not on these systems; stays for the sitemap connector")
+            continue
+        for provider, slug, n, existing in (working if company in ADD_ALL else [chosen]):
+            if not args.add:
+                print(f"   -> would use {provider} {slug}")
                 continue
-            target = targets.get(company.lower())
-            print(f"\n{company}  (target match now: {target.ats_match if target else 'not a target'})")
-            chosen = None
-            working = []
-            for provider, slug in options:
-                existing = db.scalars(select(AtsBoard).where(AtsBoard.provider == provider, AtsBoard.slug == slug)).first()
-                note = (f"board exists: {existing.status}, {'on' if existing.enabled else 'OFF'}"
-                        + (f" ({existing.verify_reason})" if existing.verify_reason else "")) if existing else "no board yet"
-                url = list_address(provider, slug)
-                ok = allowed(session, url)
-                n = total(session, provider, slug) if ok else None
-                state = "robots.txt says no" if not ok else ("no answer" if n is None else f"{n} open jobs")
-                print(f"   {provider:<15} {slug:<40} {state:<20} {note}")
-                if ok and n:
-                    working.append((provider, slug, n, existing))
-                    if chosen is None:
-                        chosen = working[-1]
-            if not chosen:
-                print("   -> not on these systems; stays for the sitemap connector")
-                continue
-            for provider, slug, n, existing in (working if company in ADD_ALL else [chosen]):
-                if not args.add:
-                    print(f"   -> would use {provider} {slug}")
-                    continue
-                name = target.name if target else company
-                if existing:
-                    existing.enabled, existing.status, existing.company_name = True, "verified", name
-                    existing.verify_reason = "careers site found by the sitemap test (allowed by robots.txt)"
-                    existing.open_jobs, existing.last_checked_at = n, now
-                else:
-                    db.add(AtsBoard(provider=provider, slug=slug, company_name=name, board_name=None, status="verified",
-                                    verify_reason="careers site found by the sitemap test (allowed by robots.txt)",
-                                    discovered_via="sitemap_probe", enabled=True, open_jobs=n, last_checked_at=now))
-                added += 1
-                print(f"   -> added: {provider} {slug}")
-        if args.add:
-            db.commit()
-            refresh_targets(db)
+            name = target.name if target else company
+            if existing:
+                existing.enabled, existing.status, existing.company_name = True, "verified", name
+                existing.verify_reason = "careers site found by the sitemap test (allowed by robots.txt)"
+                existing.open_jobs, existing.last_checked_at = n, now
+                save(existing)
+            else:
+                registry.add_board(provider=provider, slug=slug, company_name=name, board_name=None, status="verified",
+                                verify_reason="careers site found by the sitemap test (allowed by robots.txt)",
+                                discovered_via="sitemap_probe", enabled=True, open_jobs=n, last_checked_at=now)
+            added += 1
+            print(f"   -> added: {provider} {slug}")
+    if args.add:
+        refresh_targets(None)
     print(f"\n{'Added / switched on' if args.add else 'Check only. Would add'}: {added if args.add else 'see the -> lines'}"
           + ("" if args.add else "   (run again with --add to save)"))
     return 0

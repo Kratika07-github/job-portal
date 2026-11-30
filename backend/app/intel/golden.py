@@ -128,36 +128,26 @@ def write_csv(path: str, rows: list[dict]) -> None:
 
 
 def export(db, out: str, n_tech: int = 100, n_other: int = 25, n_dup_groups: int = 10, seed: int = 7, log=print) -> int:
-    """Read jobs (read-only), choose the sample, write the CSV. Returns the number of rows written."""
-    from sqlalchemy import select
+    """Read jobs (read-only, MongoDB), choose the sample, write the CSV. Returns the number of rows written."""
+    from app.mongo import jobsread
+    from app.mongo.client import main_db
 
-    from app.models import Job
-
-    from sqlalchemy import inspect
-
-    base = [Job.id, Job.company, Job.title, Job.location_raw, Job.country]
-    if inspect(db.get_bind()).has_table("job_intel"):  # skills, JD fingerprint, multi-location from job_intel where built
-        from app.intel.store import JobIntel
-        q = select(*base, JobIntel.mandatory_skills, JobIntel.data["text_simhash"].as_string(),
-                   JobIntel.data["multi_location"]["value"].as_boolean()).outerjoin(JobIntel, JobIntel.job_id == Job.id)
-    else:
-        q = select(*base)
+    mdb = main_db()
+    intel = {d["_id"]: d for d in mdb["job_intel"].find({}, {"mandatory_skills": 1, "text_simhash": 1, "multi_location": 1})}
     light = []
-    for r in db.execute(q):
-        extra = list(r[5:]) + [None, None, None]
-        light.append({"id": r[0], "company": r[1], "title": r[2], "location_raw": r[3], "country": r[4],
-                      "skills": tuple(extra[0] or ()), "text_simhash": extra[1], "multi_location": bool(extra[2])})
+    for j in mdb["jobs"].find({}, {"company": 1, "title": 1, "location_raw": 1, "country": 1}):
+        i = intel.get(j["_id"], {})
+        light.append({"id": j["_id"], "company": j.get("company"), "title": j.get("title"), "location_raw": j.get("location_raw"),
+                      "country": j.get("country"), "skills": tuple(i.get("mandatory_skills") or ()),
+                      "text_simhash": i.get("text_simhash"), "multi_location": bool(i.get("multi_location"))})
     keys = dedup.cluster([dedup.Item(r["id"], r["company"], r["title"], skills=r["skills"], location_raw=r["location_raw"],
                                      country=r["country"], text_simhash=r["text_simhash"], multi_location=r["multi_location"])
                           for r in light])
     chosen = choose_sample(light, keys, n_tech, n_other, n_dup_groups, seed)
     ids = [r["id"] for r, _ in chosen]
     reasons = {r["id"]: reason for r, reason in chosen}
-    fields = [Job.id, Job.source] + [getattr(Job, f) for f in JobInput.__dataclass_fields__]
-    full = []
-    for i in range(0, len(ids), 500):
-        for rec in db.execute(select(*fields).where(Job.id.in_(ids[i:i + 500]))):
-            full.append(dict(rec._mapping))
+    keep = ("id", "source", *JobInput.__dataclass_fields__)
+    full = [{k: r.get(k) for k in keep} for r in jobsread.by_ids(ids)]
     rows = [to_csv_row(r, reasons[r["id"]], keys.get(r["id"])) for r in full]
     write_csv(out, rows)
     log(f"[golden] wrote {len(rows)} rows to {out}: "
@@ -295,24 +285,27 @@ def write_mismatches(path: str, report: dict) -> None:
 def unknown_titles(db, out: str, limit: int = 300, log=print) -> int:
     """
     Titles whose job_intel.role_family is still unknown, most frequent first, with one example job and its top skills.
-    Reads job_intel + jobs, writes only the CSV. Used to grow the role-family rules from real data.
+    Reads job_intel + jobs (MongoDB), writes only the CSV. Used to grow the role-family rules from real data.
     """
-    from sqlalchemy import func, select
+    from app.mongo.client import main_db
 
-    from app.intel.store import JobIntel
-    from app.models import Job
-
-    q = (select(Job.title, func.count().label("n"), func.min(Job.id).label("example_job_id"),
-                func.min(Job.company).label("example_company"))
-         .join(JobIntel, JobIntel.job_id == Job.id)
-         .where(JobIntel.role_family.is_(None))
-         .group_by(Job.title).order_by(func.count().desc()).limit(limit))
-    rows = [dict(r._mapping) for r in db.execute(q)]
+    mdb = main_db()
+    unknown = [d["_id"] for d in mdb["job_intel"].find({"role_family": None}, {"_id": 1})]
+    groups: dict = {}
+    for i in range(0, len(unknown), 1000):
+        for j in mdb["jobs"].find({"_id": {"$in": unknown[i:i + 1000]}}, {"title": 1, "company": 1}):
+            g = groups.setdefault(j.get("title"), {"title": j.get("title"), "n": 0, "example_job_id": j["_id"],
+                                                   "example_company": j.get("company")})
+            g["n"] += 1
+            g["example_job_id"] = min(g["example_job_id"], j["_id"])
+            if j.get("company") and (g["example_company"] is None or j["company"] < g["example_company"]):
+                g["example_company"] = j["company"]
+    rows = sorted(groups.values(), key=lambda g: -g["n"])[:limit]
+    total = len(unknown)
     with open(out, "w", newline="", encoding="utf-8-sig") as f:
         w = csv.DictWriter(f, fieldnames=["title", "n", "example_job_id", "example_company", "suggested_family"])
         w.writeheader()
         for r in rows:
             w.writerow({**r, "suggested_family": ""})
-    total = db.scalar(select(func.count()).select_from(JobIntel).where(JobIntel.role_family.is_(None)))
     log(f"[golden] {total} jobs with unknown role_family; top {len(rows)} titles written to {out}")
     return len(rows)

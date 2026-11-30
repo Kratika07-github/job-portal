@@ -19,7 +19,7 @@ from datetime import datetime
 from app.intel import ontology
 from app.intel.clean import clean_text, split_sections
 
-RULES_VERSION = "rules-22"
+RULES_VERSION = "rules-23"
 
 
 @dataclass
@@ -680,15 +680,17 @@ MONEY = r"(?:[$£€]|usd|inr|cad|gbp|eur)\s?(\d{1,3}(?:,\d{3})*(?:\.\d+)?)\s?(k
 _CODES = r"usd|inr|cad|gbp|eur|aud|nzd|sgd|hkd"
 _CUR = r"(?:(?:" + _CODES + r")\s?\$|\b(?:us|ca|au|nz|hk|c|a|s|r)\$|[$£€₹]|\b(?:" + _CODES + r")(?=\s?\d))"
 _NUM = r"(?:\d{1,2}(?:,\d{2})+,\d{3}|\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?"
-_UNIT = r"(?:hour|hr|h|day|week|month|year|yr|annum|annually)"
+_UNIT = r"(?:hourly|hour|hr|h|daily|day|weekly|week|monthly|month|yearly|year|yr|annum|annually)"
+# rules-23 (unparsed-money report, 30 Nov): "$45 USD hourly", "$4,500 gross per month", "$25 pre-tax per hour"
+_GROSS = r"(?:(?:gross|pre-?tax|before tax(?:es)?)\s*)?"
 RATE = re.compile(r"(?P<cur>" + _CUR + r")\s?(?P<lo>" + _NUM + r")\s?(?P<lok>k)?"
-                  r"(?:\s*(?:/|per\s*|an?\s+)\s*(?P<p1>" + _UNIT + r")\b)?"
+                  r"(?:\s*" + _GROSS + r"(?:/|per\s*|an?\s+)\s*(?P<p1>" + _UNIT + r")\b)?"
                   r"(?:\s*(?:-|–|to)\s*(?P<hicur>" + _CUR + r")?\s?(?P<hi>" + _NUM + r")\s?(?P<hik>k)?)?"
                   r"(?:\s?(?P<code>" + _CODES + r")\b)?"
-                  r"\s*(?:/|per\s*|an?\s*)?\s*(?P<p2>" + _UNIT + r")?\b", re.I)
+                  r"(?:\s*" + _GROSS + r"(?:/|per\s*|an?\s*)?\s*(?P<p2>" + _UNIT + r")\b)?", re.I)
 # rules-22: an amount with only a code after it ("Salary:2,000,000 - 2,500,000 INR/year (DOE)"); needs the unit
 CODE_AFTER = re.compile(r"(?<![\w$£€₹.,])(?P<lo>" + _NUM + r")(?:\s*(?:-|–|to)\s*(?P<hi>" + _NUM + r"))?"
-                        r"\s?(?P<code>" + _CODES + r")\b\s*(?:/|per\s*|an?\s*)?\s*(?P<p2>" + _UNIT + r")\b", re.I)
+                        r"\s?(?P<code>" + _CODES + r")\b\s*" + _GROSS + r"(?:/|per\s*|an?\s*)?\s*(?P<p2>" + _UNIT + r")\b", re.I)
 DOLLAR_BY_COUNTRY = {"Canada": "CAD", "Australia": "AUD", "New Zealand": "NZD", "Singapore": "SGD", "Hong Kong": "HKD"}
 _CUR_NAMES = {"usd": "USD", "us": "USD", "cad": "CAD", "ca": "CAD", "c": "CAD", "aud": "AUD", "au": "AUD", "a": "AUD",
               "nzd": "NZD", "nz": "NZD", "sgd": "SGD", "s": "SGD", "hkd": "HKD", "hk": "HKD", "r": "BRL", "inr": "INR",
@@ -723,7 +725,8 @@ MULTI_LOCATION = re.compile(
 MULTIPLE = re.compile(r"\bmultiple (?:positions|openings|roles|resources|hires)\b|\bseveral (?:positions|openings)\b", re.I)
 
 PERIOD = {"hour": "hour", "hr": "hour", "h": "hour", "day": "day", "week": "week", "month": "month", "year": "year", "yr": "year",
-          "annum": "year", "annually": "year"}
+          "annum": "year", "annually": "year", "hourly": "hour", "daily": "day", "weekly": "week", "monthly": "month",
+          "yearly": "year"}
 
 
 def _money(v: str | None, k: str | None) -> float | None:

@@ -1,4 +1,4 @@
-"""Runs connectors and stores the results in the database."""
+"""Runs connectors and stores the results in MongoDB (app/mongo/radar.py; the Postgres version is on main)."""
 
 from __future__ import annotations
 
@@ -6,11 +6,8 @@ import threading
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from datetime import datetime, timedelta, timezone
 
-from sqlalchemy import delete as sql_delete, func, select, update
-from sqlalchemy.orm import Session
-
 from app.config import get_settings
-from app.db import SessionLocal
+from app.mongo import radar
 from app.ats.providers import NORMALISERS as ATS_NORMALISERS
 from app.ats.providers import PROVIDERS as ATS_PROVIDERS
 from app.ingest.countries import country_of
@@ -21,7 +18,6 @@ from app.ats.providers import BoardNotFound, fetch_board_conditional, posted_at
 from app.ingest.connectors import CONNECTORS, FetchOptions, make_session
 from app.ingest.polite import polite_session
 from app.ingest.rawstore import cleanup_raw, write_raw
-from app.models import AtsBoard, Job, Source, SyncRun
 
 _sync_lock = threading.Lock()
 FEEDS = {"recruitee": recruitee, "workable_board": workable_board, "gem": gem, "haley": haley,
@@ -56,92 +52,27 @@ def is_sync_running() -> bool:
     return _sync_lock.locked()
 
 
-def _upsert_jobs(db: Session, source: str, rows: list[dict], now: datetime,
-                 run_id: int | None = None) -> tuple[int, int, int]:
+def _upsert_jobs(source: str, rows: list[dict], now: datetime, run_id: int | None = None,
+                 log=print) -> tuple[int, int, int]:
     """
     Insert new jobs, update existing ones (matched on source + source_job_id), and write the events:
     job.discovered for new jobs, job.changed for stored jobs that came back different.
-    Returns (new, updated, changed).
+    Returns (new, updated, changed). See radar.upsert_jobs.
     """
-    from app.ingest import events
-    from app.ingest.apply_email import apply_emails_text
-
-    if not rows:
-        return 0, 0, 0
-
-    ids = [r["source_job_id"] for r in rows]
-    before = events.snapshot(db, source, ids)  # stored values, to see what changed
-    existing: set[str] = set(before)
-
-    dialect = db.get_bind().dialect.name
-    if dialect == "postgresql":
-        from sqlalchemy.dialects.postgresql import insert
-    elif dialect == "sqlite":
-        from sqlalchemy.dialects.sqlite import insert
-    else:
-        raise RuntimeError(f"Unsupported database: {dialect}")
-
-    for i in range(0, len(rows), 200):
-        batch = [{**r, "country": country_of(r.get("location_raw"), r.get("countries_allowed")),
-                  "job_type": job_type_of(r.get("employment_type"), r.get("title"), r.get("description")),
-                  "apply_emails": apply_emails_text(r.get("description"), r.get("apply_url")),
-                  "source": source, "first_seen_at": now, "last_seen_at": now} for r in rows[i : i + 200]]
-        stmt = insert(Job).values(batch)
-        update_cols = {f: getattr(stmt.excluded, f) for f in JOB_FIELDS + ["raw"]}
-        update_cols["last_seen_at"] = stmt.excluded.last_seen_at
-        update_cols["job_type"] = stmt.excluded.job_type
-        update_cols["apply_emails"] = stmt.excluded.apply_emails
-        stmt = stmt.on_conflict_do_update(index_elements=["source", "source_job_id"], set_=update_cols)
-        db.execute(stmt)
-
-    new = sum(1 for r in rows if r["source_job_id"] not in existing)
-    found = [events.discovered(source, r, run_id) for r in rows if r["source_job_id"] not in existing]
-    edits = []
-    for r in rows:
-        if r["source_job_id"] in existing:
-            diff = events.changes(before[r["source_job_id"]], r)
-            if diff:
-                edits.append(events.changed(source, r, diff, run_id))
-    if found or edits:
-        try:
-            ids_of = events.job_ids(db, source, [e["source_job_id"] for e in found + edits])
-        except Exception:
-            ids_of = {}
-        events.write_safely(db, found + edits, ids_of)
-    return new, len(rows) - new, len(edits)
+    return radar.upsert_jobs(source, rows, now, run_id, log=log)
 
 
-def _known_ids(db: Session, provider: str) -> dict[str, set[str]]:
+def _known_ids(provider: str) -> dict[str, set[str]]:
     """slug -> IDs of the jobs already stored for this provider (source_job_id is 'slug:ID')."""
-    from app.models import SkippedJob
-
-    known: dict[str, set[str]] = {}
-    for (sid,) in db.execute(select(Job.source_job_id).where(Job.source == provider)).all():
-        slug, _, key = sid.partition(":")
-        if key:
-            known.setdefault(slug, set()).add(key)
-    try:  # jobs left out by the English-only filter count as known: their pages are not opened again
-        with db.begin_nested():
-            skipped = db.execute(select(SkippedJob.source_job_id).where(SkippedJob.source == provider)).all()
-        for (sid,) in skipped:
-            slug, _, key = sid.partition(":")
-            if key:
-                known.setdefault(slug, set()).add(key)
-    except Exception:
-        pass
-    return known
+    return radar.known_ids(provider)
 
 
-def _smartrecruiters_due(db: Session, boards: list, opts: FetchOptions, log) -> list:
+def _smartrecruiters_due(boards: list, opts: FetchOptions, log) -> list:
     """
     SmartRecruiters is read from careers pages (heavier than an API): boards of target companies every run,
     the other boards only when last fetched SMARTRECRUITERS_OTHERS_HOURS ago or more (default 12: twice a day).
     """
-    from app.models import TargetCompany
-
-    targets = {s.lower() for (s,) in db.execute(
-        select(TargetCompany.ats_slug).where(TargetCompany.ats_provider == "smartrecruiters",
-                                             TargetCompany.ats_slug.is_not(None))).all()}
+    targets = radar.target_slugs("smartrecruiters")
     wait = timedelta(hours=max(0, opts.smartrecruiters_others_hours))
     now = datetime.now(timezone.utc)
     due = [b for b in boards if b.slug.lower() in targets or not b.last_synced_at or now - b.last_synced_at >= wait]
@@ -151,17 +82,13 @@ def _smartrecruiters_due(db: Session, boards: list, opts: FetchOptions, log) -> 
     return due
 
 
-def _feed_due(db: Session, provider: str, boards: list, opts: FetchOptions, log) -> list:
+def _feed_due(provider: str, boards: list, opts: FetchOptions, log) -> list:
     """
     Personio/Teamtailor/Breezy/BambooHR/Rippling have thousands of boards (most found through Common Crawl). To keep each run light:
     boards of target companies every run; the others only when last fetched FEED_OTHERS_HOURS ago or more
     (default 12), and at most FEED_MAX_BOARDS of them per run (least recently fetched first, so all take turns).
     """
-    from app.models import TargetCompany
-
-    targets = {s.lower() for (s,) in db.execute(
-        select(TargetCompany.ats_slug).where(TargetCompany.ats_provider == provider,
-                                             TargetCompany.ats_slug.is_not(None))).all()}
+    targets = radar.target_slugs(provider)
     wait = timedelta(hours=max(0, opts.feed_others_hours))
     now = datetime.now(timezone.utc)
     mine = [b for b in boards if b.slug.lower() in targets]
@@ -177,8 +104,8 @@ def _feed_due(db: Session, provider: str, boards: list, opts: FetchOptions, log)
     return mine + others
 
 
-def _fetch_ats(db: Session, provider: str, opts: FetchOptions, log,
-               cutoff: datetime | None) -> tuple[list[dict], int, list[str], list[str]]:
+def _fetch_ats(provider: str, opts: FetchOptions, log,
+               cutoff: datetime | None) -> tuple[list[dict], int, list[str], list[str], list]:
     """
     Jobs from the verified, enabled boards of one ATS provider, several boards at a time.
     Least recently fetched boards go first, so a board limit still rotates through all boards.
@@ -190,31 +117,25 @@ def _fetch_ats(db: Session, provider: str, opts: FetchOptions, log,
     downloaded (every board is still asked every run, so new jobs are never missed). A board is
     downloaded in full at least every ATS_ETAG_MAX_AGE_HOURS anyway.
     Returns (kept jobs, number dropped as too old, source_job_ids of stored jobs seen again,
-    slugs of unchanged boards).
+    slugs of unchanged boards, the boards: saved by _sync_one only when the run's jobs are stored).
     """
     import time
 
-    query = (
-        select(AtsBoard)
-        .where(AtsBoard.provider == provider, AtsBoard.status == "verified", AtsBoard.enabled.is_(True))
-        .order_by(AtsBoard.last_synced_at.asc().nulls_first(), AtsBoard.id)
-    )
-    if opts.ats_max_boards > 0:
-        query = query.limit(opts.ats_max_boards)
-    boards = db.scalars(query).all()
+    boards = radar.due_boards(provider, opts.ats_max_boards)
+    all_boards = boards
     if provider == "smartrecruiters" and boards:
-        boards = _smartrecruiters_due(db, boards, opts, log)
+        boards = _smartrecruiters_due(boards, opts, log)
         try:
             smartrecruiters.check_robots(make_session(opts.user_agent))  # own strict check, plain session
         except smartrecruiters.RobotsDisallowed as exc:
             log(f"[{provider}] {exc}: nothing fetched this run")
-            return [], 0, [], []
+            return [], 0, [], [], []
     if provider in BIG_FEEDS and boards:
-        boards = _feed_due(db, provider, boards, opts, log)
+        boards = _feed_due(provider, boards, opts, log)
     if not boards:
         log(f"[{provider}] no verified boards yet (run: python -m app.ats.import_seeds or python -m app.ats.discover)"
             if provider not in ("smartrecruiters", *BIG_FEEDS) else f"[{provider}] no boards due this run")
-        return [], 0, [], []
+        return [], 0, [], [], []
 
     local = threading.local()
     start = datetime.now(timezone.utc)
@@ -223,7 +144,7 @@ def _fetch_ats(db: Session, provider: str, opts: FetchOptions, log,
         b.slug: b.etag for b in boards
         if etag_limit and b.etag and b.etag_at and start - b.etag_at < etag_limit
     }
-    known = _known_ids(db, provider) if provider in INCREMENTAL else {}
+    known = _known_ids(provider) if provider in INCREMENTAL else {}
     recent = {b.slug for b in boards if b.last_synced_at and start - b.last_synced_at < timedelta(hours=24)}
     memory = {b.slug: set((b.seen_ids or "").split()) for b in boards} if provider in REMEMBERING else {}
     patterns = {b.slug: b.url_pattern for b in boards} if provider == "sitemap" else {}
@@ -367,7 +288,7 @@ def _fetch_ats(db: Session, provider: str, opts: FetchOptions, log,
         log(f"[{provider}] {skipped} boards not asked after the block; they go first next run")
     if unchanged:
         log(f"[{provider}] {len(unchanged)} of {len(boards)} boards unchanged since the last fetch (not downloaded)")
-    return jobs, too_old, seen_again, unchanged
+    return jobs, too_old, seen_again, unchanged, all_boards
 
 
 def _normalise_ats(provider: str):
@@ -449,10 +370,9 @@ def _normalise_ats(provider: str):
     return normalise
 
 
-def _english_only(db: Session, name: str, rows: dict[str, dict], log) -> dict[str, dict]:
+def _english_only(name: str, rows: dict[str, dict], log) -> dict[str, dict]:
     """Drop the jobs not written in English (app/ingest/language.py) and remember them in skipped_jobs."""
     from app.ingest.language import detect
-    from app.models import SkippedJob
 
     kept: dict[str, dict] = {}
     skipped: list[dict] = []
@@ -469,27 +389,19 @@ def _english_only(db: Session, name: str, rows: dict[str, dict], log) -> dict[st
         top = ", ".join(f"{k} {v}" for k, v in sorted(langs.items(), key=lambda kv: -kv[1])[:5])
         log(f"[{name}] skipped {len(skipped)} jobs not in English ({top})")
         try:
-            with db.begin_nested():
-                dialect = db.get_bind().dialect.name
-                if dialect == "postgresql":
-                    from sqlalchemy.dialects.postgresql import insert
-                else:
-                    from sqlalchemy.dialects.sqlite import insert
-                for i in range(0, len(skipped), 500):
-                    db.execute(insert(SkippedJob).values(skipped[i:i + 500])
-                               .on_conflict_do_nothing(index_elements=["source", "source_job_id"]))
+            radar.remember_skipped(skipped)
         except Exception as exc:
             log(f"[{name}] skipped jobs not remembered: {exc.__class__.__name__}")
     return kept
 
 
-def _sync_event(db: Session, name: str, run: SyncRun, log) -> None:
+def _sync_event(name: str, run, log) -> None:
     from app.ingest import events
 
-    events.write_safely(db, [events.sync_completed(name, run)], log=log)
+    radar.write_events([events.sync_completed(name, run)], log=log)
 
 
-def _sync_one(db: Session, name: str, opts: FetchOptions, log) -> SyncRun:
+def _sync_one(name: str, opts: FetchOptions, log):
     settings = get_settings()
     is_ats = name in ALL_ATS
     if is_ats:
@@ -497,14 +409,16 @@ def _sync_one(db: Session, name: str, opts: FetchOptions, log) -> SyncRun:
     else:
         fetch, normalise = CONNECTORS[name]
 
-    source = db.scalar(select(Source).where(Source.name == name))
-    if source is None:
-        raise RuntimeError(f"Source '{name}' is not in the sources table. Run: alembic upgrade head")
+    from app.mongo.docs import save
 
-    run = SyncRun(source=name, status="running", started_at=datetime.now(timezone.utc))
+    source = radar.get_source(name)
+    if source is None:
+        raise RuntimeError(f"Source '{name}' is not in the sources collection (copy it from Postgres: mongo_copy.py)")
+
+    run = radar.start_run(name, datetime.now(timezone.utc))
     source.status = "running"
-    db.add(run)
-    db.commit()
+    save(source)
+    boards: list = []
 
     try:
         log(f"[{name}] fetching ...")
@@ -515,13 +429,12 @@ def _sync_one(db: Session, name: str, opts: FetchOptions, log) -> SyncRun:
         seen_again: list[str] = []
         unchanged: list[str] = []
         if is_ats:
-            jobs, too_old, seen_again, unchanged = _fetch_ats(db, name, opts, log, cutoff)
+            jobs, too_old, seen_again, unchanged, boards = _fetch_ats(name, opts, log, cutoff)
             raw = None  # built below from the jobs we keep
         else:
             if name in SEARCH_SOURCES:  # newest first: paging stops at jobs stored in the last weeks
                 since = datetime.now(timezone.utc) - timedelta(days=30)
-                opts.known_ids = set(db.scalars(select(Job.source_job_id).where(
-                    Job.source == name, Job.last_seen_at >= since)).all())
+                opts.known_ids = radar.recent_job_ids(name, since)
             raw, jobs = fetch(polite_session(opts.user_agent, log), opts)
         now = datetime.now(timezone.utc)
 
@@ -545,7 +458,7 @@ def _sync_one(db: Session, name: str, opts: FetchOptions, log) -> SyncRun:
             log(f"[{name}] kept {len(rows)} jobs posted in the last {opts.ats_posted_within_days} days, skipped {too_old} older")
         english_only = {s.strip() for s in (settings.english_only_sources or "").split(",") if s.strip()}
         if settings.jobs_english_only and rows and (name in english_only or "*" in english_only):
-            rows = _english_only(db, name, rows, log)
+            rows = _english_only(name, rows, log)
 
         if is_ats:
             raw = {}
@@ -555,24 +468,16 @@ def _sync_one(db: Session, name: str, opts: FetchOptions, log) -> SyncRun:
         raw_path = write_raw(raw_dir, now, raw)
         cleanup_raw(raw_dir, settings.raw_keep_days)
 
-        if not settings.store_job_raw:  # the raw files above keep it for a few days; the database does not
-            for row in rows.values():
-                row["raw"] = None
-        new, updated, changed = _upsert_jobs(db, name, list(rows.values()), now, run_id=run.id)
+        for row in rows.values():  # 30 Nov: the original JSON is not stored in MongoDB (raw files keep it a few days)
+            row.pop("raw", None)
+        new, updated, changed = _upsert_jobs(name, list(rows.values()), now, run_id=run.id, log=log)
         if is_ats and seen_again:  # stored jobs still listed: mark them as still open
-            for i in range(0, len(seen_again), 1000):
-                db.execute(
-                    update(Job).where(Job.source == name, Job.source_job_id.in_(seen_again[i:i + 1000]))
-                    .values(last_seen_at=now)
-                )
+            radar.mark_seen(name, seen_again, now)
             log(f"[{name}] {len(seen_again)} stored jobs are still open")
         if is_ats and unchanged:  # unchanged boards: their stored jobs are all still open
-            board_of_job = func.split_part(Job.source_job_id, ":", 1)
-            for i in range(0, len(unchanged), 1000):
-                db.execute(
-                    update(Job).where(Job.source == name, board_of_job.in_(unchanged[i:i + 1000]))
-                    .values(last_seen_at=now), execution_options={"synchronize_session": False}
-                )
+            radar.mark_boards_seen(name, unchanged, now)
+        if boards:  # last fetched / etag / gone: saved only now that the jobs are stored (like the old commit)
+            radar.save_boards(boards)
 
         run.status = "ok"
         run.error = None  # e.g. "interrupted" written by another machine's restart while this run went on
@@ -587,13 +492,11 @@ def _sync_one(db: Session, name: str, opts: FetchOptions, log) -> SyncRun:
         source.last_error = None
         source.failure_count = 0
         run._changed = changed
-        _sync_event(db, name, run, log)
-        db.commit()
+        save(run)
+        save(source)
+        _sync_event(name, run, log)
         log(f"[{name}] {len(rows)} jobs ({new} new, {updated} updated" + (f", {changed} changed)" if changed else ")"))
     except Exception as exc:
-        db.rollback()
-        run = db.merge(run)
-        source = db.merge(source)
         message = f"{exc.__class__.__name__}: {exc}"[:500]
         run.status = "failed"
         run.finished_at = datetime.now(timezone.utc)
@@ -601,8 +504,12 @@ def _sync_one(db: Session, name: str, opts: FetchOptions, log) -> SyncRun:
         source.status = "failed"
         source.last_error = message
         source.failure_count = (source.failure_count or 0) + 1
-        _sync_event(db, name, run, log)
-        db.commit()
+        try:
+            save(run)
+            save(source)
+        except Exception as save_exc:  # e.g. the database itself is unreachable
+            log(f"[{name}] run status not saved: {save_exc.__class__.__name__}")
+        _sync_event(name, run, log)
         log(f"[{name}] FAILED: {message}")
     return run
 
@@ -638,71 +545,73 @@ def run_sync(source_names: list[str] | None = None, log=print, overrides: dict |
             if value is not None:
                 setattr(opts, key, value)
         results = []
-        with SessionLocal() as db:
-            if source_names is None:
-                source_names = list(
-                    db.scalars(select(Source.name).where(Source.enabled.is_(True), Source.access_status == "approved")
-                               .order_by(Source.id)).all()
-                )
-            access = dict(db.execute(select(Source.name, Source.access_status)).all())
-            for name in source_names:
-                if name not in CONNECTORS and name not in ALL_ATS:
-                    log(f"[{name}] unknown source, skipped")
-                    continue
-                if (access.get(name) or "approved") != "approved":  # paused / blocked in the Source Registry
-                    log(f"[{name}] {access.get(name)} in the Source Registry, skipped")
-                    continue
-                run = _sync_one(db, name, opts, log)
-                results.append(
-                    {"source": name, "status": run.status, "jobs_fetched": run.jobs_fetched,
-                     "jobs_new": run.jobs_new, "jobs_updated": run.jobs_updated, "error": run.error}
-                )
-            try:  # K1: Agent 2 + Agent 3 on new / changed jobs (own session, never raises)
-                from app.ingest.auto_intel import after_fetch
+        started = datetime.now(timezone.utc)
+        try:  # for the "target companies hiring again" notification
+            from app.notify import targets_snapshot
 
-                after_fetch(log)
+            targets_before = targets_snapshot()
+        except Exception:
+            targets_before = {}
+        if source_names is None:
+            source_names = radar.enabled_source_names()
+        access = radar.source_access()
+        for name in source_names:
+            if name not in CONNECTORS and name not in ALL_ATS:
+                log(f"[{name}] unknown source, skipped")
+                continue
+            if (access.get(name) or "approved") != "approved":  # paused / blocked in the Source Registry
+                log(f"[{name}] {access.get(name)} in the Source Registry, skipped")
+                continue
+            run = _sync_one(name, opts, log)
+            results.append(
+                {"source": name, "status": run.status, "jobs_fetched": run.jobs_fetched,
+                 "jobs_new": run.jobs_new, "jobs_updated": run.jobs_updated, "error": run.error}
+            )
+        try:  # K1: Agent 2 + Agent 3 on new / changed jobs (MongoDB, never raises)
+            from app.ingest.auto_intel import after_fetch
+
+            after_fetch(log)
+        except Exception as exc:
+            log(f"[auto-intel] not run: {exc}")
+        try:  # Agent 4, once a day: ledger + snapshots + velocity triggers (before the cleanup deletes jobs)
+            from app.ingest.demand_daily import after_fetch as demand_after_fetch
+
+            demand_after_fetch(log)
+        except Exception as exc:
+            log(f"[demand] not run: {exc}")
+        now = datetime.now(timezone.utc)
+        keep_days = settings.jobs_keep_days
+        if keep_days > 0:  # jobs posted more than JOBS_KEEP_DAYS days ago are removed after every run
+            try:
+                from app.ingest.cleanup import delete_old_jobs
+
+                delete_old_jobs(None, keep_days, log=log)
             except Exception as exc:
-                log(f"[auto-intel] not run: {exc}")
-            try:  # Agent 4, once a day: ledger + snapshots + velocity triggers (before the cleanup deletes jobs)
-                from app.ingest.demand_daily import after_fetch as demand_after_fetch
+                log(f"[cleanup] failed: {exc}")
+        try:  # jobs left out by the English-only filter: remembered for SKIPPED_KEEP_DAYS
+            from app.ingest.language import SKIPPED_KEEP_DAYS
 
-                demand_after_fetch(log)
-            except Exception as exc:
-                log(f"[demand] not run: {exc}")
-            keep_days = settings.jobs_keep_days
-            if keep_days > 0:  # jobs posted more than JOBS_KEEP_DAYS days ago are removed after every run
-                try:
-                    from app.ingest.cleanup import delete_old_jobs
+            radar.delete_old_skipped(SKIPPED_KEEP_DAYS, now)
+        except Exception as exc:
+            log(f"[skipped jobs] cleanup failed: {exc}")
+        try:  # events are kept longer than jobs (EVENTS_KEEP_DAYS, default 14)
+            from app.ingest.events import delete_old_events
 
-                    delete_old_jobs(db, keep_days, log=log)
-                except Exception as exc:
-                    db.rollback()
-                    log(f"[cleanup] failed: {exc}")
-            try:  # jobs left out by the English-only filter: remembered for SKIPPED_KEEP_DAYS
-                from app.ingest.language import SKIPPED_KEEP_DAYS
-                from app.models import SkippedJob
+            delete_old_events(None, settings.events_keep_days, log=log)
+        except Exception as exc:
+            log(f"[events] cleanup failed: {exc}")
+        try:  # keep the target companies' job counts current
+            from app.targets.match import refresh_targets
 
-                db.execute(sql_delete(SkippedJob).where(
-                    SkippedJob.created_at < datetime.now(timezone.utc) - timedelta(days=SKIPPED_KEEP_DAYS)),
-                    execution_options={"synchronize_session": False})
-                db.commit()
-            except Exception as exc:
-                db.rollback()
-                log(f"[skipped jobs] cleanup failed: {exc}")
-            try:  # events are kept longer than jobs (EVENTS_KEEP_DAYS, default 14)
-                from app.ingest.events import delete_old_events
+            refresh_targets(None, log)
+        except Exception as exc:
+            log(f"[targets] not refreshed: {exc}")
+        try:  # admin bell: Eligible jobs, opportunities, targets hiring, problems, storage (app/notify.py)
+            from app.notify import after_fetch as notify_after_fetch
 
-                delete_old_events(db, settings.events_keep_days, log=log)
-            except Exception as exc:
-                db.rollback()
-                log(f"[events] cleanup failed: {exc}")
-            try:  # keep the target companies' job counts current
-                from app.targets.match import refresh_targets
-
-                refresh_targets(db, log)
-            except Exception as exc:
-                db.rollback()
-                log(f"[targets] not refreshed: {exc}")
+            notify_after_fetch(started, targets_before, log)
+        except Exception as exc:
+            log(f"[notify] not run: {exc}")
         return results
     finally:
         _sync_lock.release()
@@ -719,22 +628,10 @@ def mark_interrupted_runs(log=print) -> int:
     on another machine (the Mac while the server restarts). Called at backend start and every hour.
     """
     try:
-        with SessionLocal() as db:
-            now = datetime.now(timezone.utc)
-            old = now - STUCK_AFTER
-            runs = db.scalars(select(SyncRun).where(SyncRun.status == "running", SyncRun.started_at < old)).all()
-            for run in runs:
-                run.status, run.finished_at = "failed", now
-                run.error = "interrupted (backend restarted)"
-            busy = set(db.scalars(select(SyncRun.source).where(SyncRun.status == "running",
-                                                               SyncRun.started_at >= old)).all())
-            for src in db.scalars(select(Source).where(Source.status == "running")).all():
-                if src.name not in busy:
-                    src.status, src.last_error = "failed", "interrupted (backend restarted)"
-            db.commit()
-            if runs:
-                log(f"[runs] {len(runs)} fetch run(s) stuck in 'running' for 3+ hours marked as interrupted")
-            return len(runs)
+        n = radar.mark_interrupted(STUCK_AFTER, datetime.now(timezone.utc))
+        if n:
+            log(f"[runs] {n} fetch run(s) stuck in 'running' for 3+ hours marked as interrupted")
+        return n
     except Exception as exc:  # never block the backend start
         log(f"[startup] could not check old runs: {exc}")
         return 0

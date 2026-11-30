@@ -4,12 +4,14 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 
 import { ApiError, fetchMe, logout, SIGNED_OUT_EVENT, type User } from "./api";
 
+import NotificationBell from "./components/NotificationBell";
 import Sidebar from "./components/Sidebar";
 import Dashboard from "./pages/Dashboard";
 import JobDetailPage from "./pages/JobDetail";
 import Jobs from "./pages/Jobs";
 import LoginPage from "./pages/Login";
 import AdminUsers from "./pages/AdminUsers";
+import IntelReports from "./pages/IntelReports";
 import ResetPasswordPage from "./pages/ResetPassword";
 import Sources from "./pages/Sources";
 import Targets from "./pages/Targets";
@@ -75,6 +77,12 @@ export default function App() {
       <Sidebar user={me.data} onSignOut={signOut} />
       <main className="flex-[999_1_560px] min-w-0 box-border px-10 pt-8 pb-12">
         <div className={`${wide ? "max-w-[1440px]" : "max-w-[1040px]"} mx-auto flex flex-col gap-6`}>
+          {me.data.is_admin ? (
+            // admins only: notification bell at the top right of every page
+            <div className="flex justify-end -mt-4 -mb-4">
+              <NotificationBell />
+            </div>
+          ) : null}
           <Routes>
             <Route path="/" element={<Dashboard user={me.data} />} />
             <Route path="/jobs" element={<Jobs />} />
@@ -85,6 +93,7 @@ export default function App() {
               path="/admin/users"
               element={me.data.is_admin ? <AdminUsers me={me.data} /> : <AdminOnly />}
             />
+            <Route path="/admin/intel-reports" element={me.data.is_admin ? <IntelReports /> : <AdminOnly />} />
             <Route path="*" element={<p className="text-muted">Page not found.</p>} />
           </Routes>
         </div>

@@ -8,7 +8,7 @@ Job lifecycle as seen by Agent 2 (job_intel.lifecycle_state), with a short histo
     active       classified, and Agent 1 has seen the job again since then (jobs.last_seen_at is newer)
 
 expired / archived are left out on purpose: jobs are deleted by the cleanup after a few days and the job_intel row
-goes with them (FK ON DELETE CASCADE). They can be added if Agent 1 starts writing job.expired or retention grows.
+goes with them (the cleanup deletes it with the job, app/mongo/radar.py). They can be added if Agent 1 starts writing job.expired or retention grows.
 
 All pure transitions are in next_state(); the database helpers only apply them.
 """
@@ -57,49 +57,64 @@ def last_time(data: dict, state: str) -> datetime | None:
     return None
 
 
-# ---------------------------------------------------------------- database helpers
+# ---------------------------------------------------------------- database helpers (MongoDB job_intel)
+
+def _aware(dt: datetime | None) -> datetime | None:
+    return dt.replace(tzinfo=timezone.utc) if dt is not None and dt.tzinfo is None else dt
+
+
+def _apply(recs: list, state: str, reason: str, now: datetime) -> int:
+    """Set state + history on these job_intel records and save them (only the changed fields)."""
+    from pymongo import UpdateOne
+
+    from app.mongo import codec
+    from app.mongo.client import main_db
+
+    ops = []
+    for rec in recs:
+        data = record(rec.data, state, reason, now)
+        ops.append(UpdateOne({"_id": rec.job_id}, {"$set": {"lifecycle_state": state, "data_z": codec.pack_json(data)}}))
+    col = main_db()["job_intel"]
+    for i in range(0, len(ops), 1000):
+        col.bulk_write(ops[i:i + 1000], ordered=False)
+    return len(ops)
+
 
 def mark_classified(db, job_ids: list[int], reason: str = "agent03") -> int:
     """For Agent 03: set these jobs to classified. Returns how many rows changed."""
-    from sqlalchemy import select
+    from app.mongo import jobsread
 
-    from app.intel.store import JobIntel
-
-    n = 0
     now = datetime.now(timezone.utc)
-    for rec in db.scalars(select(JobIntel).where(JobIntel.job_id.in_(job_ids))):
-        new = next_state(rec.lifecycle_state, "classified")
-        if new is None:
-            continue
-        rec.lifecycle_state = new
-        rec.data = record(rec.data, new, reason, now)
-        n += 1
-    db.commit()
-    return n
+    recs = [r for r in jobsread.intel_by_ids(sorted(set(job_ids))).values()
+            if next_state(r.lifecycle_state, "classified") is not None]
+    return _apply(recs, "classified", reason, now)
 
 
 def refresh_active(db, job_ids: list[int] | None = None, log=print) -> int:
     """classified -> active when Agent 1 has seen the job again after the classification (jobs.last_seen_at).
     job_ids: only these jobs (process_ids); None = every classified job."""
-    from sqlalchemy import select
+    from app.mongo.client import main_db
+    from app.mongo.web import intel_doc
 
-    from app.intel.store import JobIntel
-    from app.models import Job
-
-    n = 0
-    now = datetime.now(timezone.utc)
-    q = (select(JobIntel, Job.last_seen_at).join(Job, Job.id == JobIntel.job_id)
-         .where(JobIntel.lifecycle_state == "classified"))
+    mdb = main_db()
+    flt: dict = {"lifecycle_state": "classified"}
     if job_ids is not None:
-        q = q.where(JobIntel.job_id.in_(job_ids))
-    rows = db.execute(q).all()
-    for rec, last_seen in rows:
-        since = last_time(rec.data, "classified")
+        flt["_id"] = {"$in": list(job_ids)}
+    recs = [intel_doc(d) for d in mdb["job_intel"].find(flt)]
+    if not recs:
+        return 0
+    ids = [r.job_id for r in recs]
+    seen = {}
+    for i in range(0, len(ids), 1000):
+        seen.update({d["_id"]: d.get("last_seen_at") for d in mdb["jobs"].find({"_id": {"$in": ids[i:i + 1000]}},
+                                                                                {"last_seen_at": 1})})
+    now = datetime.now(timezone.utc)
+    move = []
+    for rec in recs:
+        since, last_seen = last_time(rec.data, "classified"), _aware(seen.get(rec.job_id))
         if since is not None and last_seen is not None and last_seen > since:
-            rec.lifecycle_state = "active"
-            rec.data = record(rec.data, "active", "seen again by Agent 1", now)
-            n += 1
+            move.append(rec)
+    n = _apply(move, "active", "seen again by Agent 1", now)
     if n:
-        db.commit()
         log(f"[intel] lifecycle: {n} classified -> active")
     return n
