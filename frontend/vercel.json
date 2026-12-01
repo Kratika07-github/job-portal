@@ -1,7 +1,0 @@
-{
-  "rewrites": [
-    { "source": "/v1/:path*", "destination": "https://job-portal-xr3d.onrender.com/v1/:path*" },
-    { "source": "/health", "destination": "https://job-portal-xr3d.onrender.com/health" },
-    { "source": "/(.*)", "destination": "/index.html" }
-  ]
-}
