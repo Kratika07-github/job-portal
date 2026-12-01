@@ -77,6 +77,58 @@ def intel_job_ids(tech: bool, role_family, work_model, engagement, seniority) ->
     return [d["_id"] for d in _main()["job_intel"].find(cond, {"_id": 1})]
 
 
+# ---------------------------------------------------------------- Agent 3 (eligibility)
+
+ELIGIBILITY_LABELS = ("Eligible", "Likely", "Review", "Unconfirmed", "Location limited", "Restricted")
+CHECKS = ("geography", "engagement", "legal")
+
+
+def eligibility_job_ids(eligibility) -> list[int] | None:
+    """Job ids with one of these Agent 3 labels (None when the filter is off)."""
+    wanted = [w for w in split(eligibility) if w in ELIGIBILITY_LABELS]
+    if not wanted:
+        return None
+    return [d["_id"] for d in _main()["job_assessments"].find({"classification": {"$in": wanted}}, {"_id": 1})]
+
+
+def page_eligibility(ids: list[int]) -> dict[int, str]:
+    """job id -> Agent 3 label for the jobs of one page."""
+    if not ids:
+        return {}
+    return {d["_id"]: d.get("classification") for d in
+            _main()["job_assessments"].find({"_id": {"$in": ids}}, {"classification": 1})}
+
+
+def eligibility_facets() -> list[dict]:
+    """Agent 3 labels with counts, in sales order (labels with no job left out)."""
+    counts = dict(_counts(_main()["job_assessments"], "classification"))
+    return [{"name": n, "count": counts[n]} for n in ELIGIBILITY_LABELS if counts.get(n)]
+
+
+def eligibility_detail(job_id: int) -> dict | None:
+    """Agent 3's stored result for one job, shaped for the job page (None while the job is not assessed)."""
+    doc = _main()["job_assessments"].find_one({"_id": job_id})
+    if doc is None:
+        return None
+    data = (codec.unpack_json(doc["data_z"]) if doc.get("data_z") is not None else doc.get("data")) or {}
+    dims = data.get("dimensions") or {}
+    checks = []
+    for name in CHECKS:
+        d = dims.get(name) or {}
+        found = (d.get("no") or []) + (d.get("review") or []) + (d.get("yes") or []) + (d.get("evidence") or [])
+        lines = list(dict.fromkeys(str(x) for x in found if x))  # older (3.1) results keep their lines in "evidence"
+        checks.append({"name": name, "status": d.get("status"), "lines": lines[:6],
+                       "notes": [str(x) for x in (d.get("notes") or []) if x][:6]})
+    notes = [str(x) for name in ("delivery", "commercial") for x in ((dims.get(name) or {}).get("notes") or []) if x]
+    return {"label": doc.get("classification") or data.get("classification"),
+            "india_based": bool(doc.get("india_based", data.get("india_based"))),
+            "reasons": [str(x) for x in (data.get("reasons") or [])][:8],
+            "question": doc.get("next_question", data.get("next_question")),
+            "checks": checks, "notes": notes[:8],
+            "version": doc.get("assess_version") or data.get("assess_version"),
+            "assessed_at": doc.get("assessed_at")}
+
+
 def older_postings() -> list[int]:
     """Job ids that are NOT the newest posting of their opening (Agent 2 cluster_key): hidden by "unique"."""
     rows = _main()["job_intel"].aggregate([
@@ -124,7 +176,7 @@ def vendor_companies(max_age: float = VENDOR_CACHE_SECONDS) -> tuple[set[str], l
 def job_filter(*, q=None, source=None, location=None, country=None, has_salary=False, job_type=None,
                posted_within_days=None, remote=False, apply_email=False, vendor_names=None,
                tech=False, role_family=None, work_model=None, engagement=None, seniority=None,
-               unique=False) -> dict:
+               unique=False, eligibility=None) -> dict:
     """The MongoDB filter for the Jobs page (same meaning as the Postgres conditions)."""
     parts: list[dict] = []
     if q and q.strip():
@@ -153,6 +205,9 @@ def job_filter(*, q=None, source=None, location=None, country=None, has_salary=F
     if posted_within_days:
         parts.append({"posted_at": {"$gte": datetime.now(timezone.utc) - timedelta(days=posted_within_days)}})
     ids = intel_job_ids(tech, role_family, work_model, engagement, seniority)
+    if ids is not None:
+        parts.append({"_id": {"$in": ids}})
+    ids = eligibility_job_ids(eligibility)
     if ids is not None:
         parts.append({"_id": {"$in": ids}})
     if unique:
@@ -208,7 +263,7 @@ def intel_facets() -> dict:
 
     return {"role_family": counts("role_family", {"is_tech": True}), "work_model": counts("work_model"),
             "engagement": counts("engagement"), "seniority": counts("seniority"),
-            "tech": col.count_documents({"is_tech": True})}
+            "tech": col.count_documents({"is_tech": True}), "eligibility": eligibility_facets()}
 
 
 def countries() -> list[tuple]:

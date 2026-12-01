@@ -3,10 +3,11 @@ import { Link, useSearchParams } from "react-router-dom";
 import { keepPreviousData, useQuery } from "@tanstack/react-query";
 
 import { fetchIntelFacets, fetchJobCountries, fetchJobs, fetchJobTypes } from "../api";
+import { EligibilityBadge } from "../components/Eligibility";
 import JobPanel from "../components/JobPanel";
 import { ErrorBox, PageHeader } from "../components/ui";
 import {
-  ENGAGEMENT_LABELS, formatSalary, JOB_TYPE_LABELS, label, locationText, ROLE_FAMILY_LABELS, SENIORITY_LABELS, timeAgo,
+  ELIGIBILITY_FILTER_LABELS, ENGAGEMENT_LABELS, formatSalary, JOB_TYPE_LABELS, label, locationText, ROLE_FAMILY_LABELS, SENIORITY_LABELS, timeAgo,
   WORKPLACE_LABELS,
 } from "../lib/format";
 
@@ -195,6 +196,8 @@ export default function Jobs() {
   const eng = params.get("eng") ?? "";
   const level = params.get("level") ?? "";
   const unique = params.get("unique") === "1";
+  // Agent 3: India eligibility label(s), comma-separated
+  const elig = params.get("elig") ?? "";
   const selected = Number(params.get("job") ?? "") || null;
   const page = Math.max(1, Number(params.get("page") ?? "1") || 1);
   const wide = useWide();
@@ -226,13 +229,13 @@ export default function Jobs() {
   }, [qInput, locInput]);
 
   const jobs = useQuery({
-    queryKey: ["jobs", { q, source, location, country, hasSalary, posted, types, remote, applyEmail, vendor, tech, role, wm, eng, level, unique, page }],
+    queryKey: ["jobs", { q, source, location, country, hasSalary, posted, types, remote, applyEmail, vendor, tech, role, wm, eng, level, unique, elig, page }],
     queryFn: () =>
       fetchJobs({
         q, source, location, country, hasSalary, page, pageSize: PAGE_SIZE,
         jobTypes: types, postedDays: posted ? Number(posted) : undefined, remote, applyEmail, vendor,
         tech, roleFamilies: role ? [role] : [], workModels: wm ? [wm] : [], engagements: eng ? [eng] : [],
-        seniorities: level ? [level] : [], unique,
+        seniorities: level ? [level] : [], unique, eligibility: elig,
       }),
     placeholderData: keepPreviousData,
   });
@@ -240,7 +243,10 @@ export default function Jobs() {
   const typeCounts = useQuery({ queryKey: ["job-types"], queryFn: fetchJobTypes, staleTime: 5 * 60_000 });
   const typeCount = (t: string) => typeCounts.data?.find((c) => c.name === t)?.count;
   const facets = useQuery({ queryKey: ["intel-facets"], queryFn: fetchIntelFacets, staleTime: 10 * 60_000, retry: false });
-  const intelOn = Boolean(tech || role || wm || eng || level || unique);
+  const intelOn = Boolean(tech || role || wm || eng || level || unique || elig);
+  const eligFacets = facets.data?.eligibility ?? [];
+  const salesCount = eligFacets.filter((o) => o.name === "Eligible" || o.name === "Likely").reduce((n, o) => n + o.count, 0);
+  const eligOptions = eligFacets.length ? [{ name: "Eligible,Likely", count: salesCount }, ...eligFacets] : [];
 
   const toggleType = (t: string) => {
     const next = types.includes(t) ? types.filter((x) => x !== t) : [...types, t];
@@ -362,6 +368,12 @@ export default function Jobs() {
             >
               Tech only
             </button>
+            {eligOptions.length ? (
+              <IntelSelect
+                id="f-elig" name="India eligibility" value={elig} onChange={(v) => update({ elig: v })}
+                options={eligOptions} labels={ELIGIBILITY_FILTER_LABELS} all="Any"
+              />
+            ) : null}
             <IntelSelect
               id="f-role" name="Role" value={role} onChange={(v) => update({ role: v })}
               options={facets.data.role_family} labels={ROLE_FAMILY_LABELS} all="All roles"
@@ -390,7 +402,7 @@ export default function Jobs() {
             {intelOn ? (
               <button
                 type="button"
-                onClick={() => update({ tech: "", role: "", wm: "", eng: "", level: "", unique: "" })}
+                onClick={() => update({ tech: "", role: "", wm: "", eng: "", level: "", unique: "", elig: "" })}
                 className="min-h-11 text-sm font-semibold text-brand bg-transparent border-0 cursor-pointer"
               >
                 Clear
@@ -472,6 +484,7 @@ export default function Jobs() {
                       {locationText(job.location_raw, job.countries_allowed)} · {timeAgo(job.posted_at)}
                     </span>
                     <span className="flex flex-wrap gap-1.5 mt-2.5">
+                      <EligibilityBadge label={job.eligibility} />
                       {job.job_type ? <span className="px-2 py-0.5 rounded-md bg-[#F2F4F7] text-xs font-medium text-body">{JOB_TYPE_LABELS[job.job_type]}</span> : null}
                       {job.workplace_type ? <span className="px-2 py-0.5 rounded-md bg-[#F2F4F7] text-xs font-medium text-body">{WORKPLACE_LABELS[job.workplace_type]}</span> : null}
                       {salary !== "—" ? <span className="px-2 py-0.5 rounded-md bg-[#E7F6EC] text-xs font-medium text-[#11692F]">{salary}</span> : null}

@@ -5,6 +5,7 @@ import { fetchJob } from "../api";
 import ApplyEmailButton from "./ApplyEmails";
 import ContactVendorButton from "./ContactVendor";
 import Description from "./Description";
+import EligibilityBlock from "./Eligibility";
 import JobInsights from "./JobInsights";
 import { Chip, ErrorBox, Loading } from "./ui";
 import { formatSalaryLong, JOB_TYPE_LABELS, timeAgo, WORKPLACE_LABELS } from "../lib/format";
@@ -75,6 +76,8 @@ export default function JobPanel({ id }: { id: number }) {
           {salary ? <Chip>{salary}</Chip> : null}
         </div>
       </header>
+
+      <EligibilityBlock e={j.eligibility_detail} />
 
       <JobInsights insights={j.insights} hasSalary={Boolean(j.salary_min || j.salary_max)} />
 

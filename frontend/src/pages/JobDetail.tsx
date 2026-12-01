@@ -5,6 +5,7 @@ import { fetchJob } from "../api";
 import ApplyEmailButton from "../components/ApplyEmails";
 import ContactVendorButton from "../components/ContactVendor";
 import Description from "../components/Description";
+import EligibilityBlock from "../components/Eligibility";
 import JobInsights from "../components/JobInsights";
 import { Card, Chip, ErrorBox, Loading, SectionTitle } from "../components/ui";
 import { formatDate, formatDateTime, formatSalaryLong, JOB_TYPE_LABELS } from "../lib/format";
@@ -65,6 +66,8 @@ export default function JobDetailPage() {
             </div>
           </header>
 
+          <EligibilityBlock e={j.eligibility_detail} />
+
           <JobInsights insights={j.insights} hasSalary={Boolean(j.salary_min || j.salary_max)} />
 
           <div className="flex flex-wrap gap-5 items-start">
@@ -93,12 +96,12 @@ export default function JobDetailPage() {
                 </dl>
               </Card>
 
-              <section aria-labelledby="eligibility" className="bg-white border border-dashed border-[#D0D5DD] rounded-xl p-6 flex flex-col gap-2">
-                <h2 id="eligibility" className="m-0 font-display text-base font-semibold">India eligibility</h2>
-                <p className="m-0 text-sm leading-normal text-muted">
-                  Not checked yet. Added later by Agent 3 (Eligible / Restricted / Unknown, with the evidence line from the job).
-                </p>
-              </section>
+              {j.eligibility_detail ? null : (
+                <section aria-labelledby="eligibility" className="bg-white border border-dashed border-[#D0D5DD] rounded-xl p-6 flex flex-col gap-2">
+                  <h2 id="eligibility" className="m-0 font-display text-base font-semibold">India eligibility</h2>
+                  <p className="m-0 text-sm leading-normal text-muted">Not checked yet. New jobs are checked after each fetch.</p>
+                </section>
+              )}
             </aside>
           </div>
         </>

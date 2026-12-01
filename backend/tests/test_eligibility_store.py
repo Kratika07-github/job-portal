@@ -94,6 +94,24 @@ class Store(MongoTestCase):
     def saved(self, job_id=1):
         return self.c1["job_assessments"].find_one({"_id": job_id})
 
+    def test_compare_reads_only_and_writes_examples(self):
+        import csv
+        import os
+        import tempfile
+        from unittest import mock
+
+        from app.eligibility import cli
+
+        self.c1["job_assessments"].insert_one({"_id": 1, "job_id": 1, "classification": "Restricted"})  # an old label
+        with tempfile.TemporaryDirectory() as tmp:
+            out = os.path.join(tmp, "compare.csv")
+            with mock.patch("builtins.print"):
+                self.assertEqual(cli.main(["compare", "--all", "--out", out]), 0)
+            with open(out, encoding="utf-8-sig") as f:
+                rows = list(csv.DictReader(f))
+        self.assertEqual([(r["job_id"], r["old"], r["new"]) for r in rows], [("1", "Restricted", "Eligible")])
+        self.assertEqual(self.saved()["classification"], "Restricted")  # nothing written
+
     def test_store_skip_change_and_lifecycle(self):
         from app.eligibility.store import assess_ids, assessment_data, stats
         from app.mongo.web import intel_doc

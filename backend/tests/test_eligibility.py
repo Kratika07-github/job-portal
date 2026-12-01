@@ -49,8 +49,10 @@ class Classification(unittest.TestCase):
         self.check(run("Hybrid, 3 days a week in office. Contract."), "Restricted", geography="confirmed_no")
 
     def test_api_workplace_onsite(self):
-        r = run("Contract, C2C ok.", workplace_type="onsite")
-        self.assertEqual(r["dimensions"]["geography"]["status"], "confirmed_no")
+        r = run("Contract, C2C ok.", workplace_type="onsite")  # 3.2: only the ATS field says onsite = soft no
+        self.check(r, "Location limited", geography="unknown")
+        self.assertIn("onsite", r["dimensions"]["geography"]["soft_no"][0])
+        self.assertIn("would a team working from India be considered", r["next_question"])
 
     def test_work_authorization(self):
         self.check(run("Remote. You must be authorized to work in the US."), "Restricted", geography="confirmed_no")
@@ -59,8 +61,8 @@ class Classification(unittest.TestCase):
         self.check(run("Remote contract. Locals only."), "Restricted", geography="confirmed_no")
 
     def test_api_country_list_us(self):
-        r = run("Remote contract, C2C ok.", countries_allowed="USA Only")
-        self.assertEqual(r["dimensions"]["geography"]["status"], "confirmed_no")
+        r = run("Remote contract, C2C ok.", countries_allowed="USA Only")  # "Only" is written in the field itself
+        self.check(r, "Restricted", geography="confirmed_no")
 
     def test_api_country_list_worldwide(self):
         r = run("Remote contract, C2C ok.", countries_allowed="Worldwide")
@@ -84,7 +86,7 @@ class Classification(unittest.TestCase):
         g = r["dimensions"]["geography"]
         self.assertEqual(g["status"], "unknown")
         self.assertTrue(any("countries allowed" in n for n in g["notes"]))
-        self.assertEqual(r["classification"], "Unconfirmed")
+        self.assertEqual(r["classification"], "Likely")  # 3.2: remote + contract / C2C, countries not stated
 
     def test_no_sponsorship_alone_is_note(self):
         r = run("Remote anywhere. Contractors welcome. We do not offer visa sponsorship.")
@@ -97,11 +99,10 @@ class Classification(unittest.TestCase):
         self.check(r, "Eligible", geography="confirmed_yes")
         self.assertTrue(r["india_based"])
 
-    def test_india_onsite_permanent_asks_direct_hire(self):
+    def test_india_onsite_permanent_is_eligible(self):  # 3.2 (Kratika, 30 Nov): India jobs are Ziventra's to fill
         r = run("Full time.", location_raw="Bengaluru, Karnataka", workplace_type="onsite", job_type="full_time")
-        self.check(r, "Unconfirmed", geography="confirmed_yes")
-        self.assertIn("permanent / direct hire", r["reasons"][0])
-        self.assertIn("direct-hire", r["next_question"])
+        self.check(r, "Eligible", geography="confirmed_yes")
+        self.assertIn("located in India; engagement permanent", r["reasons"][0])
 
     def test_india_country_field(self):
         r = run("On-site. Contract.", country="India")
@@ -120,7 +121,7 @@ class Classification(unittest.TestCase):
 
     def test_remote_us_country_list_is_no(self):
         r = run("Contract, C2C ok.", countries_allowed="United States", workplace_type="remote")
-        self.assertEqual(r["dimensions"]["geography"]["status"], "confirmed_no")
+        self.check(r, "Location limited", geography="unknown")  # 3.2: the source field alone is a soft no
 
     # --- 26 Nov real cases (Reddit 352196, Airwallex 351631, Verkada 353012)
     def test_anywhere_limited_to_company_countries(self):
@@ -138,11 +139,11 @@ class Classification(unittest.TestCase):
                                 "independent contractor role, as applicable. We will not sell your personal information"}}
         r = assess({"title": "Dev", "description": ""}, intel=intel)
         self.assertEqual(r["dimensions"]["engagement"]["status"], "unknown")
-        self.assertEqual(r["classification"], "Unconfirmed")
+        self.assertEqual(r["classification"], "Likely")  # 3.2: open to India, engagement not stated
 
     def test_asia_in_company_blurb_is_not_india(self):
         r = run("Our financial infrastructure spans North America, Europe and Asia-Pacific. Full time.", workplace_type="onsite")
-        self.check(r, "Restricted", geography="confirmed_no")
+        self.check(r, "Location limited", geography="unknown")  # Asia-Pacific is not India; onsite only from the field
 
     def test_asia_timezone_is_not_india(self):
         r = run("Collaborate across teams in the US (PST) and SE Asia time zones. On-site press checks. "
@@ -256,3 +257,66 @@ class Classification(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class Rules32Draft(unittest.TestCase):
+    """3.2-draft (30 Nov, Kratika): reject only on a written restriction; soft no = "Location limited"; "Likely"."""
+
+    check = Classification.check
+
+    def label(self, description, **job):
+        return run(description, **job)["classification"]
+
+    def test_written_restrictions_still_restricted(self):
+        for text in ["Remote. You must be a US citizen. Contract.", "Remote. W2 only.", "Contract. No C2C.",
+                     "Remote. Must be authorized to work in the US.", "This role is on-site in our Austin office. Contract.",
+                     "Internship program for students."]:
+            self.assertEqual(self.label(text), "Restricted", text)
+
+    def test_field_only_is_location_limited(self):
+        self.assertEqual(self.label("Contract, C2C ok.", workplace_type="onsite"), "Location limited")
+        self.assertEqual(self.label("Contract.", workplace_type="hybrid"), "Location limited")
+        self.assertEqual(self.label("Contract, C2C ok.", countries_allowed="Germany", workplace_type="remote"),
+                         "Location limited")
+
+    def test_anywhere_text_vs_listing_is_review(self):
+        # "work from anywhere" is often a perk: with a listing that points elsewhere, sales checks (Review)
+        r = run("Remote, open to candidates anywhere in the world. Contract, C2C ok.",
+                countries_allowed="United States", workplace_type="remote")
+        self.check(r, "Review", geography="conflicting_evidence")
+        r = run("Work from anywhere for 4 weeks a year. Contract.", workplace_type="onsite", location_raw="Limassol, Cyprus")
+        self.assertEqual(r["classification"], "Review")
+
+    def test_only_in_the_location_field_is_written(self):
+        r = run("Remote. Contract, C2C ok.", location_raw="US Only", workplace_type="remote")
+        self.check(r, "Restricted", geography="confirmed_no")
+
+    def test_listing_outside_india_with_hipaa_is_location_limited(self):
+        r = run("Remote contract. Comply with HIPAA regulations.", countries_allowed="United States", workplace_type="remote")
+        self.assertEqual(r["classification"], "Location limited")
+        self.assertTrue(any("hipaa" in x for x in r["reasons"]))
+
+    def test_india_located_is_eligible_without_engagement(self):
+        for desc in ("Senior Software Engineer. Great team.", "Full-time permanent role. Java."):
+            r = run(desc, location_raw="Chennai, India", countries_allowed="India")
+            self.assertEqual(r["classification"], "Eligible", desc)
+            self.assertIn("located in India", r["reasons"][0])
+        self.assertEqual(run("Internship in Pune.", location_raw="Pune, India")["classification"], "Restricted")
+        self.assertEqual(run("No agencies please.", location_raw="Pune, India")["classification"], "Restricted")
+
+    def test_likely(self):
+        self.assertEqual(self.label("Fully remote. 6 month contract."), "Likely")
+        self.assertEqual(self.label("Remote, open to candidates in India. Great team."), "Likely")
+        self.assertEqual(self.label("Remote, open to candidates in India. Full-time permanent role."), "Unconfirmed")
+        self.assertEqual(self.label("Fully remote. Great team."), "Unconfirmed")  # neither side confirmed
+
+    def test_india_jobs_unchanged(self):
+        self.assertEqual(self.label("Hybrid role in our Pune office. Contract.", countries_allowed="India",
+                                    workplace_type="hybrid"), "Eligible")
+
+    def test_labels_and_version(self):
+        from app.eligibility.assess import ASSESS_VERSION, LABELS
+
+        self.assertEqual(ASSESS_VERSION, "3.2-draft")
+        self.assertEqual(LABELS[0], "Eligible")
+        self.assertIn("Location limited", LABELS)

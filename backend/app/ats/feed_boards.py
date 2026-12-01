@@ -8,10 +8,13 @@ job_id(job), posted(job) and a normaliser. No database code here.
 
 from __future__ import annotations
 
+import threading
 import time
 from datetime import datetime, timedelta, timezone
 
 import requests
+
+LISTED = threading.local()  # LISTED.ids: every job id of the last feed read in this thread (job index, closings)
 
 TIMEOUT = (10, 45)
 MAX_WAIT_SECONDS = 30
@@ -64,6 +67,7 @@ def keep_recent(jobs: list[dict], job_id, posted, max_age_days: int | None, know
     by day, so a job dated yesterday is never lost to the clock time.
     """
     cutoff = datetime.now(timezone.utc) - timedelta(days=max_age_days) if max_age_days else None
+    LISTED.ids = {str(i) for i in (job_id(j) for j in jobs if isinstance(j, dict)) if i}
     new: list[dict] = []
     seen: list[str] = []
     for job in jobs:

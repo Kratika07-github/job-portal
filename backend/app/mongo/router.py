@@ -17,7 +17,7 @@ CHECK_EVERY_SECONDS = 600
 
 # Fixed home in the LAST cluster (cluster 2 when it exists): big, read by id only (30 Nov decision).
 # job_texts = one compressed description per live job; cleanup deletes it with the job, so it does not grow.
-SIDE = {"job_texts"}
+SIDE = {"job_texts", "job_index"}  # job_index: open / closed dates per job, updated in place (app/ingest/job_index.py)
 
 _cache = {"at": 0.0, "active": None}
 

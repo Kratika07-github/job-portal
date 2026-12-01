@@ -11,7 +11,10 @@ Every source has its own interval in hours (SCHEDULE in backend/.env), by defaul
 Once a minute the scheduler checks which sources are due (last run started at least their interval
 ago, from sync_runs in MongoDB, so a restart or a sleeping Mac catches up at once) and fetches them together in
 one run. Only one fetch runs at a time: if the Fetch button (or another run) is busy, it waits.
-After every run the usual cleanup (JOBS_KEEP_DAYS) and target refresh happen.
+After every run the usual cleanup (JOBS_KEEP_DAYS) and target refresh happen. A source can have a time limit per run
+(FETCH_MAX_MINUTES, default smartrecruiters=20): the boards left go first next run. If no run has finished its
+after-steps (K1, Agent 4 daily, cleanup + S3 archive ...) for MAINTENANCE_AFTER_MINUTES (default 120: a very long
+fetch, or restarts), a second thread runs them on its own.
 A source whose last 3 runs failed waits twice its interval before the next try.
 
   SCHEDULER_ENABLED=false                    # switch off (Fetch button only)
@@ -37,6 +40,7 @@ DEFAULT_SCHEDULE = (
 )
 CHECK_SECONDS = 60
 STUCK_CHECK_SECONDS = 3600  # once an hour: mark runs stuck in "running" for 3+ hours as interrupted
+MAINTENANCE_CHECK_SECONDS = 300  # own thread: after-steps when no run finished them for MAINTENANCE_AFTER_MINUTES
 START_DELAY_SECONDS = 60  # let the backend start before the first fetch
 SLACK = timedelta(minutes=5)  # a source started 55+ minutes ago counts as due for a 1-hour interval
 FAILS_FOR_BACKOFF = 3
@@ -146,6 +150,7 @@ class Scheduler:
         self.schedule = schedule
         self._stop = threading.Event()
         self._thread: threading.Thread | None = None
+        self._maintenance: threading.Thread | None = None
 
     @property
     def running(self) -> bool:
@@ -156,6 +161,9 @@ class Scheduler:
             return
         self._thread = threading.Thread(target=self._loop, name="job-scheduler", daemon=True)
         self._thread.start()
+        # own thread: the fetch loop above is busy for the whole run, a long run must not hold up the after-steps
+        self._maintenance = threading.Thread(target=self._maintenance_loop, name="job-maintenance", daemon=True)
+        self._maintenance.start()
         _log(f"[scheduler] on: {', '.join(f'{k} every {v:g}h' for k, v in self.schedule.items())}")
 
     def stop(self) -> None:
@@ -182,6 +190,18 @@ class Scheduler:
 
                 mark_interrupted_runs(log=_log)
             self._stop.wait(CHECK_SECONDS)
+
+
+    def _maintenance_loop(self) -> None:
+        """K1, Agent 4 daily, cleanup + S3 archive ... when no fetch run finished them for MAINTENANCE_AFTER_MINUTES
+        (app/ingest/service.py run_maintenance). Normally they run at the end of every fetch and this does nothing."""
+        while not self._stop.wait(MAINTENANCE_CHECK_SECONDS):
+            try:
+                from app.ingest.service import run_maintenance
+
+                run_maintenance(log=_log)
+            except Exception as exc:  # never let the thread die
+                _log(f"[maintenance] error: {exc.__class__.__name__}: {exc}")
 
 
 _scheduler: Scheduler | None = None

@@ -7,7 +7,7 @@ from fastapi import APIRouter, HTTPException, Query
 from app import jobs_intel
 from app.ingest.apply_email import apply_emails
 from app.mongo import web
-from app.schemas import JobDetail, JobInsights, JobList, JobSummary, JobTags, NameCount
+from app.schemas import JobDetail, JobEligibility, JobInsights, JobList, JobSummary, JobTags, NameCount
 
 router = APIRouter(prefix="/v1/jobs", tags=["jobs"])
 
@@ -42,6 +42,8 @@ def list_jobs(
     engagement: str | None = Query(None, max_length=200, description="Agent 2, comma-separated: contract, contract_to_hire, permanent, ..."),
     seniority: str | None = Query(None, max_length=200, description="Agent 2, comma-separated: junior, mid, senior, lead, ..."),
     unique: bool = Query(False, description="one posting per opening (Agent 2 dedup): the newest one"),
+    eligibility: str | None = Query(None, max_length=200, description="Agent 3, comma-separated: Eligible, Likely, "
+                                                                     "Review, Unconfirmed, Location limited, Restricted"),
     page: int = Query(1, ge=1),
     page_size: int = Query(25, ge=1, le=100),
 ) -> JobList:
@@ -52,11 +54,12 @@ def list_jobs(
                          job_type=job_type, posted_within_days=posted_within_days, remote=remote,
                          apply_email=apply_email, vendor_names=vendor_names if vendor else None, tech=tech,
                          role_family=role_family, work_model=work_model, engagement=engagement,
-                         seniority=seniority, unique=unique)
+                         seniority=seniority, unique=unique, eligibility=eligibility)
     total, rows = web.find_jobs(flt, page, page_size)
 
     vendor_set = set(vendor_names)
     intel = web.page_intel([r.id for r in rows])
+    labels = web.page_eligibility([r.id for r in rows])
     items = []
     for r in rows:
         item = _model(JobSummary, r)
@@ -64,6 +67,7 @@ def list_jobs(
         if r.id in intel:
             rec, dups = intel[r.id]
             item.intel = JobTags(**jobs_intel.tags_from(rec, dups))
+        item.eligibility = labels.get(r.id)
         items.append(item)
     return JobList(items=items, total=total, page=page, page_size=page_size,
                    pages=max(1, math.ceil(total / page_size)))
@@ -71,7 +75,8 @@ def list_jobs(
 
 @router.get("/intel-facets")
 def intel_facets() -> dict:
-    """Agent 2 filter values with counts: role families (tech jobs), work models, engagements, seniority levels."""
+    """Agent 2 filter values with counts: role families (tech jobs), work models, engagements, seniority levels;
+    and Agent 3 labels (eligibility)."""
     return web.intel_facets()
 
 
@@ -97,4 +102,8 @@ def get_job(job_id: int) -> JobDetail:
     out.apply_emails = apply_emails(job.description, job.apply_url)
     if rec is not None:
         out.insights = JobInsights(**jobs_intel.insights_from(rec, dups))
+    detail = web.eligibility_detail(job_id)
+    if detail is not None:
+        out.eligibility = detail["label"]
+        out.eligibility_detail = JobEligibility(**detail)
     return out

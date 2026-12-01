@@ -18,7 +18,10 @@ from datetime import date, datetime, timedelta, timezone
 from app.demand import settings
 from app.intel.dedup import normalize_company
 
-CLASSES = {"Eligible": "eligible", "Unconfirmed": "unconfirmed", "Review": "review", "Restricted": "restricted"}
+CLASSES = {"Eligible": "eligible", "Unconfirmed": "unconfirmed", "Review": "review", "Restricted": "restricted",
+           # Agent 3 3.2-draft labels, counted as before for the F score until Agent 4 is tuned (Varsha):
+           # Likely was Unconfirmed, Location limited was Restricted
+           "Likely": "unconfirmed", "Location limited": "restricted"}
 
 
 @dataclass

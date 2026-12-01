@@ -27,13 +27,15 @@ INDEXES: dict[str, list[tuple[list, bool]]] = {
     "job_intel": [(["cluster_key"], False), (["is_tech"], False), (["role_family"], False), (["req_id"], False),
                   (["work_model"], False), (["engagement"], False), (["seniority"], False),
                   (["rules_version"], False)],
-    "job_assessments": [],
+    "job_assessments": [(["classification"], False)],
     "opening_ledger": [(["cluster_key"], True)],
     "demand_signals": [(["signal_type", "company_key", "role_family", "observed_on"], True)],
     "demand_triggers": [(["company_key", "role_family"], True)],
     "demand_trigger_history": [(["trigger_id"], False)],
     "notifications": [([("at", -1)], False), (["key", "at"], False)],
     "intel_reports": [([("at", -1)], False)],
+    "job_index": [(["source", "board", "status"], False), (["status", "closed_at"], False), (["last_listed_at"], False),
+                  (["is_tech", "first_seen_at"], False)],
 }
 
 
@@ -45,7 +47,7 @@ def ensure_indexes(dbs, log=print) -> int:
     """Create missing indexes on every cluster that holds the collection. Returns how many specs were applied."""
     n = 0
     for name, specs in INDEXES.items():
-        targets = dbs if router.is_history(name) else dbs[:1]
+        targets = dbs if router.is_history(name) else dbs[-1:] if name in router.SIDE else dbs[:1]
         for db in targets:
             for keys, unique in specs:
                 db[name].create_index(_spec(keys), unique=unique)
