@@ -1,7 +1,6 @@
 from functools import lru_cache
 from pathlib import Path
 
-from pydantic import field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 BACKEND_DIR = Path(__file__).resolve().parent.parent
@@ -10,7 +9,12 @@ BACKEND_DIR = Path(__file__).resolve().parent.parent
 class Settings(BaseSettings):
     model_config = SettingsConfigDict(env_file=BACKEND_DIR / ".env", env_file_encoding="utf-8", extra="ignore")
 
-    database_url: str = "postgresql+psycopg://localhost:5432/job_portal"
+    # MongoDB Atlas (Postgres -> Mongo move; app/mongo). Never print these: the password is inside.
+    mongodb_uri_main: str = ""  # cluster 1: live data
+    mongodb_uri_overflow: str = ""  # cluster 2: history once cluster 1 is MONGO_SWITCH_PCT full (optional)
+    mongodb_db: str = "job_portal"
+    mongo_cluster_limit_mb: int = 512  # storage per cluster (Atlas Free = 512)
+    mongo_switch_pct: float = 80.0  # history moves to the next cluster at this % full
     raw_data_dir: str = "../data/raw"
     cors_origins: str = "http://localhost:5173"
 
@@ -30,11 +34,23 @@ class Settings(BaseSettings):
     )
     auto_intel_enabled: bool = True  # after every fetch run: Agent 2 + Agent 3 on new / changed jobs (app/ingest/auto_intel.py)
     auto_intel_max_jobs: int = 5000  # at most N jobs per fetch run (newest first; the rest go next run)
+    auto_intel_refresh_per_run: int = 2000  # also re-process up to N jobs built by older Agent 2 rules (0 = off)
+    intel_reports_enabled: bool = True  # Agent 2 weekly reports for the admin "Intel reports" page (app/intel/weekly.py)
+    intel_reports_at: str = "sun 23:00"  # India time: weekday + HH:MM (runs only while the scheduler is on)
     demand_daily_enabled: bool = True  # Agent 4 once a day after a fetch: ledger, snapshots, triggers (app/ingest/demand_daily.py)
     jobs_keep_days: int = 7  # after every fetch, jobs posted more than N days ago are deleted (0 = keep all)
     jobs_english_only: bool = True  # jobs written in another language are not stored (app/ingest/language.py) ...
     english_only_sources: str = "personio,teamtailor"  # ... for these sources (comma-separated; "*" = every source)
     events_keep_days: int = 14  # job_events (discovered / changed / sync completed) older than N days are deleted
+    # S3 archive of old jobs (app/archive): before the cleanup deletes jobs, they are uploaded to
+    # s3://AWS_S3_BUCKET_NAME/jobs/<posting day>/. JOBS_ARCHIVE=off deletes without archiving (old behaviour).
+    # Never paste the keys in chat or commit them: backend/.env (laptop) or the server's .env only.
+    jobs_archive: str = "s3"  # s3 | off
+    aws_region: str = ""
+    aws_access_key_id: str = ""
+    aws_secret_access_key: str = ""
+    aws_s3_bucket_name: str = ""
+    archive_prefix: str = "jobs"
     ats_etag_max_age_hours: int = 72  # re-download a board in full at least this often, even if unchanged (0 = never skip)
     smartrecruiters_workers: int = 4  # SmartRecruiters companies read at the same time (careers pages: keep it low)
     smartrecruiters_others_hours: int = 12  # non-target SmartRecruiters companies: read every N hours
@@ -60,15 +76,6 @@ class Settings(BaseSettings):
     smtp_password: str = ""  # Gmail: an App Password (Google account -> Security -> App passwords), not the normal one
     smtp_from: str = ""  # sender shown in the email; empty = smtp_user
     reset_link_minutes: int = 30  # how long a reset link works
-
-    @field_validator("database_url")
-    @classmethod
-    def _psycopg_driver(cls, url: str) -> str:
-        """Hosted Postgres (Render, Neon, ...) gives postgres:// or postgresql:// URLs; we use the psycopg driver."""
-        for prefix in ("postgres://", "postgresql://"):
-            if url.startswith(prefix):
-                return "postgresql+psycopg://" + url[len(prefix):]
-        return url
 
     @property
     def cors_origin_list(self) -> list[str]:

@@ -159,12 +159,9 @@ def check(session, career_url: str | None, website: str | None, staffing: bool) 
 
 
 def main() -> int:
-    from sqlalchemy import or_, select
-
     from app.config import get_settings
-    from app.db import SessionLocal
     from app.ingest.connectors import make_session
-    from app.models import TargetCompany
+    from app.mongo import registry
 
     parser = argparse.ArgumentParser(description="Count job links on the careers pages of targets without a board.")
     parser.add_argument("--name", help="only targets whose name contains this text")
@@ -175,17 +172,10 @@ def main() -> int:
     args = parser.parse_args()
     settings = get_settings()
 
-    with SessionLocal() as db:
-        q = select(TargetCompany)
-        if not args.all:
-            q = q.where(TargetCompany.ats_match == "none")
-        if args.name:
-            q = q.where(TargetCompany.name.ilike(f"%{args.name}%"))
-        if args.staffing:
-            q = q.where(or_(TargetCompany.company_type.ilike("%staff%"), TargetCompany.company_type.ilike("%recruit%")))
-        targets = db.scalars(q.order_by(TargetCompany.company_type, TargetCompany.name)).all()
-        work = [(t.name, t.company_type or "", t.career_url, t.website, "staff" in (t.company_type or "").lower(), t.career_ats)
-                for t in targets if (t.career_url or t.website)]
+    targets = registry.find_targets(match=None if args.all else "none", name=args.name, staffing=args.staffing,
+                                    order=("company_type", "name"))
+    work = [(t.name, t.company_type or "", t.career_url, t.website, "staff" in (t.company_type or "").lower(), t.career_ats)
+            for t in targets if (t.career_url or t.website)]
     print(f"Targets to check: {len(work)}  (nothing is saved; report: {args.out})")
 
     local = threading.local()

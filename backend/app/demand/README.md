@@ -4,7 +4,7 @@ Finds companies whose tech hiring is speeding up and puts them in a ranked inves
 Every trigger is a hypothesis, never a confirmed requirement. Design: "Agent 4 (Project Trigger Detective): v1
 design", 27 Nov 2026, with Kratika's decisions of the same day.
 
-v1 uses only data we already have (jobs, Agent 2, Agent 3), rules and Postgres. No news, LLM, CRM or Temporal yet;
+v1 uses only data we already have (jobs, Agent 2, Agent 3), rules and MongoDB (Postgres until 30 Nov 2026). No news, LLM, CRM or Temporal yet;
 in the score P = 0 and R = 0, and F is provisional until Agent 3's business answers.
 
 ## Delivery

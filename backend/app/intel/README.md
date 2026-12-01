@@ -13,9 +13,8 @@ it runs only when the commands below are called.
 | `backend/app/intel/lifecycle.py` | Lifecycle states, transitions and history; `mark_classified()` for Agent 03 |
 | `backend/app/intel/rules.py` | Rule extraction; every value carries `source` (api / rule) and the exact quote |
 | `backend/app/intel/dedup.py` | Vacancy clustering: requisition ID -> normalized title -> fuzzy title (stdlib difflib) |
-| `backend/app/intel/store.py` | `JobIntel` model (table `job_intel`), the batch run, job.changed events, `recluster()` |
+| `backend/app/intel/store.py` | `job_intel` collection (MongoDB; `data` packed as `data_z`), the batch run, job.changed events, `recluster()` |
 | `backend/app/intel/cli.py` | `python -m app.intel.cli ...` |
-| `backend/alembic/versions/0048_job_intel.py` | creates `job_intel` (FK `job_id -> jobs.id ON DELETE CASCADE`) |
 | `backend/tests/test_intel.py` | rules / ontology tests (no database) |
 | `backend/tests/test_intel_dedup.py` | dedup tests (no database) |
 | `backend/app/intel/reports.py` | `gaps`: why fields stay empty (rule miss vs JD silent), on a random sample (read only) |
@@ -25,9 +24,8 @@ it runs only when the commands below are called.
 | `backend/app/routes/intel.py` | read-only API: `GET /v1/intel/stats`, `GET /v1/intel/jobs/{job_id}` (needs 2 lines in `main.py`, see below) |
 
 No new Python packages (standard library + what is already in requirements.txt).
-No existing file changes (except the 2 `main.py` lines for the API, added by the repo owner). Optional, only if you ever use `alembic revision --autogenerate`: add
-`from app.intel import store  # noqa: F401` to `backend/alembic/env.py`, otherwise autogenerate would not see
-`job_intel` and would propose dropping it. Hand-written migrations (as now) do not need this.
+No existing file changes (except the 2 `main.py` lines for the API, added by the repo owner). Since 30 Nov 2026 the data
+is in MongoDB (no migrations): `job_intel` is created on first write, its indexes by `python -m app.mongo.setup`.
 
 ## Commands (inside `backend/`, venv active)
 
@@ -35,7 +33,6 @@ No existing file changes (except the 2 `main.py` lines for the API, added by the
 python -m unittest tests.test_intel tests.test_intel_dedup tests.test_intel_golden -v   # 143 with test_eligibility (update 16), no database
 python -m app.intel.cli sample                     # rules on 3 built-in JDs, no database
 
-# after: alembic upgrade head  (creates job_intel)
 python -m app.intel.cli run --dry-run --limit 200  # read 200 newest jobs, extract, write nothing, print counts
 python -m app.intel.cli run --limit 500            # write job_intel for 500 jobs that have none yet
 python -m app.intel.cli run                        # every job without job_intel + jobs with a newer job.changed event
@@ -50,7 +47,7 @@ python -m app.intel.cli ontology-export --out ontology_review.csv   # skills + c
 ```
 
 Speed: about 3-25 ms per job on a laptop (skills are pre-filtered by a plain substring check before the regex; dedup
-writes changed cluster keys in bulk, 1,000 per statement). A changed `RULES_VERSION` (now `rules-22`) makes `--refresh`
+writes changed cluster keys in bulk, 1,000 per statement). A changed `RULES_VERSION` (now `rules-23`) makes `--refresh`
 re-run every job.
 
 ## Called from the fetch: `process_ids`
@@ -249,6 +246,18 @@ opening; empty = its own opening), `notes`. An empty gold cell skips that row fo
 The eval prints accuracy per field, precision / recall per restriction key (what Agent 03 relies on) and dedup accuracy
 over every pair of rows of the same company, each marked against the 95% target; `--mismatches` writes every
 disagreement to a CSV for the rule fixes.
+
+## Monthly update (30 Nov, rules-23)
+
+From the first `unknown-skills` and `unparsed-money` reports:
+- Ontology v4: `git` (Git / GitHub / GitLab / Bitbucket / version control), `nosql`, `powershell`, `iac` (Infrastructure
+  as Code, also "infrastructure-as-code" and Pulumi), `rbac`, `sre` (SRE / SLOs / SLIs / error budgets),
+  `cloud_native`. "IaC" was a Terraform synonym; it is its own skill now (adjacent to Terraform, CloudFormation,
+  Ansible), so a JD that says only "IaC" no longer gets Terraform.
+- Rates: "hourly / daily / weekly / monthly / yearly" are units ("$45 USD hourly", "45 USD hourly", "$8,000 monthly");
+  "gross", "pre-tax" or "before tax" may stand between the amount and the unit ("$4,500 gross per month",
+  "$25 - $30 gross per hour"). Perks with the new words stay perks ("$50 monthly stipend", "$100 daily per diem").
+- New `RULES_VERSION`: K1 picks up new / changed jobs; `python -m app.intel.cli run --refresh` rebuilds the rest.
 
 ## Bug fixes (27 Nov, rules-22, update 19)
 

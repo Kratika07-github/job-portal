@@ -23,14 +23,12 @@ import time
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from datetime import datetime, timezone
 
-from sqlalchemy import or_, select
 
 from app.ats.slugs import name_similarity, normalize_name
 from app.ats.smartrecruiters import id_candidates, probe_company
 from app.config import get_settings
-from app.db import SessionLocal
 from app.ingest.connectors import make_session
-from app.models import AtsBoard, Job, TargetCompany
+from app.mongo import registry
 from app.targets.keys import MIN_CONFIRM, compact
 
 LINK = re.compile(r"(?:jobs|careers)\.smartrecruiters\.com/([A-Za-z0-9][A-Za-z0-9_-]{1,80})", re.I)
@@ -38,16 +36,13 @@ NOT_COMPANIES = {"oneclick-ui", "sr-jobs", "api", "company", "jobs", "careers"}
 
 
 def ids_from_jobs(db) -> set[str]:
+    """SmartRecruiters company IDs in stored jobs' description, apply link or job link (MongoDB)."""
     found: set[str] = set()
-    rows = db.execute(
-        select(Job.description, Job.apply_url, Job.job_url).where(or_(
-            Job.description.ilike("%smartrecruiters.com/%"),
-            Job.apply_url.ilike("%smartrecruiters.com/%"),
-            Job.job_url.ilike("%smartrecruiters.com/%"),
-        ))
-    ).all()
-    for row in rows:
-        for text in row:
+    for job, description in registry.job_texts():
+        texts = (description, job.get("apply_url"), job.get("job_url"))
+        if not any("smartrecruiters.com/" in (t or "").lower() for t in texts):
+            continue
+        for text in texts:
             for m in LINK.finditer(text or ""):
                 if m.group(1).lower() not in NOT_COMPANIES:
                     found.add(m.group(1))
@@ -67,107 +62,103 @@ def main() -> int:
         parser.error("choose --from-jobs, --targets, --from-file PATH and/or --add ID ...")
 
     settings = get_settings()
-    with SessionLocal() as db:
-        existing = db.execute(select(AtsBoard.slug, AtsBoard.board_name, AtsBoard.open_jobs)
-                              .where(AtsBoard.provider == "smartrecruiters")).all()
-        known = {s.lower() for s, _, _ in existing}
-        # the same company can answer under several spellings of its ID: register it once
-        companies_seen = {((n or "").lower(), o) for _, n, o in existing if n}
-        # (identifier, target or None, how it was found)
-        tries: list[tuple[str, TargetCompany | None, str]] = []
-        queued: set[str] = set()
+    db = None  # MongoDB
+    existing = [(b.slug, b.board_name, b.open_jobs)
+                for b in registry.boards({"provider": "smartrecruiters"}, ("slug", "board_name", "open_jobs"))]
+    known = {s.lower() for s, _, _ in existing}
+    # the same company can answer under several spellings of its ID: register it once
+    companies_seen = {((n or "").lower(), o) for _, n, o in existing if n}
+    # (identifier, target or None, how it was found)
+    tries: list[tuple[str, object, str]] = []
+    queued: set[str] = set()
 
-        def queue(ident: str, target, via: str) -> None:
-            if ident.lower() in known or ident.lower() in queued:
-                return
-            queued.add(ident.lower())
-            tries.append((ident, target, via))
+    def queue(ident: str, target, via: str) -> None:
+        if ident.lower() in known or ident.lower() in queued:
+            return
+        queued.add(ident.lower())
+        tries.append((ident, target, via))
 
-        for ident in args.add:
-            queue(ident.strip(), None, "manual")
-        if args.from_file:
-            listed = json.loads(Path(args.from_file).read_text(encoding="utf-8"))
-            print(f"Company IDs in {Path(args.from_file).name}: {len(listed)}")
-            for ident in listed:
-                if isinstance(ident, str) and ident.strip():
-                    queue(ident.strip(), None, "common crawl")
-        if args.from_jobs:
-            ids = ids_from_jobs(db)
-            print(f"Company IDs found in stored jobs: {len(ids)}")
-            for ident in sorted(ids):
-                queue(ident, None, "job link")
-        if args.targets:
-            targets = db.scalars(select(TargetCompany).where(
-                TargetCompany.ats_match.notin_(("confirmed", "likely")))).all()
-            for t in targets:
-                for ident in id_candidates(t.name, t.website):
-                    queue(ident, t, "target name")
-            print(f"Targets without a board: {len(targets)}")
-        print(f"IDs to try: {len(tries)}")
-        if args.dry_run:
-            for ident, t, via in tries[:80]:
-                print(f"  {ident:<30} {via:<12} {t.name if t else ''}")
-            return 0
+    for ident in args.add:
+        queue(ident.strip(), None, "manual")
+    if args.from_file:
+        listed = json.loads(Path(args.from_file).read_text(encoding="utf-8"))
+        print(f"Company IDs in {Path(args.from_file).name}: {len(listed)}")
+        for ident in listed:
+            if isinstance(ident, str) and ident.strip():
+                queue(ident.strip(), None, "common crawl")
+    if args.from_jobs:
+        ids = ids_from_jobs(db)
+        print(f"Company IDs found in stored jobs: {len(ids)}")
+        for ident in sorted(ids):
+            queue(ident, None, "job link")
+    if args.targets:
+        targets = registry.targets({"ats_match": {"$nin": ["confirmed", "likely"]}})
+        for t in targets:
+            for ident in id_candidates(t.name, t.website):
+                queue(ident, t, "target name")
+        print(f"Targets without a board: {len(targets)}")
+    print(f"IDs to try: {len(tries)}")
+    if args.dry_run:
+        for ident, t, via in tries[:80]:
+            print(f"  {ident:<30} {via:<12} {t.name if t else ''}")
+        return 0
 
-        local = threading.local()
+    local = threading.local()
 
-        def check(ident: str):
-            if not hasattr(local, "session"):
-                local.session = make_session(settings.user_agent)
-            try:
-                return probe_company(local.session, ident)
-            finally:
-                time.sleep(settings.ats_delay_seconds)
+    def check(ident: str):
+        if not hasattr(local, "session"):
+            local.session = make_session(settings.user_agent)
+        try:
+            return probe_company(local.session, ident)
+        finally:
+            time.sleep(settings.ats_delay_seconds)
 
-        now = datetime.now(timezone.utc)
-        added = errors = 0
-        found_targets: set[int] = set()
-        with ThreadPoolExecutor(max_workers=max(1, args.workers)) as pool:
-            futures = {pool.submit(check, ident): (ident, t, via) for ident, t, via in tries}
-            for done, future in enumerate(as_completed(futures), start=1):
-                ident, target, via = futures.pop(future)
-                result = future.result()
-                if done % 200 == 0:
-                    print(f"  {done}/{len(tries)} tried, {added} found so far")
-                if result is None:
-                    errors += 1
-                    continue
-                count, api_name = result
-                if count <= 0:
-                    continue
-                if api_name and (api_name.lower(), count) in companies_seen:
-                    continue  # same company under another spelling of the ID
-                if api_name:
-                    companies_seen.add((api_name.lower(), count))
-                if target is not None:
-                    if target.id in found_targets:
-                        continue  # another ID of the same company already matched
-                    confirmed = (bool(api_name) and name_similarity(target.name, api_name) >= 0.85
-                                 and len(compact(normalize_name(target.name))) >= MIN_CONFIRM)  # GTT, TCS: never by name alone
-                    status = "verified" if confirmed else "unverified"
-                    reason = (f"target list: SmartRecruiters company name '{api_name}' "
-                              + ("matches" if confirmed else "differs: check by hand"))
-                    company = target.name
-                    if confirmed:
-                        found_targets.add(target.id)
-                else:
-                    status, reason, company = "verified", f"SmartRecruiters ID from {via}", api_name or ident
-                db.add(AtsBoard(
-                    provider="smartrecruiters", slug=ident, company_name=company, board_name=api_name,
-                    status=status, verify_reason=reason, discovered_via=f"smartrecruiters:{via}",
-                    enabled=(status == "verified"), open_jobs=count, last_checked_at=now,
-                ))
-                known.add(ident.lower())
-                added += 1
-                print(f"  FOUND {ident:<28} {count:>5} open jobs  {api_name or ''}  [{status}]  ({via})")
-                if done % 50 == 0:
-                    db.commit()
-        db.commit()
-        if added:
-            from app.targets.match import refresh_targets
-            refresh_targets(db)
-        print(f"\nRegistered {added} SmartRecruiters companies ({errors} requests failed).")
-        print("Next: python -m app.ingest.cli smartrecruiters")
+    now = datetime.now(timezone.utc)
+    added = errors = 0
+    found_targets: set[int] = set()
+    with ThreadPoolExecutor(max_workers=max(1, args.workers)) as pool:
+        futures = {pool.submit(check, ident): (ident, t, via) for ident, t, via in tries}
+        for done, future in enumerate(as_completed(futures), start=1):
+            ident, target, via = futures.pop(future)
+            result = future.result()
+            if done % 200 == 0:
+                print(f"  {done}/{len(tries)} tried, {added} found so far")
+            if result is None:
+                errors += 1
+                continue
+            count, api_name = result
+            if count <= 0:
+                continue
+            if api_name and (api_name.lower(), count) in companies_seen:
+                continue  # same company under another spelling of the ID
+            if api_name:
+                companies_seen.add((api_name.lower(), count))
+            if target is not None:
+                if target.id in found_targets:
+                    continue  # another ID of the same company already matched
+                confirmed = (bool(api_name) and name_similarity(target.name, api_name) >= 0.85
+                             and len(compact(normalize_name(target.name))) >= MIN_CONFIRM)  # GTT, TCS: never by name alone
+                status = "verified" if confirmed else "unverified"
+                reason = (f"target list: SmartRecruiters company name '{api_name}' "
+                          + ("matches" if confirmed else "differs: check by hand"))
+                company = target.name
+                if confirmed:
+                    found_targets.add(target.id)
+            else:
+                status, reason, company = "verified", f"SmartRecruiters ID from {via}", api_name or ident
+            registry.add_board(
+                provider="smartrecruiters", slug=ident, company_name=company, board_name=api_name,
+                status=status, verify_reason=reason, discovered_via=f"smartrecruiters:{via}",
+                enabled=(status == "verified"), open_jobs=count, last_checked_at=now,
+            )
+            known.add(ident.lower())
+            added += 1
+            print(f"  FOUND {ident:<28} {count:>5} open jobs  {api_name or ''}  [{status}]  ({via})")
+    if added:
+        from app.targets.match import refresh_targets
+        refresh_targets(db)
+    print(f"\nRegistered {added} SmartRecruiters companies ({errors} requests failed).")
+    print("Next: python -m app.ingest.cli smartrecruiters")
     return 0
 
 

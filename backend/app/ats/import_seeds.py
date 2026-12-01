@@ -25,14 +25,12 @@ from collections import Counter
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from datetime import datetime, timezone
 
-from sqlalchemy import select
 
 from app.ats.providers import PROVIDERS, greenhouse_board_name, probe
 from app.ats.seeds import SeedBoard, company_from_slug, interleave, read_seed_dir, slug_key
 from app.config import get_settings
-from app.db import SessionLocal
 from app.ingest.connectors import make_session
-from app.models import AtsBoard
+from app.mongo import registry
 
 
 def _check(board: SeedBoard, user_agent: str, delay: float, local: threading.local):
@@ -62,84 +60,81 @@ def main() -> int:
     if args.provider:
         boards = [b for b in boards if b.provider == args.provider]
 
-    with SessionLocal() as db:
-        known = {slug_key(p, s) for p, s in db.execute(select(AtsBoard.provider, AtsBoard.slug)).all()}
-        todo = [b for b in boards if slug_key(b.provider, b.slug) not in known]
-        todo = interleave(todo)
-        if args.limit > 0:
-            todo = todo[: args.limit]
+    known = {slug_key(p, s) for p, s in registry.board_keys()}
+    todo = [b for b in boards if slug_key(b.provider, b.slug) not in known]
+    todo = interleave(todo)
+    if args.limit > 0:
+        todo = todo[: args.limit]
 
-        by = Counter((b.provider, b.list_name) for b in boards)
-        print(f"\nBoards in seed lists: {len(boards)}")
-        for (provider, list_name), n in sorted(by.items()):
-            print(f"  {provider:<11} {list_name:<8} {n}")
-        print(f"Already in the database: {len(boards) - len([b for b in boards if slug_key(b.provider, b.slug) not in known])}")
-        print(f"To check now: {len(todo)}  ({dict(Counter(b.provider for b in todo))})")
-        if args.dry_run or not todo:
-            return 0
+    by = Counter((b.provider, b.list_name) for b in boards)
+    print(f"\nBoards in seed lists: {len(boards)}")
+    for (provider, list_name), n in sorted(by.items()):
+        print(f"  {provider:<11} {list_name:<8} {n}")
+    print(f"Already in the database: {len(boards) - len([b for b in boards if slug_key(b.provider, b.slug) not in known])}")
+    print(f"To check now: {len(todo)}  ({dict(Counter(b.provider for b in todo))})")
+    if args.dry_run or not todo:
+        return 0
 
-        workers = max(1, args.workers)
-        print(f"\nChecking with {workers} workers. Ctrl+C is safe; the next run continues.\n")
-        local = threading.local()
-        stats: Counter = Counter()
-        live_jobs: Counter = Counter()
-        started = time.time()
-        pool = ThreadPoolExecutor(max_workers=workers)
-        futures = {pool.submit(_check, b, settings.user_agent, settings.ats_delay_seconds, local): b for b in todo}
-        try:
-            for done, future in enumerate(as_completed(futures), start=1):
-                board = futures.pop(future)
-                now = datetime.now(timezone.utc)
-                try:
-                    result, gh_name = future.result()
-                except Exception:
-                    stats["error"] += 1
-                    continue
-                if not result.found and result.status_code not in (404, 200):
-                    stats["error"] += 1  # 429/5xx/network: try again next run
-                    continue
+    workers = max(1, args.workers)
+    print(f"\nChecking with {workers} workers. Ctrl+C is safe; the next run continues.\n")
+    local = threading.local()
+    stats: Counter = Counter()
+    live_jobs: Counter = Counter()
+    started = time.time()
+    pool = ThreadPoolExecutor(max_workers=workers)
+    futures = {pool.submit(_check, b, settings.user_agent, settings.ats_delay_seconds, local): b for b in todo}
+    try:
+        for done, future in enumerate(as_completed(futures), start=1):
+            board = futures.pop(future)
+            now = datetime.now(timezone.utc)
+            try:
+                result, gh_name = future.result()
+            except Exception:
+                stats["error"] += 1
+                continue
+            if not result.found and result.status_code not in (404, 200):
+                stats["error"] += 1  # 429/5xx/network: try again next run
+                continue
 
-                if result.found and result.job_count > 0:
-                    status, enabled = "verified", True
-                    stats["live"] += 1
-                    live_jobs[board.provider] += result.job_count
-                elif result.found:
-                    status, enabled = "empty", False
-                    stats["empty"] += 1
-                else:
-                    status, enabled = "not_found", False
-                    stats["not_found"] += 1
+            if result.found and result.job_count > 0:
+                status, enabled = "verified", True
+                stats["live"] += 1
+                live_jobs[board.provider] += result.job_count
+            elif result.found:
+                status, enabled = "empty", False
+                stats["empty"] += 1
+            else:
+                status, enabled = "not_found", False
+                stats["not_found"] += 1
 
-                db.add(AtsBoard(
-                    provider=board.provider,
-                    slug=board.slug,
-                    company_name=gh_name or board.company or company_from_slug(board.slug),
-                    board_name=gh_name,
-                    status=status,
-                    verify_reason=f"from seed list ({board.list_name})",
-                    discovered_via=f"seed:{board.list_name}",
-                    enabled=enabled,
-                    open_jobs=result.job_count if result.found else None,
-                    last_checked_at=now,
-                ))
-                if done % 200 == 0 or done == len(todo):
-                    db.commit()
-                    rate = done / max(1, time.time() - started)
-                    left = (len(todo) - done) / rate if rate else 0
-                    print(f"  {done}/{len(todo)} checked | live {stats['live']}, empty {stats['empty']}, "
-                          f"not found {stats['not_found']}, errors {stats['error']} | ~{left / 60:.0f} min left")
-        except KeyboardInterrupt:
-            print("\nStopping ... saving what was checked so far")
-            for f in list(futures):
-                f.cancel()
-        finally:
-            pool.shutdown(wait=True, cancel_futures=True)
-            db.commit()
+            registry.add_board(
+                provider=board.provider,
+                slug=board.slug,
+                company_name=gh_name or board.company or company_from_slug(board.slug),
+                board_name=gh_name,
+                status=status,
+                verify_reason=f"from seed list ({board.list_name})",
+                discovered_via=f"seed:{board.list_name}",
+                enabled=enabled,
+                open_jobs=result.job_count if result.found else None,
+                last_checked_at=now,
+            )
+            if done % 200 == 0 or done == len(todo):
+                rate = done / max(1, time.time() - started)
+                left = (len(todo) - done) / rate if rate else 0
+                print(f"  {done}/{len(todo)} checked | live {stats['live']}, empty {stats['empty']}, "
+                      f"not found {stats['not_found']}, errors {stats['error']} | ~{left / 60:.0f} min left")
+    except KeyboardInterrupt:
+        print("\nStopping ... saving what was checked so far")
+        for f in list(futures):
+            f.cancel()
+    finally:
+        pool.shutdown(wait=True, cancel_futures=True)  # every board is written when checked (MongoDB)
 
-        print("\nDone")
-        print(f"  live boards: {stats['live']}  (open jobs: {dict(live_jobs)}, total {sum(live_jobs.values())})")
-        print(f"  empty: {stats['empty']}, not found: {stats['not_found']}, errors (retry next run): {stats['error']}")
-        print("Next: python -m app.ingest.cli greenhouse lever ashby")
+    print("\nDone")
+    print(f"  live boards: {stats['live']}  (open jobs: {dict(live_jobs)}, total {sum(live_jobs.values())})")
+    print(f"  empty: {stats['empty']}, not found: {stats['not_found']}, errors (retry next run): {stats['error']}")
+    print("Next: python -m app.ingest.cli greenhouse lever ashby")
     return 0
 
 

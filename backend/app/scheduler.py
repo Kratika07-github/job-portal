@@ -9,7 +9,7 @@ Every source has its own interval in hours (SCHEDULE in backend/.env), by defaul
   every 4 hours: hnhiring
 
 Once a minute the scheduler checks which sources are due (last run started at least their interval
-ago, from sync_runs, so a restart or a sleeping Mac catches up at once) and fetches them together in
+ago, from sync_runs in MongoDB, so a restart or a sleeping Mac catches up at once) and fetches them together in
 one run. Only one fetch runs at a time: if the Fetch button (or another run) is busy, it waits.
 After every run the usual cleanup (JOBS_KEEP_DAYS) and target refresh happen.
 A source whose last 3 runs failed waits twice its interval before the next try.
@@ -29,8 +29,6 @@ import threading
 import time
 from datetime import datetime, timedelta, timezone
 
-from sqlalchemy import select
-from sqlalchemy.orm import Session
 
 DEFAULT_SCHEDULE = (
     "workable=1,weworkremotely=1,workingnomads=2,hnhiring=4,remoteok=1,jobicy=1,himalayas=1,"
@@ -79,24 +77,20 @@ def timing(runs: list, hours: float, anchor: datetime | None, now: datetime):
     return last, backoff, next_at, (last is None or now >= next_at - SLACK)
 
 
-def plan(db: Session, schedule: dict[str, float], now: datetime | None = None,
+def plan(db, schedule: dict[str, float], now: datetime | None = None,
          anchors: dict[str, datetime] | None = None) -> list[dict]:
     """
     One row per scheduled source: interval, last run, next run, due now?
     anchors: source -> start of the scheduler run it was last fetched in. Sources of one run start a
     few minutes apart; timing them from the run's start keeps them together in the next run.
     """
-    from app.models import Source, SyncRun
+    from app.mongo import radar
 
     now = now or _now()
-    enabled = {n for (n,) in db.execute(select(Source.name).where(Source.enabled.is_(True),
-                                                                  Source.access_status == "approved")).all()}
+    enabled = set(radar.enabled_source_names())
     rows = []
     for name, hours in schedule.items():
-        runs = db.execute(
-            select(SyncRun.started_at, SyncRun.status).where(SyncRun.source == name)
-            .order_by(SyncRun.started_at.desc()).limit(FAILS_FOR_BACKOFF)
-        ).all()
+        runs = [(r["started_at"], r["status"]) for r in radar.recent_runs(name, FAILS_FOR_BACKOFF)]
         last, backoff, next_at, due = timing(runs, hours, (anchors or {}).get(name), now)
         rows.append({
             "source": name,
@@ -114,7 +108,7 @@ def plan(db: Session, schedule: dict[str, float], now: datetime | None = None,
 _anchors: dict[str, datetime] = {}  # source -> start of the scheduler run that last fetched it
 
 
-def due_sources(db: Session, schedule: dict[str, float]) -> list[str]:
+def due_sources(db, schedule: dict[str, float]) -> list[str]:
     return [r["source"] for r in plan(db, schedule, anchors=_anchors) if r["due"]]
 
 
@@ -125,13 +119,11 @@ def _log(message: str) -> None:
 
 def run_due(schedule: dict[str, float], log=_log) -> list[dict] | None:
     """Fetch every due source in one run. None when nothing was due or another fetch is running."""
-    from app.db import SessionLocal
     from app.ingest.service import is_sync_running, run_sync
 
     if is_sync_running():
         return None
-    with SessionLocal() as db:
-        due = due_sources(db, schedule)
+    due = due_sources(None, schedule)
     if not due:
         return None
     log(f"[scheduler] fetching: {', '.join(due)}")
@@ -178,6 +170,12 @@ class Scheduler:
                 run_due(self.schedule)
             except Exception as exc:  # never let the thread die
                 _log(f"[scheduler] error: {exc.__class__.__name__}: {exc}")
+            try:  # Agent 2 weekly reports (own thread, read only): INTEL_REPORTS_AT, India time
+                from app.intel.weekly import run_if_due
+
+                run_if_due(log=_log)
+            except Exception as exc:
+                _log(f"[scheduler] intel reports: {exc.__class__.__name__}: {exc}")
             if time.monotonic() - last_stuck_check >= STUCK_CHECK_SECONDS:  # runs "running" for 3+ hours
                 last_stuck_check = time.monotonic()
                 from app.ingest.service import mark_interrupted_runs
@@ -217,8 +215,6 @@ def scheduler_running() -> bool:
 
 
 def main() -> int:
-    from app.db import SessionLocal
-
     parser = argparse.ArgumentParser(description="Automatic fetching: status, or run what is due now.")
     parser.add_argument("--status", action="store_true", help="show interval, last and next run per source")
     parser.add_argument("--once", action="store_true", help="fetch the sources that are due now, then exit")
@@ -228,8 +224,7 @@ def main() -> int:
         if run_due(schedule) is None:
             print("Nothing due (or another fetch is running).")
         return 0
-    with SessionLocal() as db:
-        rows = plan(db, schedule, anchors=_anchors)
+    rows = plan(None, schedule, anchors=_anchors)
     fmt = lambda d: d.astimezone().strftime("%d %b %H:%M") if d else "never"
     print(f"{'source':<16} {'every':>6}  {'last run':<13} {'status':<8} {'next run':<13}")
     for r in rows:

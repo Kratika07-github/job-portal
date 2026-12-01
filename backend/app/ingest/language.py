@@ -97,26 +97,20 @@ def main() -> int:
         parser.error("choose --text, --count or --delete")
     from collections import Counter
 
-    from sqlalchemy import delete, select
+    from app.mongo import radar, registry
 
-    from app.db import SessionLocal
-    from app.models import Job
-
-    with SessionLocal() as db:
-        bad: list[int] = []
-        per_source: Counter = Counter()
-        for jid, source, title, desc in db.execute(select(Job.id, Job.source, Job.title, Job.description)).yield_per(2000):
-            if detect(title, desc) not in ("en", None):
-                bad.append(jid)
-                per_source[source] += 1
-        for source, n in per_source.most_common():
-            print(f"  {source:<20} {n}")
-        print(f"Jobs not in English: {len(bad)}")
-        if args.delete and bad:
-            for i in range(0, len(bad), 1000):
-                db.execute(delete(Job).where(Job.id.in_(bad[i:i + 1000])), execution_options={"synchronize_session": False})
-            db.commit()
-            print(f"Deleted {len(bad)} jobs.")
+    bad: list[int] = []
+    per_source: Counter = Counter()
+    for job, desc in registry.job_texts({}, ("source", "title")):
+        if detect(job.get("title"), desc) not in ("en", None):
+            bad.append(job["_id"])
+            per_source[job.get("source")] += 1
+    for source, n in per_source.most_common():
+        print(f"  {source:<20} {n}")
+    print(f"Jobs not in English: {len(bad)}")
+    if args.delete and bad:
+        n = radar.delete_jobs(bad)
+        print(f"Deleted {n} jobs (with their description, intel and assessment).")
     return 0
 
 

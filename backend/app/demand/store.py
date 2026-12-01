@@ -1,6 +1,7 @@
 """
-Agent 4 tables (migration 0052) and the run that records openings. Reads jobs, job_intel (Agent 2),
-job_assessments (Agent 3) and target_companies; writes only the demand tables.
+Agent 4 collections (MongoDB; were the 0052 Postgres tables) and the run that records openings. Reads jobs,
+job_intel (Agent 2), job_assessments (Agent 3) and target_companies; writes only the demand collections
+(+ opportunity.prioritized events).
 
     record_openings(db, today=None, force=False) -> counts     PR 1: ledger + daily snapshots
     score_day(db, today) -> counts                             PR 2: velocity signals + triggers (no commit)
@@ -14,154 +15,56 @@ from __future__ import annotations
 
 from datetime import date, datetime, timedelta, timezone
 
-from sqlalchemy import (Boolean, Date, DateTime, Float, ForeignKey, Integer, String, Text, UniqueConstraint, case,
-                        delete, func, or_, select)
-from sqlalchemy.orm import Mapped, Session, mapped_column
-
-from app.db import Base
 from app.demand import ledger, projects, score, settings
-from app.eligibility.store import JobAssessment
 from app.intel.rules import RULES_VERSION
-from app.intel.store import JobIntel
-from app.models import Job, JobEvent, JSONType, TargetCompany, utcnow
 
 CHUNK = 1000
 
 
-class OpeningLedger(Base):
-    """One unique opening (one Agent 2 cluster_key), kept LEDGER_KEEP_DAYS after it was last seen."""
-
-    __tablename__ = "opening_ledger"
-
-    id: Mapped[int] = mapped_column(Integer, primary_key=True)
-    cluster_key: Mapped[str] = mapped_column(String(300), nullable=False, unique=True)
-    company_key: Mapped[str] = mapped_column(String(200), nullable=False)
-    company: Mapped[str] = mapped_column(Text, nullable=False)
-    role_family: Mapped[str] = mapped_column(String(40), nullable=False)
-    first_seen_on: Mapped[date] = mapped_column(Date, nullable=False)
-    last_seen_on: Mapped[date] = mapped_column(Date, nullable=False, index=True)
-    posting_count: Mapped[int] = mapped_column(Integer, nullable=False, default=1)
-    positions_explicit: Mapped[int | None] = mapped_column(Integer)
-    sources: Mapped[str | None] = mapped_column(Text)
-    offshore_class: Mapped[str | None] = mapped_column(String(20))
-    job_ids: Mapped[list | None] = mapped_column(JSONType)
-    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=utcnow)
-    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=utcnow)
+def utcnow() -> datetime:
+    return datetime.now(timezone.utc)
 
 
-class DemandCompany(Base):
-    """One company (normalize_company key): when its history starts, and its target list match."""
+# ---------------------------------------------------------------- MongoDB storage (since the Postgres -> MongoDB move)
+# The functions below read and write the Agent 4 collections in MongoDB (cluster 1; demand_trigger_history is
+# history and may spread to cluster 2). Day fields are stored as datetimes at 00:00 UTC (BSON has no date type) and read back as dates. `db` arguments are kept so callers
+# do not change; they are not used.
 
-    __tablename__ = "demand_companies"
-
-    company_key: Mapped[str] = mapped_column(String(200), primary_key=True)
-    company: Mapped[str] = mapped_column(Text, nullable=False)
-    history_start: Mapped[date] = mapped_column(Date, nullable=False)
-    target_id: Mapped[int | None] = mapped_column(Integer, ForeignKey("target_companies.id", ondelete="SET NULL"))
-    company_type: Mapped[str | None] = mapped_column(String(50))
-    is_staffing: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
-    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=utcnow)
+DAY_FIELDS = {"opening_ledger": ("first_seen_on", "last_seen_on"), "demand_companies": ("history_start",),
+              "demand_snapshots": ("day",), "demand_runs": ("day",), "demand_signals": ("observed_on",)}
 
 
-class DemandSnapshot(Base):
-    """Day x company x role family: new and open unique openings (only non-zero rows)."""
+def _mdb():
+    from app.mongo.client import main_db
 
-    __tablename__ = "demand_snapshots"
-
-    day: Mapped[date] = mapped_column(Date, primary_key=True)
-    company_key: Mapped[str] = mapped_column(String(200), primary_key=True)
-    role_family: Mapped[str] = mapped_column(String(40), primary_key=True)
-    new_openings: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
-    open_openings: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
-    postings: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
-    eligible: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
-    unconfirmed: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
-    review: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
-    restricted: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
-    coverage_pct: Mapped[float | None] = mapped_column(Float)  # Agent 2 coverage on that day's run
-    computed_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=utcnow)
+    return main_db()
 
 
-class DemandRun(Base):
-    """One recorded day: record_openings writes it once a day; later calls that day skip (unless forced)."""
-
-    __tablename__ = "demand_runs"
-
-    day: Mapped[date] = mapped_column(Date, primary_key=True)
-    recorded_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=utcnow)
-    coverage_pct: Mapped[float | None] = mapped_column(Float)
-    counts: Mapped[dict | None] = mapped_column(JSONType)
+def D(day: date) -> datetime:
+    """A day as stored in MongoDB: 00:00 UTC."""
+    return datetime(day.year, day.month, day.day, tzinfo=timezone.utc)
 
 
-class DemandSignal(Base):
-    """One observed fact on one day (v1: hiring velocity). Filled from PR 2 on."""
-
-    __tablename__ = "demand_signals"
-    __table_args__ = (UniqueConstraint("signal_type", "company_key", "role_family", "observed_on",
-                                       name="uq_demand_signals_key"),)
-
-    id: Mapped[int] = mapped_column(Integer, primary_key=True)
-    signal_type: Mapped[str] = mapped_column(String(40), nullable=False)
-    company_key: Mapped[str] = mapped_column(String(200), nullable=False, index=True)
-    role_family: Mapped[str] = mapped_column(String(40), nullable=False)
-    observed_on: Mapped[date] = mapped_column(Date, nullable=False, index=True)
-    metrics: Mapped[dict | None] = mapped_column(JSONType)
-    evidence: Mapped[dict | None] = mapped_column(JSONType)
-    credibility: Mapped[float | None] = mapped_column(Float)
-    freshness: Mapped[float | None] = mapped_column(Float)
-    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=utcnow)
+def day_of(value) -> date | None:
+    if value is None:
+        return None
+    if isinstance(value, datetime):
+        return value.date()
+    return value
 
 
-class DemandTrigger(Base):
-    """One opportunity hypothesis per company x role family. Filled from PR 2 on; status set through the API (PR 3)."""
+def _doc(d: dict | None, collection: str, col=None):
+    """A stored document as a Doc with its day fields as dates."""
+    from app.mongo.docs import Doc
 
-    __tablename__ = "demand_triggers"
-    __table_args__ = (UniqueConstraint("company_key", "role_family", name="uq_demand_triggers_key"),)
-
-    id: Mapped[int] = mapped_column(Integer, primary_key=True)
-    company_key: Mapped[str] = mapped_column(String(200), nullable=False)
-    company: Mapped[str] = mapped_column(Text, nullable=False)
-    role_family: Mapped[str] = mapped_column(String(40), nullable=False)
-    target_id: Mapped[int | None] = mapped_column(Integer, ForeignKey("target_companies.id", ondelete="SET NULL"))
-    demand_kind: Mapped[str] = mapped_column(String(20), nullable=False, default="own")  # own | client_demand
-    signal_types: Mapped[list | None] = mapped_column(JSONType)
-    status: Mapped[str] = mapped_column(String(30), nullable=False, default="detected", index=True)
-    signal_active: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
-    score: Mapped[float] = mapped_column(Float, nullable=False, default=0.0, index=True)
-    h: Mapped[float] = mapped_column(Float, nullable=False, default=0.0)
-    f: Mapped[float] = mapped_column(Float, nullable=False, default=0.0)
-    c: Mapped[float] = mapped_column(Float, nullable=False, default=0.0)
-    p: Mapped[float] = mapped_column(Float, nullable=False, default=0.0)
-    r: Mapped[float] = mapped_column(Float, nullable=False, default=0.0)
-    f_provisional: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
-    metrics: Mapped[dict | None] = mapped_column(JSONType)
-    why: Mapped[str | None] = mapped_column(Text)
-    next_action: Mapped[str | None] = mapped_column(Text)
-    skills: Mapped[list | None] = mapped_column(JSONType)
-    excluded_reason: Mapped[str | None] = mapped_column(Text)
-    version: Mapped[str] = mapped_column(String(20), nullable=False)
-    first_detected_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=utcnow)
-    last_scored_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=utcnow)
-    status_changed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
-    status_changed_by: Mapped[int | None] = mapped_column(Integer, ForeignKey("users.id", ondelete="SET NULL"))
-
-
-class DemandTriggerHistory(Base):
-    """One status change of a trigger (audit)."""
-
-    __tablename__ = "demand_trigger_history"
-
-    id: Mapped[int] = mapped_column(Integer, primary_key=True)
-    trigger_id: Mapped[int] = mapped_column(Integer, ForeignKey("demand_triggers.id", ondelete="CASCADE"),
-                                            nullable=False, index=True)
-    from_status: Mapped[str | None] = mapped_column(String(30))
-    to_status: Mapped[str] = mapped_column(String(30), nullable=False)
-    by_user: Mapped[int | None] = mapped_column(Integer, ForeignKey("users.id", ondelete="SET NULL"))
-    at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=utcnow)
-    note: Mapped[str | None] = mapped_column(Text)
-
-
-TABLES = [OpeningLedger, DemandCompany, DemandSnapshot, DemandRun, DemandSignal, DemandTrigger, DemandTriggerHistory]
+    if d is None:
+        return None
+    out = Doc(d, col)
+    for f in DAY_FIELDS.get(collection, ()):
+        if f in out:
+            out[f] = day_of(out[f])
+    out._dirty.clear()
+    return out
 
 
 def _today() -> date:
@@ -173,57 +76,84 @@ def _chunks(items: list, size: int = CHUNK):
         yield items[i:i + size]
 
 
-def coverage(db: Session) -> tuple[int, int, float]:
+def _next_ids(collection: str, n: int) -> int:
+    from app.mongo import ids
+
+    return ids.next_id(_mdb(), collection, n)
+
+
+def coverage(db=None) -> tuple[int, int, float]:
     """(live jobs, jobs with job_intel on the current rules, percent)."""
-    live = db.scalar(select(func.count()).select_from(Job)) or 0
-    done = db.scalar(select(func.count()).select_from(JobIntel).where(JobIntel.rules_version == RULES_VERSION)) or 0
+    mdb = _mdb()
+    live = mdb["jobs"].count_documents({})
+    done = mdb["job_intel"].count_documents({"rules_version": RULES_VERSION})
     return live, done, ledger.coverage_pct(live, done)
 
 
-def read_postings(db: Session) -> list[ledger.Posting]:
-    """Live tech jobs with a job_intel row on the current rules (Agent 3 class when it has run)."""
-    q = (select(Job.id, Job.company, Job.source, Job.posted_at, Job.first_seen_at, JobIntel.cluster_key,
-                JobIntel.role_family, JobIntel.positions_explicit, JobAssessment.classification,
-                JobAssessment.assessed_at)
-         .join(JobIntel, JobIntel.job_id == Job.id)
-         .outerjoin(JobAssessment, JobAssessment.job_id == Job.id)
-         .where(JobIntel.rules_version == RULES_VERSION, JobIntel.is_tech.is_(True), JobIntel.cluster_key.is_not(None)))
-    return [ledger.Posting(job_id=r[0], company=r[1], source=r[2], posted_at=r[3], first_seen_at=r[4], cluster_key=r[5],
-                           role_family=r[6], positions_explicit=r[7], offshore_class=r[8], assessed_at=r[9])
-            for r in db.execute(q)]
+def read_postings(db=None) -> list[ledger.Posting]:
+    """Live tech jobs with job_intel on the current rules (Agent 3 class when it has run)."""
+    mdb = _mdb()
+    intel = {d["_id"]: d for d in mdb["job_intel"].find(
+        {"rules_version": RULES_VERSION, "is_tech": True, "cluster_key": {"$ne": None}},
+        {"cluster_key": 1, "role_family": 1, "positions_explicit": 1})}
+    ids = list(intel)
+    jobs, assessed = {}, {}
+    for chunk in _chunks(ids):
+        jobs.update({d["_id"]: d for d in mdb["jobs"].find({"_id": {"$in": chunk}},
+                                                            {"company": 1, "source": 1, "posted_at": 1, "first_seen_at": 1})})
+        assessed.update({d["_id"]: d for d in mdb["job_assessments"].find({"_id": {"$in": chunk}},
+                                                                          {"classification": 1, "assessed_at": 1})})
+    out = []
+    for jid, i in intel.items():
+        j = jobs.get(jid)
+        if j is None:  # intel of a job deleted a moment ago
+            continue
+        a = assessed.get(jid) or {}
+        out.append(ledger.Posting(job_id=jid, company=j.get("company"), source=j.get("source"), posted_at=j.get("posted_at"),
+                                  first_seen_at=j.get("first_seen_at"), cluster_key=i["cluster_key"],
+                                  role_family=i.get("role_family"), positions_explicit=i.get("positions_explicit"),
+                                  offshore_class=a.get("classification"), assessed_at=a.get("assessed_at")))
+    return out
 
 
-def _upsert_ledger(db: Session, openings: dict, today: date, now: datetime) -> tuple[int, int]:
-    existing: dict[str, OpeningLedger] = {}
+def _stored(values: dict) -> dict:
+    return {k: (D(v) if isinstance(v, date) and not isinstance(v, datetime) else v) for k, v in values.items()}
+
+
+def _upsert_ledger(db, openings: dict, today: date, now: datetime) -> tuple[int, int]:
+    from pymongo import UpdateOne
+
+    col = _mdb()["opening_ledger"]
+    existing: dict[str, dict] = {}
     for chunk in _chunks(list(openings)):
-        for row in db.scalars(select(OpeningLedger).where(OpeningLedger.cluster_key.in_(chunk))):
-            existing[row.cluster_key] = row
-    new = updated = 0
+        for row in col.find({"cluster_key": {"$in": chunk}}):
+            existing[row["cluster_key"]] = _doc(row, "opening_ledger")
+    new_rows, ops = [], []
     for cluster_key, opening in openings.items():
         row = existing.get(cluster_key)
         if row is None:
-            db.add(OpeningLedger(cluster_key=cluster_key, created_at=now, updated_at=now,
-                                 **ledger.merge(None, opening, today)))
-            new += 1
+            new_rows.append({"cluster_key": cluster_key, "created_at": now, "updated_at": now,
+                             **_stored(ledger.merge(None, opening, today))})
             continue
-        known = {"first_seen_on": row.first_seen_on, "last_seen_on": row.last_seen_on, "posting_count": row.posting_count,
-                 "positions_explicit": row.positions_explicit, "sources": row.sources,
-                 "offshore_class": row.offshore_class}
-        for name, value in ledger.merge(known, opening, today).items():
-            setattr(row, name, value)
-        row.updated_at = now
-        updated += 1
-    db.flush()
-    return new, updated
+        known = {k: row.get(k) for k in ("first_seen_on", "last_seen_on", "posting_count", "positions_explicit",
+                                         "sources", "offshore_class")}
+        ops.append(UpdateOne({"_id": row["_id"]}, {"$set": {**_stored(ledger.merge(known, opening, today)),
+                                                            "updated_at": now}}))
+    if new_rows:
+        first = _next_ids("opening_ledger", len(new_rows))
+        col.insert_many([{"_id": first + i, "id": first + i, **r} for i, r in enumerate(new_rows)])
+    for chunk in _chunks(ops):
+        col.bulk_write(chunk, ordered=False)
+    return len(new_rows), len(ops)
 
 
-def _first_record_day(db: Session, today: date) -> date:
+def _first_record_day(db, today: date) -> date:
     """The day recording began: every company of the first run starts on it (snapshot days can be older: posting days)."""
-    first = db.scalar(select(func.min(DemandCompany.history_start)))
-    return min(first, today) if first else today
+    first = list(_mdb()["demand_companies"].find({}, {"history_start": 1}).sort("history_start", 1).limit(1))
+    return min(day_of(first[0]["history_start"]), today) if first else today
 
 
-def _upsert_companies(db: Session, openings: dict, today: date, now: datetime) -> int:
+def _upsert_companies(db, openings: dict, today: date, now: datetime) -> int:
     """New companies get history_start = their first fetch day, never before recording began (design, Decisions)."""
     fetched: dict[str, tuple[str, date]] = {}
     for o in openings.values():
@@ -231,60 +161,76 @@ def _upsert_companies(db: Session, openings: dict, today: date, now: datetime) -
         fetched[o.company_key] = (name, min(day, o.fetched_on))
     if not fetched:
         return 0
-    index = ledger.target_index(db.execute(select(TargetCompany.id, TargetCompany.name, TargetCompany.board_company,
-                                                  TargetCompany.company_type)).all())
+    mdb = _mdb()
+    targets = [(t.get("id", t["_id"]), t.get("name"), t.get("board_company"), t.get("company_type"))
+               for t in mdb["target_companies"].find({}, {"id": 1, "name": 1, "board_company": 1, "company_type": 1})]
+    index = ledger.target_index(targets)
     start = _first_record_day(db, today)
-    existing: dict[str, DemandCompany] = {}
+    col = mdb["demand_companies"]
+    existing: dict[str, dict] = {}
     for chunk in _chunks(list(fetched)):
-        for row in db.scalars(select(DemandCompany).where(DemandCompany.company_key.in_(chunk))):
-            existing[row.company_key] = row
+        existing.update({r["_id"]: r for r in col.find({"_id": {"$in": chunk}})})
     new = 0
     for key, (name, day) in fetched.items():
         target_id, company_type = ledger.match_target(name, index)
         row = existing.get(key)
         if row is None:
-            db.add(DemandCompany(company_key=key, company=name, history_start=max(day, start), target_id=target_id,
-                                 company_type=company_type, is_staffing=ledger.is_staffing(company_type),
-                                 updated_at=now))
+            col.insert_one({"_id": key, "company_key": key, "company": name, "history_start": D(max(day, start)),
+                            "target_id": target_id, "company_type": company_type,
+                            "is_staffing": ledger.is_staffing(company_type), "updated_at": now})
             new += 1
-        elif target_id is not None and row.target_id != target_id:  # the target list changed: follow it
-            row.target_id, row.company_type = target_id, company_type
-            row.is_staffing = ledger.is_staffing(company_type)
-            row.updated_at = now
-    db.flush()
+        elif target_id is not None and row.get("target_id") != target_id:  # the target list changed: follow it
+            col.update_one({"_id": key}, {"$set": {"target_id": target_id, "company_type": company_type,
+                                                   "is_staffing": ledger.is_staffing(company_type), "updated_at": now}})
     return new
 
 
-def _rebuild_snapshots(db: Session, today: date, coverage_today: float, now: datetime) -> int:
+def _snapshot_id(day: date, company_key: str, role_family: str) -> dict:
+    return {"day": D(day), "company_key": company_key, "role_family": role_family}  # same key order as the copy
+
+
+def _rebuild_snapshots(db, today: date, coverage_today: float, now: datetime) -> int:
+    mdb = _mdb()
     lo = ledger.window_start(today)
     days = [lo + timedelta(days=i) for i in range((today - lo).days + 1)]
-    kept = dict(db.execute(select(DemandSnapshot.day, func.max(DemandSnapshot.coverage_pct))
-                           .where(DemandSnapshot.day >= lo, DemandSnapshot.day <= today)
-                           .group_by(DemandSnapshot.day)).all())
+    snaps = mdb["demand_snapshots"]
+    kept: dict[date, float] = {}
+    for r in snaps.find({"day": {"$gte": D(lo), "$lte": D(today)}}, {"day": 1, "coverage_pct": 1}):
+        d, pct = day_of(r["day"]), r.get("coverage_pct")
+        if pct is not None and (kept.get(d) is None or pct > kept[d]):
+            kept[d] = pct
     kept[today] = coverage_today  # a past day keeps the coverage of the run made on that day
-    items = db.execute(select(OpeningLedger.company_key, OpeningLedger.role_family, OpeningLedger.first_seen_on,
-                              OpeningLedger.last_seen_on, OpeningLedger.posting_count, OpeningLedger.offshore_class)
-                       .where(or_(OpeningLedger.first_seen_on >= lo, OpeningLedger.last_seen_on >= lo))).all()
-    rows = ledger.snapshot_rows(list(items), days, kept)
-    db.execute(delete(DemandSnapshot).where(DemandSnapshot.day >= lo, DemandSnapshot.day <= today))
-    db.add_all(DemandSnapshot(computed_at=now, **r) for r in rows)
-    db.flush()
+    items = [_doc(r, "opening_ledger") for r in mdb["opening_ledger"].find(
+        {"$or": [{"first_seen_on": {"$gte": D(lo)}}, {"last_seen_on": {"$gte": D(lo)}}]},
+        {"company_key": 1, "role_family": 1, "first_seen_on": 1, "last_seen_on": 1, "posting_count": 1,
+         "offshore_class": 1})]
+    rows = ledger.snapshot_rows([dict(i) for i in items], days, kept)
+    snaps.delete_many({"day": {"$gte": D(lo), "$lte": D(today)}})
+    if rows:
+        snaps.insert_many([{"_id": _snapshot_id(r["day"], r["company_key"], r["role_family"]), **_stored(r),
+                            "computed_at": now} for r in rows])
     return len(rows)
 
 
-def _retention(db: Session, today: date) -> dict[str, int]:
+def _retention(db, today: date) -> dict[str, int]:
+    from app.mongo import router as storage
+
+    mdb = _mdb()
     out = {}
-    for name, model, column, days in (("ledger", OpeningLedger, OpeningLedger.last_seen_on, settings.LEDGER_KEEP_DAYS),
-                                      ("snapshots", DemandSnapshot, DemandSnapshot.day, settings.SNAPSHOT_KEEP_DAYS),
-                                      ("signals", DemandSignal, DemandSignal.observed_on, settings.SIGNAL_KEEP_DAYS),
-                                      ("runs", DemandRun, DemandRun.day, settings.SNAPSHOT_KEEP_DAYS)):
-        result = db.execute(delete(model).where(column < today - timedelta(days=days)),
-                            execution_options={"synchronize_session": False})
-        out[name] = result.rowcount or 0
+    for name, collection, field, days in (("ledger", "opening_ledger", "last_seen_on", settings.LEDGER_KEEP_DAYS),
+                                          ("snapshots", "demand_snapshots", "day", settings.SNAPSHOT_KEEP_DAYS),
+                                          ("signals", "demand_signals", "observed_on", settings.SIGNAL_KEEP_DAYS),
+                                          ("runs", "demand_runs", "day", settings.SNAPSHOT_KEEP_DAYS)):
+        cols = storage.collections_for_read(collection) if collection == "demand_signals" else [mdb[collection]]
+        out[name] = sum(c.delete_many({field: {"$lt": D(today - timedelta(days=days))}}).deleted_count for c in cols)
     return out
 
 
-def record_openings(db: Session, today: date | None = None, force: bool = False, log=print) -> dict:
+def recorded_on(day: date) -> dict | None:
+    return _mdb()["demand_runs"].find_one({"_id": D(day)})
+
+
+def record_openings(db=None, today: date | None = None, force: bool = False, log=print) -> dict:
     """
     Save today's unique tech openings into opening_ledger, rebuild the last SNAPSHOT_REBUILD_DAYS of
     demand_snapshots and apply retention. Runs once a day: the hourly fetch calls it, and every later call that day
@@ -293,9 +239,9 @@ def record_openings(db: Session, today: date | None = None, force: bool = False,
     """
     today = today or _today()
     now = utcnow()
-    done_today = db.get(DemandRun, today)
+    done_today = recorded_on(today)
     if done_today is not None and not force:
-        log(f"[demand] {today} already recorded at {done_today.recorded_at:%H:%M} UTC; skipped")
+        log(f"[demand] {today} already recorded at {done_today['recorded_at']:%H:%M} UTC; skipped")
         return {"day": today.isoformat(), "skipped": True, "reason": "already_recorded"}
     live, done, pct = coverage(db)
     counts = {"day": today.isoformat(), "live_jobs": live, "with_intel": done, "coverage_pct": pct}
@@ -311,28 +257,28 @@ def record_openings(db: Session, today: date | None = None, force: bool = False,
     counts.update({"skipped": False, "openings": len(openings), "openings_new": new, "openings_seen_again": updated,
                    "companies_new": companies_new, "snapshot_rows": snapshot_rows,
                    "deleted": deleted})
-    db.merge(DemandRun(day=today, recorded_at=now, coverage_pct=pct, counts=counts))
-    db.commit()
+    _mdb()["demand_runs"].replace_one({"_id": D(today)}, {"_id": D(today), "day": D(today), "recorded_at": now,
+                                                          "coverage_pct": pct, "counts": counts}, upsert=True)
     log(f"[demand] {today}: {len(openings)} unique tech openings ({new} new, {updated} seen again), "
         f"{companies_new} new companies, {snapshot_rows} snapshot rows, coverage {pct}%")
     return counts
 
 
-def stats(db: Session) -> dict:
+def stats(db=None) -> dict:
+    mdb = _mdb()
     live, done, pct = coverage(db)
-    first, last, days = db.execute(select(func.min(DemandSnapshot.day), func.max(DemandSnapshot.day),
-                                          func.count(func.distinct(DemandSnapshot.day)))).one()
+    days = sorted({day_of(d) for d in mdb["demand_snapshots"].distinct("day")})
+    last_run = list(mdb["demand_runs"].find({}, {"_id": 1}).sort("_id", -1).limit(1))
     return {
         "version": settings.VERSION,
         "live_jobs": live, "with_intel": done, "coverage_pct": pct, "min_coverage_pct": settings.MIN_COVERAGE_PCT,
-        "ledger_openings": db.scalar(select(func.count()).select_from(OpeningLedger)) or 0,
-        "companies": db.scalar(select(func.count()).select_from(DemandCompany)) or 0,
-        "companies_on_target_list": db.scalar(select(func.count()).select_from(DemandCompany)
-                                              .where(DemandCompany.target_id.is_not(None))) or 0,
-        "snapshot_first_day": first.isoformat() if first else None,
-        "snapshot_last_day": last.isoformat() if last else None,
-        "snapshot_days": days or 0,
-        "last_recorded_day": _iso_or_none(db.scalar(select(func.max(DemandRun.day)))),
+        "ledger_openings": mdb["opening_ledger"].count_documents({}),
+        "companies": mdb["demand_companies"].count_documents({}),
+        "companies_on_target_list": mdb["demand_companies"].count_documents({"target_id": {"$ne": None}}),
+        "snapshot_first_day": days[0].isoformat() if days else None,
+        "snapshot_last_day": days[-1].isoformat() if days else None,
+        "snapshot_days": len(days),
+        "last_recorded_day": day_of(last_run[0]["_id"]).isoformat() if last_run else None,
     }
 
 
@@ -348,126 +294,151 @@ def _windows(today: date) -> tuple[date, date]:
     return recent_lo, recent_lo - timedelta(days=settings.BASELINE_DAYS)
 
 
-def compute_signals(db: Session, today: date) -> list[dict]:
+def compute_signals(db, today: date, write: bool = True) -> list[dict]:
     """Trigger C for every company x role family with MIN_RECENT+ new openings in the last 14 days; writes the fired
-    ones to demand_signals (one row per key and day, replaced on a re-run)."""
+    ones to demand_signals (one row per key and day, replaced on a re-run). write=False: compute only (dry run)."""
+    mdb = _mdb()
     recent_lo, base_lo = _windows(today)
-    recent = lambda col: func.sum(case((DemandSnapshot.day >= recent_lo, col), else_=0))  # noqa: E731
-    rows = db.execute(
-        select(DemandSnapshot.company_key, DemandSnapshot.role_family, recent(DemandSnapshot.new_openings),
-               func.sum(case((DemandSnapshot.day < recent_lo, DemandSnapshot.new_openings), else_=0)),
-               recent(DemandSnapshot.eligible), recent(DemandSnapshot.unconfirmed), recent(DemandSnapshot.review),
-               recent(DemandSnapshot.restricted))
-        .where(DemandSnapshot.day >= base_lo, DemandSnapshot.day <= today)
-        .group_by(DemandSnapshot.company_key, DemandSnapshot.role_family)).all()
-    candidates = [r for r in rows if (r[2] or 0) >= settings.MIN_RECENT]
-    starts = {c.company_key: c.history_start for c in db.scalars(
-        select(DemandCompany).where(DemandCompany.company_key.in_(sorted({r[0] for r in candidates}) or [""])))}
-    db.execute(delete(DemandSignal).where(DemandSignal.signal_type == "hiring_velocity", DemandSignal.observed_on == today))
-    out = []
-    for key, family, r, b, el, un, rv, rs in candidates:
+    sums: dict[tuple, list[int]] = {}
+    for r in mdb["demand_snapshots"].find({"day": {"$gte": D(base_lo), "$lte": D(today)}}):
+        key = (r["company_key"], r["role_family"])
+        acc = sums.setdefault(key, [0, 0, 0, 0, 0, 0])
+        if day_of(r["day"]) >= recent_lo:
+            acc[0] += r.get("new_openings") or 0
+            for i, f in enumerate(("eligible", "unconfirmed", "review", "restricted"), start=2):
+                acc[i] += r.get(f) or 0
+        else:
+            acc[1] += r.get("new_openings") or 0
+    candidates = [(k, v) for k, v in sums.items() if v[0] >= settings.MIN_RECENT]
+    starts = {c["_id"]: day_of(c["history_start"]) for c in mdb["demand_companies"].find(
+        {"_id": {"$in": sorted({k[0] for k, _ in candidates})}}, {"history_start": 1})}
+    signals = mdb["demand_signals"]
+    if write:
+        signals.delete_many({"signal_type": "hiring_velocity", "observed_on": D(today)})
+    out, new_docs = [], []
+    for (key, family), (r, b, el, un, rv, rs) in sorted(candidates):
         if score.excluded_from_triggers(key, family):  # aggregators, tech_other: kept in the ledger, no trigger
             continue
-        r, b = int(r or 0), int(b or 0)
         start = starts.get(key)
         history = (today - start).days + 1 if start else 0
         ev = score.evaluate(r, b, history)
         if not ev["fires"]:
             continue
-        ledger_rows = db.execute(select(OpeningLedger.cluster_key, OpeningLedger.first_seen_on, OpeningLedger.sources,
-                                        OpeningLedger.job_ids)
-                                 .where(OpeningLedger.company_key == key, OpeningLedger.role_family == family,
-                                        OpeningLedger.first_seen_on >= recent_lo)
-                                 .order_by(OpeningLedger.first_seen_on.desc())).all()
-        sources = {s for row in ledger_rows for s in (row.sources or "").split(",") if s}
-        newest = max((row.first_seen_on for row in ledger_rows), default=recent_lo)
+        ledger_rows = [_doc(x, "opening_ledger") for x in mdb["opening_ledger"].find(
+            {"company_key": key, "role_family": family, "first_seen_on": {"$gte": D(recent_lo)}},
+            {"cluster_key": 1, "first_seen_on": 1, "sources": 1, "job_ids": 1}).sort("first_seen_on", -1)]
+        sources = {s for row in ledger_rows for s in (row.get("sources") or "").split(",") if s}
+        newest = max((row["first_seen_on"] for row in ledger_rows), default=recent_lo)
         cred, fresh = score.credibility(sources), score.freshness((today - newest).days)
-        classes = {"Eligible": int(el or 0), "Unconfirmed": int(un or 0), "Review": int(rv or 0),
-                   "Restricted": int(rs or 0)}
+        classes = {"Eligible": el, "Unconfirmed": un, "Review": rv, "Restricted": rs}
         metrics = {"recent": r, "baseline": b, "velocity": ev["velocity"], "low_history": ev["low_history"],
                    "history_days": history, "classes": classes, "newest_on": newest.isoformat(),
                    "sources": sorted(sources)}
-        evidence = {"cluster_keys": [row.cluster_key for row in ledger_rows][:50],
-                    "job_ids": sorted({j for row in ledger_rows for j in (row.job_ids or [])})[:50]}
-        db.add(DemandSignal(signal_type="hiring_velocity", company_key=key, role_family=family, observed_on=today,
-                            metrics=metrics, evidence=evidence, credibility=cred, freshness=fresh))
+        evidence = {"cluster_keys": [row["cluster_key"] for row in ledger_rows][:50],
+                    "job_ids": sorted({j for row in ledger_rows for j in (row.get("job_ids") or [])})[:50]}
+        new_docs.append({"signal_type": "hiring_velocity", "company_key": key, "role_family": family,
+                         "observed_on": D(today), "metrics": metrics, "evidence": evidence, "credibility": cred,
+                         "freshness": fresh, "created_at": utcnow()})
         out.append({"company_key": key, "role_family": family, "metrics": metrics, "credibility": cred,
                     "freshness": fresh})
-    db.flush()
+    if write and new_docs:
+        first = _next_ids("demand_signals", len(new_docs))
+        signals.insert_many([{"_id": first + i, "id": first + i, **d} for i, d in enumerate(new_docs)])
     return out
 
 
-def update_triggers(db: Session, today: date, signals: list[dict], now: datetime) -> dict:
+def _history(trigger_id: int, from_status, to_status: str, by_user, at: datetime, note: str | None) -> None:
+    from app.mongo import router as storage
+
+    hid = _next_ids("demand_trigger_history", 1)
+    storage.collection_for_write("demand_trigger_history").insert_one(
+        {"_id": hid, "id": hid, "trigger_id": trigger_id, "from_status": from_status, "to_status": to_status,
+         "by_user": by_user, "at": at, "note": note})
+
+
+def trigger_history(trigger_id: int) -> list[dict]:
+    from app.mongo import router as storage
+
+    rows = [h for col in storage.collections_for_read("demand_trigger_history") for h in col.find({"trigger_id": trigger_id})]
+    return sorted(rows, key=lambda h: h["_id"])
+
+
+def _scored(s: dict, comp) -> dict:
+    """The trigger values for one signal (no writes): used by update_triggers and the dry run."""
+    key, family, m = s["company_key"], s["role_family"], s["metrics"]
+    kind = "client_demand" if comp is not None and comp.get("is_staffing") else "own"
+    name = comp.get("company") if comp is not None else key
+    h = score.h_score(m["velocity"], m["recent"], m["low_history"])
+    f = score.f_score(m["recent"], m["classes"])
+    c = score.c_score(s["credibility"], s["freshness"])
+    return {"company": name, "target_id": comp.get("target_id") if comp is not None else None, "demand_kind": kind,
+            "signal_types": ["hiring_velocity"], "signal_active": True, "h": h, "f": f, "c": c, "p": 0.0, "r": 0.0,
+            "score": score.total(h, f, c), "f_provisional": True, "metrics": m,
+            "why": score.why(family, m["recent"], m["baseline"], m, m["classes"], kind),
+            "next_action": score.next_action(name, family, kind), "skills": projects.for_family(family),
+            "excluded_reason": score.excluded_reason(m["recent"], m["classes"].get("Restricted", 0)),
+            "version": settings.VERSION}
+
+
+def update_triggers(db, today: date, signals: list[dict], now: datetime) -> dict:
     """One trigger per company x role family. Agent 4 creates (detected) and prioritizes; it never moves a status a
     person set. Writes opportunity.prioritized to job_events when a trigger is prioritized."""
-    keys = sorted({s["company_key"] for s in signals}) or [""]
-    companies = {c.company_key: c for c in db.scalars(select(DemandCompany).where(DemandCompany.company_key.in_(keys)))}
-    existing = {(t.company_key, t.role_family): t for t in db.scalars(
-        select(DemandTrigger).where(DemandTrigger.company_key.in_(keys)))}
+    mdb = _mdb()
+    col = mdb["demand_triggers"]
+    keys = sorted({s["company_key"] for s in signals})
+    companies = {c["_id"]: c for c in mdb["demand_companies"].find({"_id": {"$in": keys}})}
+    existing = {(t["company_key"], t["role_family"]): t for t in col.find({"company_key": {"$in": keys}})}
     counts = {"triggers_new": 0, "triggers_updated": 0, "prioritized": 0, "excluded": 0}
     for s in signals:
-        key, family, m = s["company_key"], s["role_family"], s["metrics"]
-        comp = companies.get(key)
-        kind = "client_demand" if comp is not None and comp.is_staffing else "own"
-        name = comp.company if comp is not None else key
-        h = score.h_score(m["velocity"], m["recent"], m["low_history"])
-        f = score.f_score(m["recent"], m["classes"])
-        c = score.c_score(s["credibility"], s["freshness"])
-        t_score = score.total(h, f, c)
-        excluded = score.excluded_reason(m["recent"], m["classes"].get("Restricted", 0))
+        key, family = s["company_key"], s["role_family"]
+        values = _scored(s, companies.get(key))
         trig = existing.get((key, family))
         if trig is None:
-            trig = DemandTrigger(company_key=key, company=name, role_family=family, status="detected",
-                                 version=settings.VERSION, first_detected_at=now, last_scored_at=now)
-            db.add(trig)
-            db.flush()
-            db.add(DemandTriggerHistory(trigger_id=trig.id, from_status=None, to_status="detected", by_user=None,
-                                        at=now, note="auto: hiring velocity signal"))
+            tid = _next_ids("demand_triggers", 1)
+            trig = {"_id": tid, "id": tid, "company_key": key, "role_family": family, "status": "detected",
+                    "first_detected_at": now, "status_changed_at": None, "status_changed_by": None}
+            col.insert_one({**trig, **values, "last_scored_at": now})
+            _history(tid, None, "detected", None, now, "auto: hiring velocity signal")
             counts["triggers_new"] += 1
         else:
             counts["triggers_updated"] += 1
-        trig.company, trig.target_id, trig.demand_kind = name, comp.target_id if comp is not None else None, kind
-        trig.signal_types = ["hiring_velocity"]
-        trig.signal_active, trig.h, trig.f, trig.c, trig.p, trig.r = True, h, f, c, 0.0, 0.0
-        trig.score, trig.f_provisional, trig.metrics = t_score, True, m
-        trig.why = score.why(family, m["recent"], m["baseline"], m, m["classes"], kind)
-        trig.next_action = score.next_action(name, family, kind)
-        trig.skills = projects.for_family(family)
-        trig.excluded_reason, trig.version, trig.last_scored_at = excluded, settings.VERSION, now
-        if excluded:
+        change = {**values, "last_scored_at": now}
+        if values["excluded_reason"]:
             counts["excluded"] += 1
-        if trig.status == "detected" and not excluded and t_score >= settings.PRIORITIZED_SCORE:
-            db.add(DemandTriggerHistory(trigger_id=trig.id, from_status="detected", to_status="prioritized",
-                                        by_user=None, at=now, note=f"auto: score {t_score}"))
-            trig.status, trig.status_changed_at = "prioritized", now
-            _prioritized_event(db, trig, today)
+        if trig["status"] == "detected" and not values["excluded_reason"] and values["score"] >= settings.PRIORITIZED_SCORE:
+            _history(trig["_id"], "detected", "prioritized", None, now, f"auto: score {values['score']}")
+            change.update(status="prioritized", status_changed_at=now)
+            _prioritized_event(db, {**trig, **values}, today)
             counts["prioritized"] += 1
+        col.update_one({"_id": trig["_id"]}, {"$set": change})
     # triggers with no signal for SIGNAL_ACTIVE_DAYS: the hiring burst is over (the trigger and its history stay)
     quiet_since = today - timedelta(days=settings.SIGNAL_ACTIVE_DAYS)
-    recent_keys = set(db.execute(select(DemandSignal.company_key, DemandSignal.role_family)
-                                 .where(DemandSignal.observed_on > quiet_since)).all())
-    stale = 0
-    for trig in db.scalars(select(DemandTrigger).where(DemandTrigger.signal_active.is_(True))):
-        if (trig.company_key, trig.role_family) not in recent_keys:
-            trig.signal_active = False
-            stale += 1
-    counts["signal_inactive"] = stale
-    db.flush()
+    recent_keys = {(r["company_key"], r["role_family"]) for r in mdb["demand_signals"].find(
+        {"observed_on": {"$gt": D(quiet_since)}}, {"company_key": 1, "role_family": 1})}
+    stale = [t["_id"] for t in col.find({"signal_active": True}, {"company_key": 1, "role_family": 1})
+             if (t["company_key"], t["role_family"]) not in recent_keys]
+    if stale:
+        col.update_many({"_id": {"$in": stale}}, {"$set": {"signal_active": False}})
+    counts["signal_inactive"] = len(stale)
     return counts
 
 
-def _prioritized_event(db: Session, trig: DemandTrigger, today: date) -> None:
-    db.add(JobEvent(event_type="opportunity.prioritized", source=settings.EVENT_SOURCE, source_job_id=None, job_id=None,
-                    company=trig.company,
-                    payload={"trigger_id": trig.id, "company_key": trig.company_key, "role_family": trig.role_family,
-                             "score": trig.score, "h": trig.h, "f": trig.f, "c": trig.c, "demand_kind": trig.demand_kind,
-                             "target_id": trig.target_id, "why": trig.why, "f_provisional": True},
-                    idempotency_key=f"agent4:opportunity.prioritized:{trig.id}:{today.isoformat()}",
-                    producer_version=settings.VERSION))
+def _prioritized_event(db, trig: dict, today: date) -> None:
+    from app.mongo import radar
+
+    radar.write_events([{
+        "event_type": "opportunity.prioritized", "source": settings.EVENT_SOURCE, "source_job_id": None, "job_id": None,
+        "company": trig["company"],
+        "payload": {"trigger_id": trig["_id"], "company_key": trig["company_key"], "role_family": trig["role_family"],
+                    "score": trig["score"], "h": trig["h"], "f": trig["f"], "c": trig["c"],
+                    "demand_kind": trig["demand_kind"], "target_id": trig["target_id"], "why": trig["why"],
+                    "f_provisional": True},
+        "run_id": None, "idempotency_key": f"agent4:opportunity.prioritized:{trig['_id']}:{today.isoformat()}",
+        "producer_version": settings.VERSION}])
 
 
-def score_day(db: Session, today: date | None = None, log=print) -> dict:
-    """Signals + triggers for one day from the snapshots (no commit: run_daily commits or rolls back)."""
+def score_day(db=None, today: date | None = None, log=print) -> dict:
+    """Signals + triggers for one day from the snapshots."""
     today = today or _today()
     signals = compute_signals(db, today)
     counts = {"signals": len(signals), **update_triggers(db, today, signals, utcnow())}
@@ -476,30 +447,41 @@ def score_day(db: Session, today: date | None = None, log=print) -> dict:
     return counts
 
 
-def run_daily(db: Session, today: date | None = None, force: bool = False, dry_run: bool = False, log=print) -> dict:
-    """The daily job: record openings, then signals and triggers. dry_run scores the existing snapshots and rolls
-    everything back (needs the 0052 tables and a writable connection)."""
+def run_daily(db=None, today: date | None = None, force: bool = False, dry_run: bool = False, log=print) -> dict:
+    """The daily job: record openings, then signals and triggers. dry_run scores the existing snapshots in memory
+    and writes nothing (the queue it returns is what the triggers would be)."""
     today = today or _today()
     if dry_run:
-        counts = score_day(db, today, log=log)
-        out = {"dry_run": True, **counts, "queue": queue(db, limit=20)}
-        db.rollback()
-        return out
+        signals = compute_signals(db, today, write=False)
+        comps = {c["_id"]: c for c in _mdb()["demand_companies"].find({"_id": {"$in": sorted({s["company_key"] for s in signals})}})}
+        preview = []
+        for s in signals:
+            v = _scored(s, comps.get(s["company_key"]))
+            if not v["excluded_reason"]:
+                preview.append({"company": v["company"], "role_family": s["role_family"], "score": v["score"], "h": v["h"],
+                                "f": v["f"], "c": v["c"], "demand_kind": v["demand_kind"], "why": v["why"]})
+        preview.sort(key=lambda r: -r["score"])
+        log(f"[demand] dry run {today}: {len(signals)} velocity signals (nothing written)")
+        return {"dry_run": True, "signals": len(signals), "queue": preview[:20]}
     rec = record_openings(db, today=today, force=force, log=log)
     if rec.get("skipped") and rec.get("reason") != "already_recorded":  # low coverage: no scoring on partial data
         return {"record": rec, "skipped": True}
     counts = score_day(db, today, log=log)
-    db.commit()
     return {"record": rec, **counts}
 
 
-def queue(db: Session, limit: int = 50, include_excluded: bool = False) -> list[dict]:
+def _trigger_row(t: dict) -> dict:
+    return {"id": t["_id"], "company": t.get("company"), "role_family": t.get("role_family"), "score": t.get("score"),
+            "h": t.get("h"), "f": t.get("f"), "c": t.get("c"), "status": t.get("status"),
+            "demand_kind": t.get("demand_kind"), "target_id": t.get("target_id"),
+            "low_history": bool((t.get("metrics") or {}).get("low_history")), "signal_active": t.get("signal_active"),
+            "why": t.get("why"), "next_action": t.get("next_action")}
+
+
+def queue(db=None, limit: int = 50, include_excluded: bool = False) -> list[dict]:
     """Open triggers, highest score first (read only)."""
-    q = select(DemandTrigger).where(DemandTrigger.status.in_(settings.OPEN_STATUSES))
+    flt: dict = {"status": {"$in": list(settings.OPEN_STATUSES)}}
     if not include_excluded:
-        q = q.where(DemandTrigger.excluded_reason.is_(None))
-    q = q.order_by(DemandTrigger.score.desc(), DemandTrigger.id).limit(limit)
-    return [{"id": t.id, "company": t.company, "role_family": t.role_family, "score": t.score, "h": t.h, "f": t.f,
-             "c": t.c, "status": t.status, "demand_kind": t.demand_kind, "target_id": t.target_id,
-             "low_history": bool((t.metrics or {}).get("low_history")), "signal_active": t.signal_active,
-             "why": t.why, "next_action": t.next_action} for t in db.scalars(q)]
+        flt["excluded_reason"] = None
+    rows = _mdb()["demand_triggers"].find(flt).sort([("score", -1), ("_id", 1)]).limit(limit)
+    return [_trigger_row(t) for t in rows]

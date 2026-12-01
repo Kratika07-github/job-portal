@@ -319,12 +319,10 @@ def site_total(session: requests.Session, slug: str) -> int | None:
 def main() -> int:
     import csv
 
-    from sqlalchemy import select
-
     from app.config import get_settings
-    from app.db import SessionLocal
     from app.ingest.connectors import make_session
-    from app.models import AtsBoard, TargetCompany
+    from app.mongo import registry
+    from app.mongo.docs import save
     from app.targets.match import refresh_targets
 
     parser = argparse.ArgumentParser(description="Add careers pages (job lists in plain HTML) as boards.")
@@ -352,35 +350,36 @@ def main() -> int:
 
     added = 0
     now = datetime.now(timezone.utc)
-    with SessionLocal() as db:
-        targets = {t.name.lower(): t.name for t in db.scalars(select(TargetCompany)).all()}
-        for name, page in wanted:
-            slug = slug_of(page)
-            company = targets.get(name.lower(), name)
-            total = site_total(session, slug)
-            sample = ""
-            if total:
-                from app.ingest.robots import DEFAULT
+    db = None  # MongoDB
+    targets = {t.name.lower(): t.name for t in registry.targets() if t.name}
+    for name, page in wanted:
+        slug = slug_of(page)
+        company = targets.get(name.lower(), name)
+        total = site_total(session, slug)
+        sample = ""
+        if total:
+            from app.ingest.robots import DEFAULT
 
-                listed = list_jobs(session, slug, DEFAULT.rules(session, urlparse(url_of(slug)).netloc), MIN_DELAY)
-                sample = " | ".join(v["list_title"] for v in list(listed.values())[:3])
-            print(f"  {company[:30]:<30} {slug[:60]:<60} {('not allowed / no jobs' if not total else f'{total} jobs'):>14}  {sample[:80]}")
-            if not total:
-                continue
-            if args.dry_run:
-                added += 1
-                continue
-            board = db.scalars(select(AtsBoard).where(AtsBoard.provider == "careerpage", AtsBoard.slug == slug)).first()
-            if board:
-                board.enabled, board.status, board.company_name = True, "verified", company
-            else:
-                db.add(AtsBoard(provider="careerpage", slug=slug, company_name=company, board_name=None, status="verified",
-                                verify_reason="careers page with jobs in plain HTML (allowed by robots.txt)",
-                                discovered_via="career_page", enabled=True, open_jobs=total, last_checked_at=now))
+            listed = list_jobs(session, slug, DEFAULT.rules(session, urlparse(url_of(slug)).netloc), MIN_DELAY)
+            sample = " | ".join(v["list_title"] for v in list(listed.values())[:3])
+        print(f"  {company[:30]:<30} {slug[:60]:<60} {('not allowed / no jobs' if not total else f'{total} jobs'):>14}  {sample[:80]}")
+        if not total:
+            continue
+        if args.dry_run:
             added += 1
-        if not args.dry_run:
-            db.commit()
-            refresh_targets(db)
+            continue
+        found = registry.boards({"provider": "careerpage", "slug": slug})
+        board = found[0] if found else None
+        if board:
+            board.enabled, board.status, board.company_name = True, "verified", company
+            save(board)
+        else:
+            registry.add_board(provider="careerpage", slug=slug, company_name=company, board_name=None, status="verified",
+                            verify_reason="careers page with jobs in plain HTML (allowed by robots.txt)",
+                            discovered_via="career_page", enabled=True, open_jobs=total, last_checked_at=now)
+        added += 1
+    if not args.dry_run:
+        refresh_targets(db)
     print(f"{'Would add' if args.dry_run else 'Added'} {added} careers pages." +
           ("" if args.dry_run else " They are fetched every hour by the scheduler (source: careerpage)."))
     return 0

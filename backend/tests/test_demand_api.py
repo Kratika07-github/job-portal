@@ -1,6 +1,6 @@
 """
-Agent 4 API (PR 3): the route functions on an in-memory SQLite database with the real models. Skipped where
-SQLAlchemy or FastAPI is missing. Sign-in (401) and request validation (422) are FastAPI's: checked on the test DB
+Agent 4 API (PR 3): the route functions on mongomock (MongoDB in memory). Skipped where FastAPI or mongomock is
+missing. Sign-in (401) and request validation (422) are FastAPI's: checked on the test DB
 with demand_pg_check.py, not here.
 
     python -m unittest tests.test_demand_api -v
@@ -10,80 +10,83 @@ import importlib.util
 import unittest
 from datetime import datetime, timedelta, timezone
 
-HAS_DEPS = importlib.util.find_spec("sqlalchemy") is not None and importlib.util.find_spec("fastapi") is not None
+HAS_DEPS = importlib.util.find_spec("fastapi") is not None
 TODAY = datetime.now(timezone.utc).date()
 
 
-@unittest.skipUnless(HAS_DEPS, "SQLAlchemy / FastAPI not installed")
-class DemandApi(unittest.TestCase):
-    def setUp(self):
-        from sqlalchemy import create_engine, event
-        from sqlalchemy.orm import Session
-        from sqlalchemy.pool import StaticPool
+try:
+    import mongomock  # noqa: F401
+    from tests.test_mongo_radar import MongoTestCase
+    HAS_MONGOMOCK = True
+except ImportError:
+    MongoTestCase, HAS_MONGOMOCK = unittest.TestCase, False
 
-        from app.db import Base
+
+@unittest.skipUnless(HAS_DEPS and HAS_MONGOMOCK, "FastAPI / mongomock not installed")
+class DemandApi(MongoTestCase):
+    def setUp(self):
+        super().setUp()
         from app.demand import store
-        from app.eligibility.store import JobAssessment
-        from app.intel.store import JobIntel
-        from app.models import Job, JobEvent, TargetCompany, User
+        from app.mongo.docs import Doc
         from app.routes import opportunities as api
 
-        self.store, self.api, self.Job, self.User = store, api, Job, User
-        self.engine = create_engine("sqlite://", connect_args={"check_same_thread": False}, poolclass=StaticPool)
-
-        @event.listens_for(self.engine, "connect")
-        def _fk_on(dbapi_conn, _):
-            dbapi_conn.execute("PRAGMA foreign_keys=ON")
-
-        tables = [Job, JobIntel, JobAssessment, TargetCompany, User, JobEvent] + store.TABLES
-        Base.metadata.create_all(self.engine, tables=[t.__table__ for t in tables])
-        self.db = Session(self.engine)
-        self.member = User(email="member@qa.example.test", password_hash="x", is_admin=False)
-        self.admin = User(email="admin@qa.example.test", password_hash="x", is_admin=True)
-        self.db.add_all([self.member, self.admin])
+        self.store, self.api = store, api
+        self.member = Doc({"_id": 1, "id": 1, "email": "member@qa.example.test", "is_admin": False})
+        self.admin = Doc({"_id": 2, "id": 2, "email": "admin@qa.example.test", "is_admin": True})
         self.seed("acme", "Acme", "salesforce", recent=9, restricted=2)  # the design example: score 36.2
         self.seed("usonly", "US Only Co", "security", recent=4, restricted=4)  # excluded
         self.seed("smallco", "Small Co", "sap", recent=5, baseline=20)  # fires? V < 2 -> no trigger
-        self.store.score_day(self.db, TODAY, log=lambda *_: None)
-        self.db.commit()
+        self.store.score_day(None, TODAY, log=lambda *_: None)
         self.acme = self.trigger("acme")
 
-    def tearDown(self):
-        self.db.close()
-        self.engine.dispose()
+    def snap(self, day, key, family, new, **classes):
+        row = {"day": self.store.D(day), "company_key": key, "role_family": family, "new_openings": new,
+               "open_openings": new, "postings": new, "eligible": 0, "unconfirmed": 0, "review": 0, "restricted": 0}
+        row.update(classes)
+        self.c1["demand_snapshots"].insert_one({"_id": self.store._snapshot_id(day, key, family), **row})
 
     def seed(self, key, name, family, recent, restricted=0, baseline=4):
+        from app.mongo import ids
+
         s = self.store
-        self.db.add(s.DemandCompany(company_key=key, company=name, history_start=TODAY - timedelta(days=39)))
-        self.db.add(s.DemandSnapshot(day=TODAY - timedelta(days=30), company_key=key, role_family=family,
-                                     new_openings=baseline, open_openings=baseline, postings=baseline))
+        self.c1["demand_companies"].insert_one({"_id": key, "company_key": key, "company": name,
+                                                "history_start": s.D(TODAY - timedelta(days=39)), "target_id": None,
+                                                "company_type": None, "is_staffing": False})
+        self.snap(TODAY - timedelta(days=30), key, family, baseline)
         eligible = 2 if recent - restricted >= 2 else 0
-        self.db.add(s.DemandSnapshot(day=TODAY - timedelta(days=1), company_key=key, role_family=family,
-                                     new_openings=recent, open_openings=recent, postings=recent, eligible=eligible,
-                                     unconfirmed=recent - restricted - eligible, restricted=restricted))
+        self.snap(TODAY - timedelta(days=1), key, family, recent, eligible=eligible,
+                  unconfirmed=recent - restricted - eligible, restricted=restricted)
         for i in range(recent):
             job_id = abs(hash((key, i))) % 10_000_000 + 1
-            self.db.add(self.Job(id=job_id, source="greenhouse", source_job_id=f"{key}{i}", title=f"{name} role {i}",
-                                 company=name, job_url=f"https://example.test/{key}/{i}"))
-            self.db.add(s.OpeningLedger(cluster_key=f"{key}|{family} {i}|remote", company_key=key, company=name,
-                                        role_family=family, first_seen_on=TODAY - timedelta(days=1),
-                                        last_seen_on=TODAY - timedelta(days=1), posting_count=1, sources="greenhouse",
-                                        job_ids=[job_id]))
-        self.db.flush()
+            self.c1["jobs"].insert_one({"_id": job_id, "id": job_id, "source": "greenhouse", "source_job_id": f"{key}{i}",
+                                        "title": f"{name} role {i}", "company": name,
+                                        "job_url": f"https://example.test/{key}/{i}"})
+            oid = ids.next_id(self.c1, "opening_ledger")
+            self.c1["opening_ledger"].insert_one({"_id": oid, "id": oid, "cluster_key": f"{key}|{family} {i}|remote",
+                                                  "company_key": key, "company": name, "role_family": family,
+                                                  "first_seen_on": s.D(TODAY - timedelta(days=1)),
+                                                  "last_seen_on": s.D(TODAY - timedelta(days=1)), "posting_count": 1,
+                                                  "sources": "greenhouse", "job_ids": [job_id]})
 
     def trigger(self, key):
-        from sqlalchemy import select
-        return self.db.scalar(select(self.store.DemandTrigger).where(self.store.DemandTrigger.company_key == key))
+        from app.mongo.docs import Doc
+
+        t = self.c1["demand_triggers"].find_one({"company_key": key})
+        if t is None:
+            return None
+        d = Doc(t)
+        d["id"] = t["_id"]
+        return d
 
     def listing(self, **kw):
         args = dict(status=None, role_family=None, company=None, min_score=0.0, include_excluded=False, page=1,
-                    page_size=25, db=self.db)
+                    page_size=25)
         args.update(kw)
         return self.api.list_opportunities(**args)
 
     def move(self, status, user, trigger=None):
         return self.api.change_status((trigger or self.acme).id, self.api.StatusChange(status=status, note="qa"),
-                                      user=user, db=self.db)
+                                      user=user)
 
     def test_queue_default_is_open_and_not_excluded(self):
         out = self.listing()
@@ -104,12 +107,10 @@ class DemandApi(unittest.TestCase):
 
     def test_low_history_says_volume(self):
         s = self.store
-        self.db.add(s.DemandCompany(company_key="newco", company="NewCo", history_start=TODAY - timedelta(days=3)))
-        self.db.add(s.DemandSnapshot(day=TODAY, company_key="newco", role_family="sap", new_openings=6,
-                                     open_openings=6, postings=6))
-        self.db.commit()
-        self.store.score_day(self.db, TODAY, log=lambda *_: None)
-        self.db.commit()
+        self.c1["demand_companies"].insert_one({"_id": "newco", "company_key": "newco", "company": "NewCo",
+                                                "history_start": s.D(TODAY - timedelta(days=3)), "is_staffing": False})
+        self.snap(TODAY, "newco", "sap", 6)
+        self.store.score_day(None, TODAY, log=lambda *_: None)
         item = self.listing(company="NewCo")["items"][0]
         self.assertEqual(item["signal_kind"], "volume")
         self.assertIn("not acceleration", item["signal_note"])
@@ -117,17 +118,17 @@ class DemandApi(unittest.TestCase):
 
     def test_detail_and_404(self):
         from fastapi import HTTPException
-        d = self.api.get_opportunity(self.acme.id, db=self.db)
+        d = self.api.get_opportunity(self.acme.id)
         self.assertEqual([h["to"] for h in d["status_history"]], ["detected", "prioritized"])
         self.assertEqual(d["signals"][0]["type"], "hiring_velocity")
         self.assertEqual(d["skills"][0]["project"], "Salesforce Revenue Cloud rollout")
         self.assertEqual(d["history_start"], (TODAY - timedelta(days=39)).isoformat())
         with self.assertRaises(HTTPException) as ctx:
-            self.api.get_opportunity(999999, db=self.db)
+            self.api.get_opportunity(999999)
         self.assertEqual(ctx.exception.status_code, 404)
 
     def test_evidence_links_live_jobs(self):
-        ev = self.api.opportunity_evidence(self.acme.id, db=self.db)
+        ev = self.api.opportunity_evidence(self.acme.id)
         self.assertEqual(len(ev["openings"]), 9)
         first = ev["openings"][0]
         self.assertTrue(first["jobs"][0]["url"].startswith("https://example.test/acme/"))
@@ -141,7 +142,7 @@ class DemandApi(unittest.TestCase):
             self.move("confirmed", self.member)
         self.assertEqual(ctx.exception.status_code, 403)
         self.assertEqual(self.move("confirmed", self.admin)["status"], "confirmed")
-        hist = self.api.get_opportunity(self.acme.id, db=self.db)["status_history"]
+        hist = self.api.get_opportunity(self.acme.id)["status_history"]
         self.assertEqual([(h["to"], h["by_user"]) for h in hist][-2:],
                          [("buyer_qualification", self.member.id), ("confirmed", self.admin.id)])
 
@@ -157,12 +158,11 @@ class DemandApi(unittest.TestCase):
 
     def test_daily_run_keeps_a_persons_status(self):
         self.move("buyer_qualification", self.member)
-        self.store.score_day(self.db, TODAY, log=lambda *_: None)
-        self.db.commit()
+        self.store.score_day(None, TODAY, log=lambda *_: None)
         self.assertEqual(self.trigger("acme").status, "buyer_qualification")
 
     def test_velocity_series_fills_zero_days(self):
-        out = self.api.demand_velocity(company_key="acme", role_family="salesforce", days=35, db=self.db)
+        out = self.api.demand_velocity(company_key="acme", role_family="salesforce", days=35)
         self.assertEqual(len(out["series"]), 35)
         by_day = {d["day"]: d["new_openings"] for d in out["series"]}
         self.assertEqual(by_day[(TODAY - timedelta(days=1)).isoformat()], 9)
@@ -170,7 +170,7 @@ class DemandApi(unittest.TestCase):
         self.assertEqual(sum(by_day.values()), 13)
 
     def test_stats(self):
-        s = self.api.demand_stats(db=self.db)
+        s = self.api.demand_stats()
         self.assertEqual((s["triggers_by_status"]["prioritized"], s["triggers_by_status"]["detected"]), (1, 1))
         self.assertEqual(s["triggers_excluded"], 1)
         self.assertEqual(s["last_signal_day"], TODAY.isoformat())

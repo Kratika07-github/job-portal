@@ -209,11 +209,8 @@ class Robots:
 
 
 def main() -> int:
-    from sqlalchemy import select
-
     from app.config import get_settings
-    from app.db import SessionLocal
-    from app.models import AtsBoard
+    from app.mongo import registry
 
     parser = argparse.ArgumentParser(description="Check the URLs we fetch against each site's robots.txt (nothing is changed).")
     parser.add_argument("--source", help="only this source (e.g. workday, successfactors, workable)")
@@ -223,16 +220,13 @@ def main() -> int:
     settings = get_settings()
 
     work: list[tuple[str, str, str, str, str]] = []  # (source, board, company, what, url)
-    with SessionLocal() as db:
-        q = select(AtsBoard.provider, AtsBoard.slug, AtsBoard.company_name).where(AtsBoard.enabled.is_(True))
-        if args.source:
-            q = q.where(AtsBoard.provider == args.source)
-        for provider, slug, company in db.execute(q).all():
-            try:
-                for what, url in board_urls(provider, slug):
-                    work.append((provider, slug, company or "", what, url))
-            except ValueError:
-                continue
+    flt = {"enabled": True, **({"provider": args.source} if args.source else {})}
+    for b in registry.boards(flt, ("provider", "slug", "company_name")):
+        try:
+            for what, url in board_urls(b.provider, b.slug):
+                work.append((b.provider, b.slug, b.company_name or "", what, url))
+        except ValueError:
+            continue
     for source, urls in JOB_BOARD_URLS.items():
         if not args.source or args.source == source:
             work += [(source, "-", "", "list", u) for u in urls]

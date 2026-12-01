@@ -1,21 +1,18 @@
 # Ziventra Job Intelligence (System 1, Phase 1)
 
-Collects jobs from public remote-job APIs (Jobicy, Himalayas, RemoteOK), stores them in
-PostgreSQL, and shows them in a React dashboard.
+Collects jobs from public job APIs and company ATS boards, stores them in MongoDB Atlas (two clusters, see
+`backend/app/mongo/`), and shows them in a React dashboard. (Postgres until 30 Nov 2026.)
 
 ```
 job_portal/
-├── backend/                 FastAPI + SQLAlchemy + Alembic (Python)
+├── backend/                 FastAPI + MongoDB (pymongo)
 │   ├── app/
 │   │   ├── main.py          API app (CORS, routers, /health)
 │   │   ├── config.py        settings from backend/.env
-│   │   ├── db.py            database connection
-│   │   ├── models.py        tables: sources, sync_runs, jobs
+│   │   ├── mongo/           MongoDB: clients, 80% cluster router, ids, indexes, compression, setup
 │   │   ├── schemas.py       API response shapes
 │   │   ├── routes/          /v1/jobs, /v1/stats, /v1/sources
 │   │   └── ingest/          connectors (Jobicy, Himalayas, RemoteOK), sync service, CLI
-│   ├── alembic/             database migrations
-│   ├── alembic.ini
 │   ├── requirements.txt
 │   └── .env.example
 ├── frontend/                React + Vite + TypeScript + Tailwind + TanStack Query
@@ -37,16 +34,13 @@ job_portal/
 
 - Python 3.10+ (you have 3.12)
 - Node.js 18+ (`node --version`; install the LTS from nodejs.org if missing)
-- PostgreSQL running locally
+- MongoDB: two MongoDB Atlas clusters (Free, 512 MB each), or a local `mongod` for development
 
 ## 1. Database
 
-```bash
-createdb job_portal
-```
-
-If `createdb` is not found and you use Postgres.app, open Postgres.app → Settings and follow
-"Configure your $PATH", then open a new terminal.
+Put the connection strings in `backend/.env` (never in chat, code or commits):
+`MONGODB_URI_MAIN` (cluster 1: live data) and `MONGODB_URI_OVERFLOW` (cluster 2: job descriptions, and history
+once cluster 1 is 80% full). Collections and indexes are created by `python -m app.mongo.setup`.
 
 ## 2. Backend (terminal 1)
 
@@ -55,9 +49,9 @@ cd backend
 python3 -m venv .venv
 source .venv/bin/activate
 pip install -r requirements.txt
-cp .env.example .env            # edit DATABASE_URL only if your Postgres needs a user/password
-alembic upgrade head            # creates the tables and the 3 sources
-python -m app.ingest.cli        # first fetch: jobs go into Postgres (1-3 minutes)
+cp .env.example .env            # then set MONGODB_URI_MAIN / MONGODB_URI_OVERFLOW
+python -m app.mongo.setup       # indexes + helper fields (safe to repeat)
+python -m app.ingest.cli        # fetch: jobs go into MongoDB
 uvicorn app.main:app --reload --port 8000
 ```
 
@@ -338,6 +332,23 @@ python -m app.ingest.cleanup --dry-run      # count per source, delete nothing
 python -m app.ingest.cleanup                # delete now
 ```
 
+### S3 archive (before the delete)
+
+With `JOBS_ARCHIVE=s3` (default) the old jobs are first uploaded to Amazon S3, one folder per posting day:
+`s3://<AWS_S3_BUCKET_NAME>/jobs/2026-11-29/part-<archive time>.jsonl.gz` (one JSON line per job: job, description,
+Agent 2 intel, Agent 3 assessment). Only jobs whose file was uploaded (and size-checked) are deleted; on an S3 error
+they stay and the next cleanup tries again (shown on the Sources page health). Settings in `backend/.env`:
+`AWS_REGION`, `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`, `AWS_S3_BUCKET_NAME` (never commit them).
+`JOBS_ARCHIVE=off` deletes without archiving.
+
+```bash
+python -m app.archive.cli check            # bucket write / read test
+python -m app.archive.cli run --dry-run    # which days / how many jobs would go now
+python -m app.archive.cli status           # last archive runs
+python -m app.archive.cli days             # posting-day folders
+python -m app.archive.cli show 2026-11-29  # one day: count per source + a few titles
+```
+
 ## We Work Remotely
 
 Public RSS feed of every job on the board (`weworkremotely.com/remote-jobs.rss`), one request, no key.
@@ -380,9 +391,11 @@ Target names shorter than 4 letters (GTT, TCS) are never confirmed by name alone
 
 ## Troubleshooting
 
-- **`role "..." does not exist` or password errors**: set `DATABASE_URL` in `backend/.env`, e.g.
-  `postgresql+psycopg://postgres:yourpassword@localhost:5432/job_portal`.
-- **`connection refused`**: Postgres is not running. Start Postgres.app (or `brew services start postgresql@16`).
+- **`MONGODB_URI_MAIN is not set`**: add the Atlas connection strings to `backend/.env`.
+- **`ServerSelectionTimeoutError`**: Atlas cannot be reached: check the internet connection and that this
+  machine's IP is in Atlas → Network Access.
+- **New connector**: add its source once with
+  `python -m app.mongo.setup --add-source NAME "Display name" BASE_URL` (was an alembic migration).
 - **Dashboard says "Could not load data"**: the backend is not running on port 8000.
 - **A source shows Failed**: open the Sources page to see the error. HTTP 403/429 repeatedly means
   the API is blocking; add a contact to `USER_AGENT` in `backend/.env`.

@@ -215,23 +215,26 @@ def rank(contacts: list[dict], role_family: str | None = None, title: str | None
     return out
 
 
-# ---------------------------------------------------------------- database
+# ---------------------------------------------------------------- database (MongoDB)
+
+def _db():
+    from app.mongo.client import main_db
+
+    return main_db()
+
 
 def vendor_keys_for_company(db, company: str | None) -> tuple[set[str], set[int]]:
     """normalised vendor names and target ids that a job's company stands for (target name or its board company)."""
-    from sqlalchemy import select
-
-    from app.models import TargetCompany, VendorContact
-
     key = normalize_name(company or "")[:200]
     if not key:
         return set(), set()
+    mdb = _db()
+    with_contacts = [t for t in mdb["vendor_contacts"].distinct("target_id") if t is not None]
     ids = set()
-    with_contacts = select(VendorContact.target_id).where(VendorContact.target_id.is_not(None)).distinct()
-    for tid, name_key, board in db.execute(select(TargetCompany.id, TargetCompany.name_key, TargetCompany.board_company)
-                                           .where(TargetCompany.id.in_(with_contacts))):
-        if key == name_key or (board and key == normalize_name(board)):
-            ids.add(tid)
+    for t in mdb["target_companies"].find({"id": {"$in": with_contacts}}, {"id": 1, "name_key": 1, "board_company": 1}):
+        board = t.get("board_company")
+        if key == t.get("name_key") or (board and key == normalize_name(board)):
+            ids.add(t["id"])
     return {key}, ids
 
 
@@ -240,46 +243,21 @@ def companies_matching(companies, keys: set[str]) -> list[str]:
     return sorted({c for c in companies if c and normalize_name(c) in keys})
 
 
-_VENDOR_CACHE: dict = {"at": 0.0, "keys": set(), "companies": []}
-VENDOR_CACHE_SECONDS = 600
+def vendor_companies(db=None, max_age: float = 600) -> tuple[set[str], list[str]]:
+    """(normalised vendor names, job company names of vendors with contacts), cached 10 minutes (app/mongo/web.py)."""
+    from app.mongo import web
 
-
-def vendor_companies(db, max_age: float = VENDOR_CACHE_SECONDS) -> tuple[set[str], list[str]]:
-    """(normalised vendor names, job company names that belong to a vendor with contacts), cached 10 minutes.
-
-    A vendor counts by its own name, its target's name or the target's board company. Used by the Jobs page
-    "Vendor contact" filter and tag; a new import shows up within 10 minutes.
-    """
-    import time
-
-    from sqlalchemy import select
-
-    from app.models import Job, TargetCompany, VendorContact
-
-    now = time.monotonic()
-    if _VENDOR_CACHE["at"] and now - _VENDOR_CACHE["at"] < max_age:
-        return _VENDOR_CACHE["keys"], _VENDOR_CACHE["companies"]
-    keys = {k for k in db.scalars(select(VendorContact.vendor_key).distinct()) if k}
-    with_contacts = select(VendorContact.target_id).where(VendorContact.target_id.is_not(None)).distinct()
-    for name_key, board in db.execute(select(TargetCompany.name_key, TargetCompany.board_company)
-                                      .where(TargetCompany.id.in_(with_contacts))):
-        keys.add(name_key)
-        if board:
-            keys.add(normalize_name(board))
-    keys.discard("")
-    companies = companies_matching(db.scalars(select(Job.company).distinct()), keys) if keys else []
-    _VENDOR_CACHE.update(at=now, keys=keys, companies=companies)
-    return keys, companies
+    return web.vendor_companies(max_age)
 
 
 def import_contacts(path: str | Path, dry_run: bool = False, log=print) -> dict:
     """Add / update contacts from the sheet; prints a per-vendor report (matched target, jobs, ways to reach)."""
     from datetime import datetime, timezone
 
-    from sqlalchemy import func, select
+    from pymongo import UpdateOne
 
-    from app.db import SessionLocal
-    from app.models import Job, TargetCompany, VendorContact
+    from app.mongo import ids
+    from app.mongo.docs import Doc
     from app.targets.lists import name_key
 
     p = Path(path).expanduser()
@@ -298,49 +276,47 @@ def import_contacts(path: str | Path, dry_run: bool = False, log=print) -> dict:
     now = datetime.now(timezone.utc)
     counts = {"rows": len(rows), "contacts": len(contacts), "skipped_rows": skipped, "vendors": len(by_vendor),
               "vendors_matched": 0, "new": 0, "updated": 0}
-    with SessionLocal() as db:
-        targets = {t.name_key: t for t in db.scalars(select(TargetCompany))}
-        jobs_by_key: dict[str, int] = {}
-        for company, n in db.execute(select(Job.company, func.count()).group_by(Job.company)):
-            k = normalize_name(company)
-            if k:
-                jobs_by_key[k] = jobs_by_key.get(k, 0) + n
-        log(f"{'vendor':<32} {'target':<8} {'jobs':>6} {'7d':>5} {'contacts':>8} {'work':>5} {'pers':>5} {'li':>5} {'phone':>5}")
-        for vendor, items in sorted(by_vendor.items(), key=lambda kv: kv[0].lower()):
-            t = targets.get(name_key(vendor))
-            names = {normalize_name(vendor)} | ({normalize_name(t.board_company)} if t and t.board_company else set())
-            jobs = sum(jobs_by_key.get(n, 0) for n in names if n)
-            jobs7 = 0
-            if t:
-                counts["vendors_matched"] += 1
-                jobs7 = t.jobs_7d or 0
-            work = sum(1 for c in items if c["work_email"])
-            pers = sum(1 for c in items if not c["work_email"] and c["personal_email"])
-            li = sum(1 for c in items if channel(c) == "linkedin")
-            ph = sum(1 for c in items if c["phone"] or c["company_phone"])
-            log(f"{vendor[:32]:<32} {('yes' if t else 'NO'):<8} {jobs:>6} {jobs7:>5} {len(items):>8} {work:>5} {pers:>5} {li:>5} {ph:>5}")
-            for c in items:
-                c["target_id"] = t.id if t else None
+    mdb = _db()
+    targets = {t["name_key"]: Doc(t) for t in mdb["target_companies"].find()}
+    jobs_by_key: dict[str, int] = {}
+    for r in mdb["jobs"].aggregate([{"$group": {"_id": "$company", "n": {"$sum": 1}}}]):
+        k = normalize_name(r["_id"] or "")
+        if k:
+            jobs_by_key[k] = jobs_by_key.get(k, 0) + r["n"]
+    log(f"{'vendor':<32} {'target':<8} {'jobs':>6} {'7d':>5} {'contacts':>8} {'work':>5} {'pers':>5} {'li':>5} {'phone':>5}")
+    for vendor, items in sorted(by_vendor.items(), key=lambda kv: kv[0].lower()):
+        t = targets.get(name_key(vendor))
+        names = {normalize_name(vendor)} | ({normalize_name(t.board_company)} if t and t.board_company else set())
+        jobs = sum(jobs_by_key.get(n, 0) for n in names if n)
+        jobs7 = 0
+        if t:
+            counts["vendors_matched"] += 1
+            jobs7 = t.jobs_7d or 0
+        work = sum(1 for c in items if c["work_email"])
+        pers = sum(1 for c in items if not c["work_email"] and c["personal_email"])
+        li = sum(1 for c in items if channel(c) == "linkedin")
+        ph = sum(1 for c in items if c["phone"] or c["company_phone"])
+        log(f"{vendor[:32]:<32} {('yes' if t else 'NO'):<8} {jobs:>6} {jobs7:>5} {len(items):>8} {work:>5} {pers:>5} {li:>5} {ph:>5}")
+        for c in items:
+            c["target_id"] = t.id if t else None
 
-        existing = {v.contact_key: v for v in db.scalars(select(VendorContact))}
-        for key, c in contacts.items():
-            old = existing.get(key)
-            if old is None:
-                counts["new"] += 1
-                if not dry_run:
-                    db.add(VendorContact(imported_at=now, **c))
-            else:
-                changed = any(getattr(old, k) != v for k, v in c.items() if k != "source_file")
-                if changed:
-                    counts["updated"] += 1
-                    if not dry_run:
-                        for k, v in c.items():
-                            setattr(old, k, v)
-                        old.imported_at = now
-        if dry_run:
-            db.rollback()
-        else:
-            db.commit()
+    col = mdb["vendor_contacts"]
+    existing = {v["contact_key"]: v for v in col.find()}
+    new_docs, updates = [], []
+    for key, c in contacts.items():
+        old = existing.get(key)
+        if old is None:
+            counts["new"] += 1
+            new_docs.append(c)
+        elif any(old.get(k) != v for k, v in c.items() if k != "source_file"):
+            counts["updated"] += 1
+            updates.append(UpdateOne({"_id": old["_id"]}, {"$set": {**c, "imported_at": now}}))
+    if not dry_run:
+        if new_docs:
+            first = ids.next_id(mdb, "vendor_contacts", len(new_docs))
+            col.insert_many([{"_id": first + i, "id": first + i, "imported_at": now, **c} for i, c in enumerate(new_docs)])
+        for i in range(0, len(updates), 1000):
+            col.bulk_write(updates[i:i + 1000], ordered=False)
     log(f"\n{counts}" + ("  (dry run, nothing written)" if dry_run else ""))
     log("job counts: jobs whose company name is the vendor's (or its matched board's); 7d = target list count")
     return counts

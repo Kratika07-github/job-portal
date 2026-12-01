@@ -394,12 +394,10 @@ def site_total(session: requests.Session, slug: str, pattern: str | None = None)
 def main() -> int:
     import csv
 
-    from sqlalchemy import select
-
     from app.config import get_settings
-    from app.db import SessionLocal
     from app.ingest.connectors import make_session
-    from app.models import AtsBoard, TargetCompany
+    from app.mongo import registry
+    from app.mongo.docs import save
     from app.targets.match import refresh_targets
 
     parser = argparse.ArgumentParser(description="Add careers sites that list their jobs in a sitemap as boards.")
@@ -432,46 +430,47 @@ def main() -> int:
 
     added = 0
     now = datetime.now(timezone.utc)
-    with SessionLocal() as db:
-        targets = {t.name.lower(): t.name for t in db.scalars(select(TargetCompany)).all()}
-        for name, sitemap, pattern in wanted:
-            slug = slug_of(sitemap)
-            company = targets.get(name.lower(), name)
-            rules = _Rules(session)
-            try:
-                if not rules.allows(url_of(slug)):
-                    raise RobotsDisallowed("robots.txt does not allow the sitemap")
-                listed = list_jobs(session, slug, pattern, rules, MIN_DELAY)
-            except Exception as exc:
-                print(f"  {company[:28]:<28} {slug[:55]:<55} not usable: {exc}")
-                continue
-            items = sorted(listed.items(), key=lambda kv: parse_date(kv[1]["lastmod"]) or datetime.min.replace(tzinfo=timezone.utc),
-                           reverse=True)
-            sample = ""
-            if items:
-                page = job_page(session, items[0][1]["url"])
-                sample = f"newest: {page.get('title') or '(no title)'} | date: {page.get('posted') or 'none'}"
-            print(f"  {company[:28]:<28} {slug[:55]:<55} {len(listed):>6} jobs  {sample[:90]}")
-            print(f"  {'':<28} shape: {pattern}")
-            for _, v in items[:2]:
-                print(f"  {'':<28} e.g. {v['url'][:110]}")
-            if not listed:
-                continue
-            if args.dry_run:
-                added += 1
-                continue
-            board = db.scalars(select(AtsBoard).where(AtsBoard.provider == "sitemap", AtsBoard.slug == slug)).first()
-            if board:
-                board.enabled, board.status, board.company_name, board.url_pattern = True, "verified", company, pattern
-            else:
-                db.add(AtsBoard(provider="sitemap", slug=slug, company_name=company, board_name=None, status="verified",
-                                verify_reason="jobs listed in the site's sitemap (allowed by robots.txt)",
-                                discovered_via="sitemap_probe", enabled=True, open_jobs=len(listed),
-                                last_checked_at=now, url_pattern=pattern))
+    db = None  # MongoDB
+    targets = {t.name.lower(): t.name for t in registry.targets() if t.name}
+    for name, sitemap, pattern in wanted:
+        slug = slug_of(sitemap)
+        company = targets.get(name.lower(), name)
+        rules = _Rules(session)
+        try:
+            if not rules.allows(url_of(slug)):
+                raise RobotsDisallowed("robots.txt does not allow the sitemap")
+            listed = list_jobs(session, slug, pattern, rules, MIN_DELAY)
+        except Exception as exc:
+            print(f"  {company[:28]:<28} {slug[:55]:<55} not usable: {exc}")
+            continue
+        items = sorted(listed.items(), key=lambda kv: parse_date(kv[1]["lastmod"]) or datetime.min.replace(tzinfo=timezone.utc),
+                       reverse=True)
+        sample = ""
+        if items:
+            page = job_page(session, items[0][1]["url"])
+            sample = f"newest: {page.get('title') or '(no title)'} | date: {page.get('posted') or 'none'}"
+        print(f"  {company[:28]:<28} {slug[:55]:<55} {len(listed):>6} jobs  {sample[:90]}")
+        print(f"  {'':<28} shape: {pattern}")
+        for _, v in items[:2]:
+            print(f"  {'':<28} e.g. {v['url'][:110]}")
+        if not listed:
+            continue
+        if args.dry_run:
             added += 1
-        if not args.dry_run:
-            db.commit()
-            refresh_targets(db)
+            continue
+        found = registry.boards({"provider": "sitemap", "slug": slug})
+        board = found[0] if found else None
+        if board:
+            board.enabled, board.status, board.company_name, board.url_pattern = True, "verified", company, pattern
+            save(board)
+        else:
+            registry.add_board(provider="sitemap", slug=slug, company_name=company, board_name=None, status="verified",
+                            verify_reason="jobs listed in the site's sitemap (allowed by robots.txt)",
+                            discovered_via="sitemap_probe", enabled=True, open_jobs=len(listed),
+                            last_checked_at=now, url_pattern=pattern)
+        added += 1
+    if not args.dry_run:
+        refresh_targets(db)
     print(f"{'Would add' if args.dry_run else 'Added'} {added} sitemaps." +
           ("" if args.dry_run else " They are fetched every 2 hours by the scheduler (source: sitemap)."))
     return 0

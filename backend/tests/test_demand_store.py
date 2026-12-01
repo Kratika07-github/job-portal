@@ -1,7 +1,6 @@
 """
-Agent 4 (Project Trigger Detective) store tests: record_openings on the real models in an in-memory SQLite
-database (jobs, job_intel, job_assessments, target_companies, users + the six demand tables). Skipped where
-SQLAlchemy is missing. Nothing touches the shared database.
+Agent 4 (Project Trigger Detective) store tests on mongomock (MongoDB in memory: jobs, job_intel, job_assessments,
+target_companies + the demand collections). Skipped where mongomock is missing. Nothing touches the shared database.
 
     python -m unittest tests.test_demand_store -v
 """
@@ -10,7 +9,6 @@ import importlib.util
 import unittest
 from datetime import date, datetime, timedelta, timezone
 
-HAS_SQLALCHEMY = importlib.util.find_spec("sqlalchemy") is not None
 
 DAY1 = date(2026, 12, 1)
 DAY2 = DAY1 + timedelta(days=1)
@@ -21,65 +19,68 @@ def at(day: date, hour: int = 9) -> datetime:
     return datetime(day.year, day.month, day.day, hour, tzinfo=timezone.utc)
 
 
-@unittest.skipUnless(HAS_SQLALCHEMY, "SQLAlchemy not installed")
-class DemandStoreBase(unittest.TestCase):
+try:
+    import mongomock  # noqa: F401
+    from tests.test_mongo_radar import MongoTestCase
+    HAS_MONGOMOCK = True
+except ImportError:
+    MongoTestCase, HAS_MONGOMOCK = unittest.TestCase, False
+
+
+@unittest.skipUnless(HAS_MONGOMOCK, "pip install mongomock")
+class DemandStoreBase(MongoTestCase):
+    """Agent 4 on MongoDB (mongomock): jobs, job_intel, job_assessments, target_companies + the demand collections."""
+
     def setUp(self):
-        from sqlalchemy import create_engine, event
-        from sqlalchemy.orm import Session
-        from sqlalchemy.pool import StaticPool
-
-        from app.db import Base
+        super().setUp()
         from app.demand import store
-        from app.eligibility.store import JobAssessment
         from app.intel.rules import RULES_VERSION
-        from app.intel.store import JobIntel
-        from app.models import Job, JobEvent, TargetCompany, User
 
-        self.store, self.Job, self.JobIntel, self.JobAssessment = store, Job, JobIntel, JobAssessment
-        self.TargetCompany, self.RULES, self.JobEvent = TargetCompany, RULES_VERSION, JobEvent
-        self.engine = create_engine("sqlite://", connect_args={"check_same_thread": False}, poolclass=StaticPool)
-
-        @event.listens_for(self.engine, "connect")
-        def _fk_on(dbapi_conn, _):  # SQLite needs this for ON DELETE CASCADE / SET NULL
-            dbapi_conn.execute("PRAGMA foreign_keys=ON")
-
-        tables = [Job, JobIntel, JobAssessment, TargetCompany, User, JobEvent] + store.TABLES
-        Base.metadata.create_all(self.engine, tables=[t.__table__ for t in tables])
-        self.db = Session(self.engine)
+        self.store, self.RULES, self.db = store, RULES_VERSION, None
         self.logs = []
-
-    def tearDown(self):
-        self.db.close()
-        self.engine.dispose()
 
     def add_job(self, job_id, cluster="acme|salesforce developer|remote", company="Acme Inc.", family="salesforce",
                 is_tech=True, rules=None, posted=DAY1, seen=DAY1, cls=None, source="greenhouse", intel=True):
-        self.db.add(self.Job(id=job_id, source=source, source_job_id=f"q{job_id}", title="Salesforce Developer",
-                             company=company, posted_at=at(posted) if posted else None, first_seen_at=at(seen),
-                             last_seen_at=at(seen)))
-        self.db.flush()
+        self.c1["jobs"].insert_one({"_id": job_id, "id": job_id, "source": source, "source_job_id": f"q{job_id}",
+                                    "title": "Salesforce Developer", "company": company,
+                                    "posted_at": at(posted) if posted else None, "first_seen_at": at(seen),
+                                    "last_seen_at": at(seen)})
         if intel:
-            self.db.add(self.JobIntel(job_id=job_id, rules_version=rules or self.RULES, input_hash="h",
-                                      lifecycle_state="normalized", role_family=family, is_tech=is_tech,
-                                      has_restriction=False, cluster_key=cluster, data={}, processed_at=at(seen)))
+            self.c1["job_intel"].insert_one({"_id": job_id, "job_id": job_id, "rules_version": rules or self.RULES,
+                                             "input_hash": "h", "lifecycle_state": "normalized", "role_family": family,
+                                             "is_tech": is_tech, "has_restriction": False, "cluster_key": cluster,
+                                             "processed_at": at(seen)})
         if cls:
-            self.db.add(self.JobAssessment(job_id=job_id, classification=cls, india_based=False, assess_version="t",
-                                           input_hash="h", data={}, assessed_at=at(seen), changed_at=at(seen)))
-        self.db.commit()
+            self.c1["job_assessments"].insert_one({"_id": job_id, "job_id": job_id, "classification": cls,
+                                                   "india_based": False, "assess_version": "t", "input_hash": "h",
+                                                   "assessed_at": at(seen), "changed_at": at(seen)})
+
+    def delete_job(self, job_id):
+        """The 4-day cleanup: the job with its intel and assessment."""
+        for name in ("jobs", "job_intel", "job_assessments"):
+            self.c1[name].delete_one({"_id": job_id})
 
     def record(self, day, force=False):
         return self.store.record_openings(self.db, today=day, force=force, log=self.logs.append)
 
     def ledger(self):
-        from sqlalchemy import select
-        return {r.cluster_key: r for r in self.db.scalars(select(self.store.OpeningLedger))}
+        return {r["cluster_key"]: self.store._doc(r, "opening_ledger") for r in self.c1["opening_ledger"].find()}
 
     def snapshots(self):
-        from sqlalchemy import select
-        return {(r.day, r.company_key, r.role_family): r for r in self.db.scalars(select(self.store.DemandSnapshot))}
+        rows = [self.store._doc(r, "demand_snapshots") for r in self.c1["demand_snapshots"].find()]
+        return {(r.day, r.company_key, r.role_family): r for r in rows}
 
     def company(self, key):
-        return self.db.get(self.store.DemandCompany, key)
+        return self.store._doc(self.c1["demand_companies"].find_one({"_id": key}), "demand_companies")
+
+    def add_target(self, name, company_type):
+        from app.mongo import ids
+        from app.targets.lists import name_key
+
+        tid = ids.next_id(self.c1, "target_companies")
+        self.c1["target_companies"].insert_one({"_id": tid, "id": tid, "name_key": name_key(name), "name": name,
+                                                "company_type": company_type})
+        return tid
 
 
 class Coverage(DemandStoreBase):
@@ -148,8 +149,7 @@ class Ledger(DemandStoreBase):
     def test_opening_outlives_its_deleted_job(self):
         self.add_job(1)
         self.record(DAY1)
-        self.db.delete(self.db.get(self.Job, 1))  # the 4-day cleanup; job_intel goes with it (cascade)
-        self.db.commit()
+        self.delete_job(1)  # the 4-day cleanup; job_intel goes with it
         self.add_job(2, cluster="beta|qa engineer|remote", company="Beta LLC", family="qa_testing", posted=DAY2, seen=DAY2)
         self.record(DAY2)
         row = self.ledger()["acme|salesforce developer|remote"]
@@ -161,8 +161,7 @@ class Ledger(DemandStoreBase):
     def test_repost_with_a_new_job_id_is_not_new(self):
         self.add_job(1)
         self.record(DAY1)
-        self.db.delete(self.db.get(self.Job, 1))
-        self.db.commit()
+        self.delete_job(1)
         self.add_job(5, posted=DAY3, seen=DAY3)  # same opening posted again two days later
         counts = self.record(DAY3)
         self.assertEqual((counts["openings_new"], counts["openings_seen_again"]), (0, 1))
@@ -197,13 +196,8 @@ class Companies(DemandStoreBase):
         self.assertEqual(self.company("acme").history_start, DAY1)  # unchanged
 
     def test_target_match_and_staffing(self):
-        from app.targets.lists import name_key
-
-        self.db.add(self.TargetCompany(name_key=name_key("Brightline Staffing"), name="Brightline Staffing",
-                                       company_type="Staffing Prime"))
-        self.db.add(self.TargetCompany(name_key=name_key("Acme Corporation"), name="Acme Corporation",
-                                       company_type="End Client / Product"))
-        self.db.commit()
+        self.add_target("Brightline Staffing", "Staffing Prime")
+        self.add_target("Acme Corporation", "End Client / Product")
         self.add_job(1, company="ACME Corp.")
         self.add_job(2, cluster="brightline|salesforce developer|remote", company="Brightline Staffing")
         self.add_job(3, cluster="nobody|salesforce developer|remote", company="Nobody Ltd")
@@ -234,13 +228,15 @@ class Retention(DemandStoreBase):
         store = self.store
         old = DAY1 - timedelta(days=settings.LEDGER_KEEP_DAYS + 1)
         kept = DAY1 - timedelta(days=settings.LEDGER_KEEP_DAYS - 1)
-        for key, last in (("old|x|remote", old), ("kept|x|remote", kept)):
-            self.db.add(store.OpeningLedger(cluster_key=key, company_key=key.split("|")[0], company=key,
-                                            role_family="sap", first_seen_on=last, last_seen_on=last, posting_count=1))
+        for i, (key, last) in enumerate((("old|x|remote", old), ("kept|x|remote", kept)), start=1):
+            self.c1["opening_ledger"].insert_one({"_id": 900 + i, "id": 900 + i, "cluster_key": key,
+                                                  "company_key": key.split("|")[0], "company": key, "role_family": "sap",
+                                                  "first_seen_on": store.D(last), "last_seen_on": store.D(last),
+                                                  "posting_count": 1})
         very_old = DAY1 - timedelta(days=settings.SNAPSHOT_KEEP_DAYS + 1)
-        self.db.add(store.DemandSnapshot(day=very_old, company_key="old", role_family="sap", new_openings=1,
-                                         open_openings=1, postings=1))
-        self.db.commit()
+        self.c1["demand_snapshots"].insert_one({"_id": store._snapshot_id(very_old, "old", "sap"), "day": store.D(very_old),
+                                                "company_key": "old", "role_family": "sap", "new_openings": 1,
+                                                "open_openings": 1, "postings": 1})
         self.add_job(1)
         counts = self.record(DAY1)
         self.assertEqual(set(self.ledger()), {"kept|x|remote", "acme|salesforce developer|remote"})
@@ -264,27 +260,27 @@ class Triggers(DemandStoreBase):
     """PR 2: velocity signals and triggers from snapshots + ledger rows written directly."""
 
     def add_company(self, key, start, staffing=False, target=None, name=None):
-        target_id = None
-        if target:
-            from app.targets.lists import name_key
-            t = self.TargetCompany(name_key=name_key(target), name=target, company_type="Staffing Prime" if staffing
-                                   else "End Client / Product")
-            self.db.add(t)
-            self.db.flush()
-            target_id = t.id
-        self.db.add(self.store.DemandCompany(company_key=key, company=name or key.title(), history_start=start,
-                                             target_id=target_id, company_type="Staffing Prime" if staffing else None,
-                                             is_staffing=staffing))
+        target_id = self.add_target(target, "Staffing Prime" if staffing else "End Client / Product") if target else None
+        self.c1["demand_companies"].insert_one({"_id": key, "company_key": key, "company": name or key.title(),
+                                                "history_start": self.store.D(start), "target_id": target_id,
+                                                "company_type": "Staffing Prime" if staffing else None,
+                                                "is_staffing": staffing})
 
     def add_snap(self, day, key, family, new, **classes):
-        self.db.add(self.store.DemandSnapshot(day=day, company_key=key, role_family=family, new_openings=new,
-                                              open_openings=new, postings=new, **classes))
+        row = {"day": self.store.D(day), "company_key": key, "role_family": family, "new_openings": new,
+               "open_openings": new, "postings": new, "eligible": 0, "unconfirmed": 0, "review": 0, "restricted": 0}
+        row.update(classes)
+        self.c1["demand_snapshots"].insert_one({"_id": self.store._snapshot_id(day, key, family), **row})
 
     def add_openings(self, key, family, first, n, sources="greenhouse"):
+        from app.mongo import ids
+
         for i in range(n):
-            self.db.add(self.store.OpeningLedger(cluster_key=f"{key}|{family} {first} {i}|remote", company_key=key,
-                                                 company=key, role_family=family, first_seen_on=first,
-                                                 last_seen_on=first, posting_count=1, sources=sources, job_ids=[i + 1]))
+            oid = ids.next_id(self.c1, "opening_ledger")
+            self.c1["opening_ledger"].insert_one({"_id": oid, "id": oid, "cluster_key": f"{key}|{family} {first} {i}|remote",
+                                                  "company_key": key, "company": key, "role_family": family,
+                                                  "first_seen_on": self.store.D(first), "last_seen_on": self.store.D(first),
+                                                  "posting_count": 1, "sources": sources, "job_ids": [i + 1]})
 
     def design_example(self, key="acme", start=T - timedelta(days=39), staffing=False, target=None):
         self.add_company(key, start, staffing=staffing, target=target)
@@ -292,25 +288,27 @@ class Triggers(DemandStoreBase):
         self.add_snap(T - timedelta(days=20), key, "salesforce", 2)
         self.add_snap(T - timedelta(days=1), key, "salesforce", 9, eligible=2, unconfirmed=5, restricted=2)
         self.add_openings(key, "salesforce", T - timedelta(days=1), 9)
-        self.db.commit()
 
     def score(self, day=T):
-        counts = self.store.score_day(self.db, day, log=self.logs.append)
-        self.db.commit()
-        return counts
+        return self.store.score_day(self.db, day, log=self.logs.append)
 
     def triggers(self):
-        from sqlalchemy import select
-        return list(self.db.scalars(select(self.store.DemandTrigger)))
+        from app.mongo.docs import Doc
+
+        rows = []
+        for t in self.c1["demand_triggers"].find().sort("_id", 1):
+            d = Doc(t)
+            d["id"] = t["_id"]
+            rows.append(d)
+        return rows
 
     def events(self):
-        from sqlalchemy import select
-        return list(self.db.scalars(select(self.JobEvent)))
+        from app.mongo.docs import Doc
+
+        return [Doc(e) for e in self.c1["job_events"].find().sort("_id", 1)]
 
     def history(self):
-        from sqlalchemy import select
-        return [(h.from_status, h.to_status) for h in self.db.scalars(
-            select(self.store.DemandTriggerHistory).order_by(self.store.DemandTriggerHistory.id))]
+        return [(h["from_status"], h["to_status"]) for h in self.store.trigger_history(self.triggers()[0].id)]
 
     def test_design_example_is_prioritized_with_one_event(self):
         self.design_example()
@@ -329,17 +327,15 @@ class Triggers(DemandStoreBase):
         self.design_example()
         self.score()
         self.score()
-        from sqlalchemy import func, select
-        signals = self.db.scalar(select(func.count()).select_from(self.store.DemandSignal))
+        signals = self.c1["demand_signals"].count_documents({})
         self.assertEqual((len(self.triggers()), len(self.events()), signals, len(self.history())), (1, 1, 1, 2))
 
     def test_a_persons_status_is_never_moved(self):
         self.design_example()
         self.score()
         (t,) = self.triggers()
-        t.status = "buyer_qualification"
+        self.c1["demand_triggers"].update_one({"_id": t.id}, {"$set": {"status": "buyer_qualification"}})
         self.add_snap(T + timedelta(days=1), "acme", "salesforce", 3)
-        self.db.commit()
         self.score(T + timedelta(days=1))
         (t,) = self.triggers()
         self.assertEqual(t.status, "buyer_qualification")
@@ -357,7 +353,6 @@ class Triggers(DemandStoreBase):
         self.add_company("newco", T - timedelta(days=4))
         self.add_snap(T, "newco", "sap", 5)
         self.add_openings("newco", "sap", T, 5)
-        self.db.commit()
         self.score()
         (t,) = self.triggers()
         self.assertTrue(t.metrics["low_history"])
@@ -368,7 +363,6 @@ class Triggers(DemandStoreBase):
         self.add_company("usonly", T - timedelta(days=60))
         self.add_snap(T, "usonly", "security", 4, restricted=4)
         self.add_openings("usonly", "security", T, 4)
-        self.db.commit()
         self.score()
         (t,) = self.triggers()
         self.assertEqual((t.status, t.excluded_reason), ("detected", "4 of 4 recent openings Restricted"))
@@ -380,14 +374,13 @@ class Triggers(DemandStoreBase):
             self.add_company(key, T - timedelta(days=60))
             self.add_snap(T, key, family, 30)
             self.add_openings(key, family, T, 30)
-        self.db.commit()
         self.assertEqual(self.score()["signals"], 0)
         self.assertEqual(self.triggers(), [])
 
     def test_daily_run_scores_after_the_hourly_fetch_recorded(self):
         self.design_example()
-        self.db.add(self.store.DemandRun(day=T, coverage_pct=100.0, counts={}))  # an earlier fetch recorded today
-        self.db.commit()
+        self.c1["demand_runs"].insert_one({"_id": self.store.D(T), "day": self.store.D(T), "recorded_at": at(T),
+                                           "coverage_pct": 100.0, "counts": {}})  # an earlier fetch recorded today
         out = self.store.run_daily(self.db, today=T, log=self.logs.append)
         self.assertEqual(out["record"]["reason"], "already_recorded")
         self.assertEqual((out["signals"], out["prioritized"]), (1, 1))
@@ -395,7 +388,6 @@ class Triggers(DemandStoreBase):
     def test_under_minimum_no_trigger(self):
         self.add_company("small", T - timedelta(days=60))
         self.add_snap(T, "small", "sap", 2)
-        self.db.commit()
         self.assertEqual(self.score()["signals"], 0)
         self.assertEqual(self.triggers(), [])
 

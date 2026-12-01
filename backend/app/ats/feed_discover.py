@@ -27,14 +27,12 @@ from concurrent.futures import ThreadPoolExecutor, as_completed
 from datetime import datetime, timezone
 from pathlib import Path
 
-from sqlalchemy import or_, select
 
 from app.ats import bamboohr, breezy, personio, recruitee, rippling, teamtailor
 from app.ats.slugs import name_similarity, normalize_name, slug_candidates
 from app.config import get_settings
-from app.db import SessionLocal
 from app.ingest.connectors import make_session
-from app.models import AtsBoard, Job, TargetCompany
+from app.mongo import registry
 from app.targets.keys import MIN_CONFIRM, compact, domain_key
 
 _END = r"(?=[/?#\s\"'<>)]|$)"
@@ -79,15 +77,14 @@ PROVIDERS = {
 
 
 def ids_from_jobs(db, fragment: str, patterns, skip: set[str]) -> set[str]:
+    """Board slugs in stored jobs' description, apply link or job link (descriptions read from MongoDB job_texts)."""
     found: set[str] = set()
-    rows = db.execute(
-        select(Job.description, Job.apply_url, Job.job_url).where(or_(
-            Job.description.ilike(f"%{fragment}%"), Job.apply_url.ilike(f"%{fragment}%"),
-            Job.job_url.ilike(f"%{fragment}%"),
-        ))
-    ).all()
-    for row in rows:
-        for text in row:
+    low = fragment.lower()
+    for job, description in registry.job_texts():
+        texts = (description, job.get("apply_url"), job.get("job_url"))
+        if not any(low in (t or "").lower() for t in texts):
+            continue
+        for text in texts:
             for pattern in patterns:
                 for m in pattern.finditer(text or ""):
                     slug = m.group(1).lower()
@@ -120,113 +117,110 @@ def main() -> int:
     provider = args.provider
     module, label, fragment, patterns, skip = PROVIDERS[provider]
     settings = get_settings()
-    with SessionLocal() as db:
-        existing = db.execute(select(AtsBoard.slug, AtsBoard.board_name, AtsBoard.open_jobs)
-                              .where(AtsBoard.provider == provider)).all()
-        known = {s.lower() for s, _, _ in existing}
-        companies_seen = {((n or "").lower(), o) for _, n, o in existing if n}
-        tries: list[tuple[str, TargetCompany | None, str]] = []
-        queued: set[str] = set()
+    db = None  # MongoDB
+    existing = [(b.slug, b.board_name, b.open_jobs)
+                for b in registry.boards({"provider": provider}, ("slug", "board_name", "open_jobs"))]
+    known = {s.lower() for s, _, _ in existing}
+    companies_seen = {((n or "").lower(), o) for _, n, o in existing if n}
+    tries: list[tuple[str, object, str]] = []
+    queued: set[str] = set()
 
-        to_board = getattr(module, "board_slug", None)  # Teamtailor boards are hosts: "acme" -> "acme.teamtailor.com"
+    to_board = getattr(module, "board_slug", None)  # Teamtailor boards are hosts: "acme" -> "acme.teamtailor.com"
 
-        def queue(slug: str, target, via: str) -> None:
-            slug = slug.strip().lower()
-            if not slug or slug in skip:
-                return
-            slug = to_board(slug) if to_board else slug
-            if not slug or slug in known or slug in queued:
-                return
-            queued.add(slug)
-            tries.append((slug, target, via))
+    def queue(slug: str, target, via: str) -> None:
+        slug = slug.strip().lower()
+        if not slug or slug in skip:
+            return
+        slug = to_board(slug) if to_board else slug
+        if not slug or slug in known or slug in queued:
+            return
+        queued.add(slug)
+        tries.append((slug, target, via))
 
-        for slug in args.add:
-            queue(slug, None, "manual")
-        if args.from_file:
-            listed = json.loads(Path(args.from_file).read_text(encoding="utf-8"))
-            print(f"Slugs in {Path(args.from_file).name}: {len(listed)}")
-            for slug in listed:
-                if isinstance(slug, str):
-                    queue(slug, None, "common crawl")
-        if args.from_jobs:
-            found = ids_from_jobs(db, fragment, patterns, skip)
-            print(f"{label} slugs found in stored jobs: {len(found)}")
-            for slug in sorted(found):
-                queue(slug, None, "job link")
-        if args.targets:
-            targets = db.scalars(select(TargetCompany).where(
-                TargetCompany.ats_match.notin_(("confirmed", "likely")))).all()
-            for t in targets:
-                for slug in target_slugs(t.name, t.website):
-                    queue(slug, t, "target name")
-            print(f"Targets without a board: {len(targets)}")
-        print(f"Slugs to try: {len(tries)}")
-        if args.dry_run:
-            for slug, t, via in tries[:80]:
-                print(f"  {slug:<30} {via:<12} {t.name if t else ''}")
-            return 0
+    for slug in args.add:
+        queue(slug, None, "manual")
+    if args.from_file:
+        listed = json.loads(Path(args.from_file).read_text(encoding="utf-8"))
+        print(f"Slugs in {Path(args.from_file).name}: {len(listed)}")
+        for slug in listed:
+            if isinstance(slug, str):
+                queue(slug, None, "common crawl")
+    if args.from_jobs:
+        found = ids_from_jobs(db, fragment, patterns, skip)
+        print(f"{label} slugs found in stored jobs: {len(found)}")
+        for slug in sorted(found):
+            queue(slug, None, "job link")
+    if args.targets:
+        targets = registry.targets({"ats_match": {"$nin": ["confirmed", "likely"]}})
+        for t in targets:
+            for slug in target_slugs(t.name, t.website):
+                queue(slug, t, "target name")
+        print(f"Targets without a board: {len(targets)}")
+    print(f"Slugs to try: {len(tries)}")
+    if args.dry_run:
+        for slug, t, via in tries[:80]:
+            print(f"  {slug:<30} {via:<12} {t.name if t else ''}")
+        return 0
 
-        local = threading.local()
+    local = threading.local()
 
-        def check(slug: str):
-            if not hasattr(local, "session"):
-                local.session = make_session(settings.user_agent)
-            try:
-                return module.probe(local.session, slug)
-            finally:
-                time.sleep(settings.ats_delay_seconds)
+    def check(slug: str):
+        if not hasattr(local, "session"):
+            local.session = make_session(settings.user_agent)
+        try:
+            return module.probe(local.session, slug)
+        finally:
+            time.sleep(settings.ats_delay_seconds)
 
-        now = datetime.now(timezone.utc)
-        added = errors = 0
-        found_targets: set[int] = set()
-        workers = max(1, args.workers)
-        with ThreadPoolExecutor(max_workers=workers) as pool:
-            futures = {pool.submit(check, slug): (slug, t, via) for slug, t, via in tries}
-            for done, future in enumerate(as_completed(futures), start=1):
-                slug, target, via = futures.pop(future)
-                result = future.result()
-                if done % 200 == 0:
-                    print(f"  {done}/{len(tries)} tried, {added} found so far, {errors} failed")
-                    db.commit()
-                if result is None:
-                    errors += 1
+    now = datetime.now(timezone.utc)
+    added = errors = 0
+    found_targets: set[int] = set()
+    workers = max(1, args.workers)
+    with ThreadPoolExecutor(max_workers=workers) as pool:
+        futures = {pool.submit(check, slug): (slug, t, via) for slug, t, via in tries}
+        for done, future in enumerate(as_completed(futures), start=1):
+            slug, target, via = futures.pop(future)
+            result = future.result()
+            if done % 200 == 0:
+                print(f"  {done}/{len(tries)} tried, {added} found so far, {errors} failed")
+            if result is None:
+                errors += 1
+                continue
+            count, api_name = result
+            if count <= 0:
+                continue
+            if api_name and (api_name.lower(), count) in companies_seen:
+                continue  # same company under another slug
+            if api_name:
+                companies_seen.add((api_name.lower(), count))
+            if target is not None:
+                if target.id in found_targets:
                     continue
-                count, api_name = result
-                if count <= 0:
-                    continue
-                if api_name and (api_name.lower(), count) in companies_seen:
-                    continue  # same company under another slug
-                if api_name:
-                    companies_seen.add((api_name.lower(), count))
-                if target is not None:
-                    if target.id in found_targets:
-                        continue
-                    confirmed = (bool(api_name) and name_similarity(target.name, api_name) >= 0.85
-                                 and len(compact(normalize_name(target.name))) >= MIN_CONFIRM)
-                    status = "verified" if confirmed else "unverified"
-                    reason = (f"target list: {label} company name '{api_name}' "
-                              + ("matches" if confirmed else "differs or is too short: check by hand"))
-                    company = target.name
-                    if confirmed:
-                        found_targets.add(target.id)
-                else:
-                    status, reason, company = "verified", f"{label} slug from {via}", api_name or slug
-                db.add(AtsBoard(
-                    provider=provider, slug=slug, company_name=company, board_name=api_name,
-                    status=status, verify_reason=reason, discovered_via=f"{provider}:{via}",
-                    enabled=(status == "verified"), open_jobs=count, last_checked_at=now,
-                ))
-                known.add(slug)
-                added += 1
-                print(f"  FOUND {slug:<28} {count:>5} open jobs  {api_name or ''}  [{status}]  ({via})")
-        db.commit()
-        if added:
-            from app.targets.match import refresh_targets
-            refresh_targets(db)
-        print(f"\nRegistered {added} {label} companies ({errors} requests failed).")
-        if errors > len(tries) // 2:
-            print(f"Many {label} requests failed: the site may be limiting us. Try again later with --workers 2.")
-        print(f"Next: python -m app.ingest.cli {provider}")
+                confirmed = (bool(api_name) and name_similarity(target.name, api_name) >= 0.85
+                             and len(compact(normalize_name(target.name))) >= MIN_CONFIRM)
+                status = "verified" if confirmed else "unverified"
+                reason = (f"target list: {label} company name '{api_name}' "
+                          + ("matches" if confirmed else "differs or is too short: check by hand"))
+                company = target.name
+                if confirmed:
+                    found_targets.add(target.id)
+            else:
+                status, reason, company = "verified", f"{label} slug from {via}", api_name or slug
+            registry.add_board(
+                provider=provider, slug=slug, company_name=company, board_name=api_name,
+                status=status, verify_reason=reason, discovered_via=f"{provider}:{via}",
+                enabled=(status == "verified"), open_jobs=count, last_checked_at=now,
+            )
+            known.add(slug)
+            added += 1
+            print(f"  FOUND {slug:<28} {count:>5} open jobs  {api_name or ''}  [{status}]  ({via})")
+    if added:
+        from app.targets.match import refresh_targets
+        refresh_targets(db)
+    print(f"\nRegistered {added} {label} companies ({errors} requests failed).")
+    if errors > len(tries) // 2:
+        print(f"Many {label} requests failed: the site may be limiting us. Try again later with --workers 2.")
+    print(f"Next: python -m app.ingest.cli {provider}")
     return 0
 
 

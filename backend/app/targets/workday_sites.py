@@ -17,13 +17,10 @@ import time
 from collections import defaultdict
 from datetime import datetime, timezone
 
-from sqlalchemy import select
-
 from app.ats.workday import site_total
 from app.config import get_settings
-from app.db import SessionLocal
 from app.ingest.connectors import make_session
-from app.models import AtsBoard, TargetCompany
+from app.mongo import registry
 from app.targets.keys import MIN_SITE_KEY, compact, target_keys, tenant_fits, workday_site_key
 from app.targets.match import refresh_targets
 
@@ -91,56 +88,54 @@ def main() -> int:
     by_site = sites_by_name(by_tenant)
     print(f"Workday list: {sum(len(v) for v in by_tenant.values())} sites, {len(by_tenant)} companies")
 
-    with SessionLocal() as db:
-        targets = db.scalars(select(TargetCompany)).all()
-        known = {s for (s,) in db.execute(select(AtsBoard.slug).where(AtsBoard.provider == "workday")).all()}
-        matches: list[tuple[TargetCompany, list[str]]] = []
-        for t in targets:
-            if t.ats_match in ("confirmed", "likely"):
-                continue  # already has a good Greenhouse/Lever/Ashby board
-            names, dom = target_keys(t.name, t.website)
-            found = find_sites(t.name, names, dom, by_tenant, by_site)
-            if found:
-                matches.append((t, found[0], found[1]))
-        print(f"Targets found in the Workday list: {len(matches)}")
-        for t, sites, how in sorted(matches, key=lambda m: (m[0].priority or "P9", m[0].name)):
-            shown = ", ".join("|".join(s.split("|")[::2]) if how == "site name" else s.split("|")[2] for s in sites)
-            print(f"  {t.priority or '':<3} {t.name:<28} {len(sites)} site(s) by {how}: {shown[:90]}")
-        if args.dry_run or not matches:
-            return 0
+    targets = registry.targets()
+    known = {b["slug"] for b in registry.boards({"provider": "workday"}, ("slug",))}
+    matches: list[tuple] = []
+    for t in targets:
+        if t.ats_match in ("confirmed", "likely"):
+            continue  # already has a good Greenhouse/Lever/Ashby board
+        names, dom = target_keys(t.name, t.website)
+        found = find_sites(t.name, names, dom, by_tenant, by_site)
+        if found:
+            matches.append((t, found[0], found[1]))
+    print(f"Targets found in the Workday list: {len(matches)}")
+    for t, sites, how in sorted(matches, key=lambda m: (m[0].priority or "P9", m[0].name)):
+        shown = ", ".join("|".join(s.split("|")[::2]) if how == "site name" else s.split("|")[2] for s in sites)
+        print(f"  {t.priority or '':<3} {t.name:<28} {len(sites)} site(s) by {how}: {shown[:90]}")
+    if args.dry_run or not matches:
+        return 0
 
-        print("\nChecking sites (1 request each) ...")
-        session = make_session(settings.user_agent)
-        now = datetime.now(timezone.utc)
-        added = 0
-        for t, sites, how in matches:
-            candidates = [s for s in sites if site_score_ok(s.split("|")[2])] or sites
-            sized = []
-            for slug in candidates:
-                total = site_total(session, slug)
-                time.sleep(settings.ats_delay_seconds)
-                if total is not None:
-                    sized.append((total, slug))
-            sized.sort(reverse=True)
-            if not sized or sized[0][0] == 0:
-                print(f"  {t.name:<28} no live site")
+    print("\nChecking sites (1 request each) ...")
+    session = make_session(settings.user_agent)
+    now = datetime.now(timezone.utc)
+    added = 0
+    for t, sites, how in matches:
+        candidates = [s for s in sites if site_score_ok(s.split("|")[2])] or sites
+        sized = []
+        for slug in candidates:
+            total = site_total(session, slug)
+            time.sleep(settings.ats_delay_seconds)
+            if total is not None:
+                sized.append((total, slug))
+        sized.sort(reverse=True)
+        if not sized or sized[0][0] == 0:
+            print(f"  {t.name:<28} no live site")
+            continue
+        chosen = sized if args.all_sites else sized[:1]
+        for total, slug in chosen:
+            if total == 0 or slug in known:
                 continue
-            chosen = sized if args.all_sites else sized[:1]
-            for total, slug in chosen:
-                if total == 0 or slug in known:
-                    continue
-                db.add(AtsBoard(
-                    provider="workday", slug=slug, company_name=t.name, board_name=None, status="verified",
-                    verify_reason=f"Workday list (matched by {how}): site with {total} open jobs", discovered_via="target_list:workday",
-                    enabled=True, open_jobs=total, last_checked_at=now,
-                ))
-                known.add(slug)
-                added += 1
-                print(f"  {t.name:<28} {slug}  ({total} open jobs)")
-            db.commit()
+            registry.add_board(
+                provider="workday", slug=slug, company_name=t.name, board_name=None, status="verified",
+                verify_reason=f"Workday list (matched by {how}): site with {total} open jobs", discovered_via="target_list:workday",
+                enabled=True, open_jobs=total, last_checked_at=now,
+            )
+            known.add(slug)
+            added += 1
+            print(f"  {t.name:<28} {slug}  ({total} open jobs)")
 
-        refresh_targets(db)
-        print(f"\nRegistered {added} Workday sites. Next: python -m app.ingest.cli workday")
+    refresh_targets(None)
+    print(f"\nRegistered {added} Workday sites. Next: python -m app.ingest.cli workday")
     return 0
 
 

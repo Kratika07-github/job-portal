@@ -2,40 +2,48 @@ from typing import Literal
 
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException
 from pydantic import BaseModel, Field
-from sqlalchemy import select
-from sqlalchemy.orm import Session
-
 from app.auth import require_admin
-from app.db import get_db
 from app.ingest.service import is_sync_running, run_sync
-from app.models import Source, SyncRun
+from app.mongo.docs import to_model
 from app.schemas import SourceOut, SourcesResponse, SyncStarted
 
 router = APIRouter(prefix="/v1/sources", tags=["sources"])
 
 
+def _db():
+    from app.mongo.client import main_db
+
+    return main_db()
+
+
+def _last_new_jobs() -> dict[str, int]:
+    """Source -> jobs_new of its latest successful run (both clusters)."""
+    from app.mongo import router as storage
+
+    latest: dict[str, tuple] = {}
+    for col in storage.collections_for_read("sync_runs"):
+        for r in col.aggregate([{"$match": {"status": "ok"}}, {"$sort": {"started_at": -1}},
+                                {"$group": {"_id": "$source", "at": {"$first": "$started_at"}, "new": {"$first": "$jobs_new"}}}]):
+            if r["_id"] not in latest or r["at"] > latest[r["_id"]][0]:
+                latest[r["_id"]] = (r["at"], r["new"])
+    return {k: v[1] for k, v in latest.items()}
+
+
 @router.get("", response_model=SourcesResponse)
-def list_sources(db: Session = Depends(get_db)) -> SourcesResponse:
+def list_sources() -> SourcesResponse:
     from app.scheduler import _anchors, get_schedule, plan, scheduler_running
 
-    rows = db.scalars(select(Source).order_by(Source.id)).all()
-    last_new = {
-        src: new for src, new in db.execute(
-            select(SyncRun.source, SyncRun.jobs_new)
-            .where(SyncRun.status == "ok")
-            .order_by(SyncRun.source, SyncRun.started_at.desc())
-            .distinct(SyncRun.source)
-        ).all()
-    }
+    rows = list(_db()["sources"].find().sort("id", 1))
+    last_new = _last_new_jobs()
     on = scheduler_running()
-    timing = {p["source"]: p for p in plan(db, get_schedule(), anchors=_anchors)} if on else {}
+    timing = {p["source"]: p for p in plan(None, get_schedule(), anchors=_anchors)} if on else {}
     out = []
     for r in rows:
-        item = SourceOut.model_validate(r)
-        item.last_new_jobs = last_new.get(r.name)
-        if r.name in timing:
-            item.schedule_hours = timing[r.name]["every_hours"]
-            item.next_run_at = timing[r.name]["next_run_at"]
+        item = to_model(SourceOut, r)
+        item.last_new_jobs = last_new.get(r["name"])
+        if r["name"] in timing:
+            item.schedule_hours = timing[r["name"]]["every_hours"]
+            item.next_run_at = timing[r["name"]]["next_run_at"]
         out.append(item)
     return SourcesResponse(sync_running=is_sync_running(), scheduler_on=on, sources=out)
 
@@ -57,12 +65,12 @@ def start_sync(background: BackgroundTasks) -> SyncStarted:
 
 
 @router.get("/health")
-def source_health(db: Session = Depends(get_db)) -> dict:
+def source_health() -> dict:
     """Problems per source (failing, stale, quiet, paused), worst first. Shown on the Sources page."""
     from app.ingest.health import check
     from app.scheduler import get_schedule
 
-    problems = check(db, get_schedule())
+    problems = check(None, get_schedule())
     return {
         "ok": not any(p["level"] in ("critical", "warning") for p in problems),
         "counts": {lvl: sum(p["level"] == lvl for p in problems) for lvl in ("critical", "warning", "info")},
@@ -76,17 +84,17 @@ class SourceUpdate(BaseModel):
 
 
 @router.patch("/{name}", response_model=SourceOut, dependencies=[Depends(require_admin)])
-def update_source(name: str, body: SourceUpdate, db: Session = Depends(get_db)) -> SourceOut:
+def update_source(name: str, body: SourceUpdate) -> SourceOut:
     """Admins: set a source's priority or access status (paused / blocked sources are not fetched)."""
-    src = db.scalar(select(Source).where(Source.name == name))
+    from pymongo import ReturnDocument
+
+    change = {k: v for k, v in (("priority", body.priority), ("access_status", body.access_status)) if v is not None}
+    col = _db()["sources"]
+    src = (col.find_one_and_update({"name": name}, {"$set": change}, return_document=ReturnDocument.AFTER)
+           if change else col.find_one({"name": name}))
     if src is None:
         raise HTTPException(status_code=404, detail="No such source")
-    if body.priority is not None:
-        src.priority = body.priority
-    if body.access_status is not None:
-        src.access_status = body.access_status
-    db.commit()
-    return SourceOut.model_validate(src)
+    return to_model(SourceOut, src)
 
 
 class BoardIn(BaseModel):
@@ -96,7 +104,7 @@ class BoardIn(BaseModel):
 
 
 @router.post("", status_code=201, dependencies=[Depends(require_admin)])
-def add_board(body: BoardIn, db: Session = Depends(get_db)) -> dict:
+def add_board(body: BoardIn) -> dict:
     """
     Admins: add one company board to a source that has boards (Greenhouse, Lever, Ashby, Workday, Personio,
     Teamtailor, ...), e.g. {"provider": "greenhouse", "slug": "stripe"}. The board is checked first (one request,
@@ -106,8 +114,10 @@ def add_board(body: BoardIn, db: Session = Depends(get_db)) -> dict:
 
     from app.config import get_settings
     from app.ingest.connectors import make_session
+    from pymongo.errors import DuplicateKeyError
+
     from app.ingest.service import ALL_ATS
-    from app.models import AtsBoard
+    from app.mongo import ids
     from app.targets.known_systems import total
 
     provider = body.provider.strip().lower()
@@ -120,7 +130,8 @@ def add_board(body: BoardIn, db: Session = Depends(get_db)) -> dict:
         from app.ats import personio, teamtailor
 
         slug = (personio if provider == "personio" else teamtailor).board_slug(slug)
-    if db.scalar(select(AtsBoard).where(AtsBoard.provider == provider, AtsBoard.slug == slug)):
+    boards = _db()["ats_boards"]
+    if boards.find_one({"provider": provider, "slug": slug}, {"_id": 1}):
         raise HTTPException(status_code=409, detail=f"{provider}/{slug} is already in the registry")
     try:
         open_jobs = total(make_session(get_settings().user_agent), provider, slug)
@@ -129,12 +140,16 @@ def add_board(body: BoardIn, db: Session = Depends(get_db)) -> dict:
     if open_jobs is None:
         raise HTTPException(status_code=502, detail=f"{provider}/{slug} did not answer: try again later")
     found = open_jobs > 0
-    board = AtsBoard(
-        provider=provider, slug=slug, company_name=(body.company_name or slug).strip(), board_name=None,
-        status="verified" if found else "empty", verify_reason="added by an admin (POST /v1/sources)",
-        discovered_via="manual:api", enabled=found, open_jobs=open_jobs,
-        last_checked_at=datetime.now(timezone.utc),
-    )
-    db.add(board)
-    db.commit()
-    return {"provider": provider, "slug": slug, "open_jobs": open_jobs, "status": board.status, "enabled": found}
+    now = datetime.now(timezone.utc)
+    new_id = ids.next_id(_db(), "ats_boards")
+    board = {"_id": new_id, "id": new_id, "provider": provider, "slug": slug,
+             "company_name": (body.company_name or slug).strip(), "board_name": None,
+             "status": "verified" if found else "empty", "verify_reason": "added by an admin (POST /v1/sources)",
+             "discovered_via": "manual:api", "enabled": found, "open_jobs": open_jobs, "discovered_at": now,
+             "last_checked_at": now, "last_synced_at": None, "etag": None, "etag_at": None, "seen_ids": None,
+             "url_pattern": None}
+    try:
+        boards.insert_one(board)
+    except DuplicateKeyError:  # added a moment ago by someone else
+        raise HTTPException(status_code=409, detail=f"{provider}/{slug} is already in the registry") from None
+    return {"provider": provider, "slug": slug, "open_jobs": open_jobs, "status": board["status"], "enabled": found}

@@ -138,12 +138,10 @@ def check(session, name: str, website: str | None, career_url: str | None, domai
 
 
 def main() -> int:
-    from sqlalchemy import select
-
     from app.config import get_settings
-    from app.db import SessionLocal
     from app.ingest.connectors import make_session
-    from app.models import AtsBoard, TargetCompany
+    from app.mongo import registry
+    from app.mongo.docs import save
     from app.targets.match import refresh_targets
 
     parser = argparse.ArgumentParser(description="Try our job systems at a target's own careers hosts and by its name.")
@@ -154,12 +152,10 @@ def main() -> int:
     args = parser.parse_args()
     settings = get_settings()
 
-    with SessionLocal() as db:
-        q = select(TargetCompany).where(TargetCompany.ats_match.in_(("none", "possible")))
-        if args.name:
-            q = q.where(TargetCompany.name.ilike(f"%{args.name}%"))
-        work = [(t.name, t.company_type or "", t.website, t.career_url)
-                for t in db.scalars(q.order_by(TargetCompany.name)).all() if t.website or t.career_url]
+    db = None  # MongoDB
+    work = [(t.name, t.company_type or "", t.website, t.career_url)
+            for t in registry.find_targets(match_in=("none", "possible"), name=args.name, order=("name",))
+            if t.website or t.career_url]
     print(f"Targets to check: {len(work)} ({'saving' if args.add else 'check only, nothing saved'})", flush=True)
     local = threading.local()
 
@@ -206,26 +202,26 @@ def main() -> int:
 
     now = datetime.now(timezone.utc)
     added = 0
-    with SessionLocal() as db:
-        for (name, _, _, _), r in results:
-            hits = [(*h, "domain_guess") for h in r["domain"][:1]] + [(*h, "name_guess") for h in r["name"][:1]]
-            for provider, slug, n, board_name, via in hits:
-                board = db.scalars(select(AtsBoard).where(AtsBoard.provider == provider, AtsBoard.slug == slug)).first()
-                reason = ("careers site on the company's own domain (allowed by robots.txt)" if via == "domain_guess"
-                          else "found by the company's name: check it is the same company")
-                if board:
-                    if board.enabled and board.status == "verified":
-                        continue  # already fetched (it belongs to another target or company)
-                    board.enabled, board.status, board.verify_reason = True, "verified", reason
-                    board.open_jobs, board.last_checked_at = n, now
-                else:
-                    db.add(AtsBoard(provider=provider, slug=slug, company_name=name, board_name=board_name,
-                                    status="verified", verify_reason=reason, discovered_via=via, enabled=True,
-                                    open_jobs=n, last_checked_at=now))
-                added += 1
-                print(f"  added {provider} {slug} for {name}")
-        db.commit()
-        refresh_targets(db)
+    for (name, _, _, _), r in results:
+        hits = [(*h, "domain_guess") for h in r["domain"][:1]] + [(*h, "name_guess") for h in r["name"][:1]]
+        for provider, slug, n, board_name, via in hits:
+            found = registry.boards({"provider": provider, "slug": slug})
+            board = found[0] if found else None
+            reason = ("careers site on the company's own domain (allowed by robots.txt)" if via == "domain_guess"
+                      else "found by the company's name: check it is the same company")
+            if board:
+                if board.enabled and board.status == "verified":
+                    continue  # already fetched (it belongs to another target or company)
+                board.enabled, board.status, board.verify_reason = True, "verified", reason
+                board.open_jobs, board.last_checked_at = n, now
+                save(board)
+            else:
+                registry.add_board(provider=provider, slug=slug, company_name=name, board_name=board_name,
+                                status="verified", verify_reason=reason, discovered_via=via, enabled=True,
+                                open_jobs=n, last_checked_at=now)
+            added += 1
+            print(f"  added {provider} {slug} for {name}")
+    refresh_targets(db)
     print(f"Added {added} boards. Fetch them with: python -m app.ingest.cli <provider>")
     return 0
 

@@ -942,3 +942,42 @@ class BugFixes27Nov(unittest.TestCase):
                            ("Sign-on bonus of $5,000/year. Pay $40/hr", (40.0, None, "USD", "hour")),
                            ("$60/hr plus annual bonus", (60.0, None, "USD", "hour"))]:
             self.assertEqual(self.rate(text), want, text)
+
+
+class RulesUpdate30Nov(unittest.TestCase):
+    """rules-23 (30 Nov, from the unknown-skills and unparsed-money reports)."""
+
+    def rate(self, text):
+        c = extract(JobInput(title="Developer", description=text))["commercial"]
+        v = c and c.get("value")
+        return v and (v["min"], v["max"], v["currency"], v["period"])
+
+    def test_hourly_daily_weekly_monthly_words(self):
+        for text, want in [("$45 USD hourly", (45.0, None, "USD", "hour")),
+                           ("Pay: $45-55 USD hourly", (45.0, 55.0, "USD", "hour")),
+                           ("45 USD hourly", (45.0, None, "USD", "hour")),
+                           ("$600 daily", (600.0, None, "USD", "day")),
+                           ("$1,200 weekly", (1200.0, None, "USD", "week")),
+                           ("$8,000 monthly", (8000.0, None, "USD", "month")),
+                           ("$95,000 yearly", (95000.0, None, "USD", "year"))]:
+            self.assertEqual(self.rate(text), want, text)
+
+    def test_gross_before_the_unit(self):
+        for text, want in [("$4,500 gross per month", (4500.0, None, "USD", "month")),
+                           ("$25 - $30 gross per hour", (25.0, 30.0, "USD", "hour")),
+                           ("$60,000 gross per annum", (60000.0, None, "USD", "year")),
+                           ("$25 pre-tax per hour", (25.0, None, "USD", "hour")),
+                           ("4,000 EUR gross per month", (4000.0, None, "EUR", "month"))]:
+            self.assertEqual(self.rate(text), want, text)
+
+    def test_perks_with_the_new_words_stay_perks(self):
+        for text in ["$50 monthly stipend", "$100 daily per diem", "$500 monthly allowance"]:
+            self.assertIsNone(self.rate(text), text)
+
+    def test_new_skills(self):
+        found = ontology.find_skills("Git, NoSQL, PowerShell, IaC, RBAC, SLOs, cloud-native apps")
+        for sid in ("git", "nosql", "powershell", "iac", "rbac", "sre", "cloud_native"):
+            self.assertIn(sid, found, sid)
+        self.assertNotIn("terraform", found)  # "IaC" alone is not Terraform any more
+        self.assertIn("iac", ontology.find_skills("infrastructure-as-code with Pulumi"))
+        self.assertIn("terraform", ontology.find_skills("IaC with Terraform"))

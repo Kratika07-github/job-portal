@@ -110,18 +110,3 @@ def insights_from(rec, duplicates: list[dict]) -> dict:
 
 def split(value: str | None) -> list[str]:
     return [v.strip() for v in (value or "").split(",") if v.strip()]
-
-
-def intel_conditions(tech: bool, role_family, work_model, engagement, seniority) -> list:
-    """Conditions on job_intel for the Jobs page filters (empty when no Agent 2 filter is on)."""
-    from app.intel.store import JobIntel
-
-    conds = []
-    if tech:
-        conds.append(JobIntel.is_tech.is_(True))
-    for column, value in ((JobIntel.role_family, role_family), (JobIntel.work_model, work_model),
-                          (JobIntel.engagement, engagement), (JobIntel.seniority, seniority)):
-        wanted = split(value)
-        if wanted:
-            conds.append(column.in_(wanted))
-    return conds

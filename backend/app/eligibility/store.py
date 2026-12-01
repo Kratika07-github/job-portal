@@ -1,5 +1,5 @@
 """
-Agent 3 step 3.3: store the assessments. Reads jobs + job_intel, writes job_assessments, job_events
+Agent 3 step 3.3: store the assessments (MongoDB). Reads jobs + job_intel, writes job_assessments, job_events
 (offshore.assessed) and Agent 2's lifecycle (mark_classified). Never changes jobs.
 
     assess_ids(db, job_ids)                         # for the fetch chain: fetch -> process_ids -> assess_ids
@@ -15,82 +15,54 @@ from __future__ import annotations
 import time
 from datetime import datetime, timezone
 
-from sqlalchemy import Boolean, DateTime, ForeignKey, Integer, String, Text, func, inspect, select
-from sqlalchemy.orm import Mapped, Session, mapped_column
-
-from app.db import Base
 from app.eligibility import record
 from app.eligibility.assess import assess
 from app.eligibility.settings import DEFAULT, Business
-from app.intel.store import JobIntel
-from app.models import Job, JobEvent, JSONType
 
 JOB_FIELDS = ("title", "company", "description", "location_raw", "countries_allowed", "country", "workplace_type",
               "job_type", "employment_type", "seniority", "salary_min", "salary_max", "currency", "salary_period",
               "tags", "posted_at")
 
 
-class JobAssessment(Base):
-    """Agent 3's latest assessment of one job. The full result is in `data`; a few fields are columns for filters."""
+# The `db` argument is kept so callers do not change; it is not used.
 
-    __tablename__ = "job_assessments"
-
-    job_id: Mapped[int] = mapped_column(Integer, ForeignKey("jobs.id", ondelete="CASCADE"), primary_key=True)
-    classification: Mapped[str] = mapped_column(String(20), nullable=False, index=True)  # Eligible|Restricted|Review|Unconfirmed
-    india_based: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
-    geography_status: Mapped[str | None] = mapped_column(String(30))
-    engagement_status: Mapped[str | None] = mapped_column(String(30))
-    legal_status: Mapped[str | None] = mapped_column(String(30))
-    next_question: Mapped[str | None] = mapped_column(Text)
-    assess_version: Mapped[str] = mapped_column(String(20), nullable=False)
-    input_hash: Mapped[str] = mapped_column(String(64), nullable=False)
-    data: Mapped[dict] = mapped_column(JSONType, nullable=False)
-    assessed_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
-    changed_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)  # classification last changed
+ASSESSMENT_COLUMNS = ("classification", "india_based", "geography_status", "engagement_status", "legal_status",
+                      "next_question", "assess_version", "input_hash", "assessed_at", "changed_at")
 
 
-def _missing_table(db: Session) -> str | None:
-    insp = inspect(db.get_bind())
-    for name in ("job_intel", "job_assessments"):
-        if not insp.has_table(name):
-            return f"{name} table does not exist (run alembic upgrade head)"
-    return None
+def _mdb():
+    from app.mongo.client import main_db
+
+    return main_db()
 
 
-def _write_events(db: Session, events: list[dict], log=print) -> int:
-    """Insert offshore.assessed events (same idempotency key = no-op) in a savepoint: never undoes the assessments."""
-    if not events:
-        return 0
-    postgres = db.get_bind().dialect.name == "postgresql"
-    if postgres:
-        from sqlalchemy.dialects.postgresql import insert
-    else:
-        from sqlalchemy.dialects.sqlite import insert
-    now = datetime.now(timezone.utc)
+def assessment_data(doc: dict | None) -> dict | None:
+    """The full assess() result of a stored assessment (packed as data_z; rows copied from Postgres have data)."""
+    from app.mongo import codec
 
-    def write() -> None:
-        for i in range(0, len(events), 200):
-            batch = [{**e, "created_at": now} for e in events[i:i + 200]]
-            db.execute(insert(JobEvent).values(batch).on_conflict_do_nothing(index_elements=["idempotency_key"]))
-
-    try:
-        if postgres:  # savepoint: a failed insert never undoes the assessments
-            with db.begin_nested():
-                write()
-        else:  # SQLite (tests): pysqlite savepoints are unreliable
-            write()
-        return len(events)
-    except Exception as exc:  # the events are a notification; the assessments stay
-        log(f"[offshore] events not written ({len(events)}): {exc.__class__.__name__}: {str(exc)[:200]}")
-        return 0
+    if doc is None:
+        return None
+    return codec.unpack_json(doc["data_z"]) if doc.get("data_z") is not None else doc.get("data")
 
 
-def assess_ids(db: Session, job_ids, refresh: bool = False, dry_run: bool = False, business: Business | None = None,
+def _write_events(db, events: list[dict], log=print) -> int:
+    """Insert offshore.assessed events (same idempotency key = no-op). Never undoes the assessments."""
+    from app.mongo import radar
+
+    return radar.write_events(events, {}, log=log) if events else 0
+
+
+def assess_ids(db, job_ids, refresh: bool = False, dry_run: bool = False, business: Business | None = None,
                batch: int = 500, log=print) -> dict:
     """
     Assess these jobs and store the results. Only jobs with job_intel are assessed; unchanged inputs are skipped
-    unless refresh. Commits per batch (not in dry_run). Never raises because a table is missing.
+    unless refresh. Writes per batch (not in dry_run).
     """
+    from pymongo import ReplaceOne
+
+    from app.intel import lifecycle
+    from app.mongo import codec, jobsread
+
     started = time.perf_counter()
     biz = business or DEFAULT
     ids = sorted({int(i) for i in job_ids or [] if i is not None})
@@ -99,106 +71,88 @@ def assess_ids(db: Session, job_ids, refresh: bool = False, dry_run: bool = Fals
     if not ids:
         counts["seconds"] = 0.0
         return counts
-    missing = _missing_table(db)
-    if missing:
-        return {"skipped": missing}
-    from app.intel import lifecycle
-
-    cols = [getattr(Job, f) for f in JOB_FIELDS]
+    col = _mdb()["job_assessments"]
     for i in range(0, len(ids), batch):
         chunk = ids[i:i + batch]
-        rows = db.execute(select(Job.id, Job.source, Job.source_job_id, *cols, JobIntel.data, JobIntel.input_hash,
-                                 JobIntel.rules_version).join(JobIntel, JobIntel.job_id == Job.id)
-                          .where(Job.id.in_(chunk))).all()
+        intel = jobsread.intel_by_ids(chunk)
+        rows = [r for r in jobsread.by_ids(chunk) if r.id in intel]
         counts["no_intel"] += len(chunk) - len(rows)
-        existing = {a.job_id: a for a in db.scalars(select(JobAssessment).where(JobAssessment.job_id.in_(chunk)))}
+        existing = {d["_id"]: d for d in col.find({"_id": {"$in": chunk}})}
         now = datetime.now(timezone.utc)
-        events, assessed = [], []
+        events, assessed, ops = [], [], []
         for row in rows:
-            m = row._mapping
-            h = record.assessment_hash(m["input_hash"], m["rules_version"], biz)
+            rec = intel[row.id]
+            h = record.assessment_hash(rec.input_hash, rec.rules_version, biz)
             old = existing.get(row.id)
-            if old is not None and old.input_hash == h and not refresh:
+            if old is not None and old.get("input_hash") == h and not refresh:
                 counts["unchanged"] += 1
-                counts["by_class"][old.classification] = counts["by_class"].get(old.classification, 0) + 1
+                counts["by_class"][old["classification"]] = counts["by_class"].get(old["classification"], 0) + 1
                 continue
-            result = assess({f: m[f] for f in JOB_FIELDS}, intel=m["data"], business=biz)
+            result = assess({f: row.get(f) for f in JOB_FIELDS}, intel=rec.data, business=biz)
             values = record.row_values(result)
             label = values["classification"]
             counts["by_class"][label] = counts["by_class"].get(label, 0) + 1
-            previous = old.classification if old is not None else None
+            previous = old["classification"] if old is not None else None
             if old is None or previous != label:
                 if old is not None:
                     counts["classification_changed"] += 1
-                events.append(record.event(row.id, m["source"], m["source_job_id"], m["company"], m["title"],
+                events.append(record.event(row.id, row.source, row.source_job_id, row.company, row.title,
                                            result, previous, h))
             counts["updated" if old is not None else "new"] += 1
             assessed.append(row.id)
-            if dry_run:
-                continue
-            if old is None:
-                db.add(JobAssessment(job_id=row.id, input_hash=h, data=result, assessed_at=now, changed_at=now, **values))
-            else:
-                if previous != label:
-                    old.changed_at = now
-                for k, v in values.items():
-                    setattr(old, k, v)
-                old.input_hash, old.data, old.assessed_at = h, result, now
+            changed_at = now if old is None or previous != label else old.get("changed_at", now)
+            ops.append(ReplaceOne({"_id": row.id}, {"_id": row.id, "job_id": row.id, **values, "input_hash": h,
+                                                    "data_z": codec.pack_json(result), "assessed_at": now,
+                                                    "changed_at": changed_at}, upsert=True))
         if dry_run:
             counts["events"] += len(events)
         else:
-            db.flush()
+            for j in range(0, len(ops), 1000):
+                col.bulk_write(ops[j:j + 1000], ordered=False)
             counts["events"] += _write_events(db, events, log=log)
-            db.commit()
             if assessed:
-                counts["marked_classified"] += lifecycle.mark_classified(db, assessed)  # commits itself
+                counts["marked_classified"] += lifecycle.mark_classified(db, assessed)
         log(f"[offshore] {min(i + batch, len(ids))}/{len(ids)} jobs: {counts['new']} new, {counts['updated']} updated, "
             f"{counts['unchanged']} unchanged" + (" (dry run, nothing written)" if dry_run else ""))
-    if dry_run:
-        db.rollback()
     counts["seconds"] = round(time.perf_counter() - started, 2)
     return counts
 
 
-def run(db: Session, limit: int | None = 1000, refresh: bool = False, dry_run: bool = False, tech_only: bool = False,
+def run(db=None, limit: int | None = 1000, refresh: bool = False, dry_run: bool = False, tech_only: bool = False,
         source: str | None = None, log=print) -> dict:
     """Assess the newest jobs that have job_intel (limit=None: all of them)."""
-    missing = _missing_table(db)
-    if missing:
-        return {"skipped": missing}
-    q = select(JobIntel.job_id).join(Job, Job.id == JobIntel.job_id)
-    if tech_only:
-        q = q.where(JobIntel.is_tech.is_(True))
+    mdb = _mdb()
+    flt = {"is_tech": True} if tech_only else {}
+    ids = sorted((d["_id"] for d in mdb["job_intel"].find(flt, {"_id": 1})), reverse=True)
     if source:
-        q = q.where(Job.source == source)
-    q = q.order_by(JobIntel.job_id.desc())
+        of_source = {d["_id"] for d in mdb["jobs"].find({"source": source}, {"_id": 1})}
+        ids = [i for i in ids if i in of_source]
     if limit:
-        q = q.limit(limit)
-    ids = list(db.scalars(q))
+        ids = ids[:limit]
     counts = assess_ids(db, ids, refresh=refresh, dry_run=dry_run, log=log)
     log(f"[offshore] done: {counts}")
     return counts
 
 
-def stats(db: Session) -> dict:
-    missing = _missing_table(db)
-    if missing:
-        return {"skipped": missing}
-    total = db.scalar(select(func.count()).select_from(JobAssessment)) or 0
-    with_intel = db.scalar(select(func.count()).select_from(JobIntel)) or 0
+def stats(db=None) -> dict:
+    mdb = _mdb()
+    col = mdb["job_assessments"]
 
-    def by(col, tech: bool | None = None):
-        q = select(col, func.count()).group_by(col).order_by(func.count().desc())
+    def by(field, tech: bool | None = None):
+        flt = {}
         if tech is not None:
-            q = q.join(JobIntel, JobIntel.job_id == JobAssessment.job_id).where(JobIntel.is_tech.is_(tech))
-        return {str(k): n for k, n in db.execute(q).all()}
+            flt = {"_id": {"$in": [d["_id"] for d in mdb["job_intel"].find({"is_tech": tech}, {"_id": 1})]}}
+        rows = col.aggregate([{"$match": flt}, {"$group": {"_id": f"${field}", "n": {"$sum": 1}}}, {"$sort": {"n": -1}}])
+        return {str(r["_id"]): r["n"] for r in rows}
 
+    last = list(col.find({}, {"assessed_at": 1}).sort("assessed_at", -1).limit(1))
+    last_at = last[0].get("assessed_at") if last else None
     return {
-        "assessed": total,
-        "with_job_intel": with_intel,
-        "classification": by(JobAssessment.classification),
-        "classification_tech_jobs": by(JobAssessment.classification, tech=True),
-        "india_based": by(JobAssessment.india_based),
-        "assess_version": by(JobAssessment.assess_version),
-        "last_assessed_at": (lambda v: v.isoformat() if v else None)(db.scalar(select(func.max(JobAssessment.assessed_at)))),
+        "assessed": col.count_documents({}),
+        "with_job_intel": mdb["job_intel"].count_documents({}),
+        "classification": by("classification"),
+        "classification_tech_jobs": by("classification", tech=True),
+        "india_based": by("india_based"),
+        "assess_version": by("assess_version"),
+        "last_assessed_at": last_at.isoformat() if last_at else None,
     }

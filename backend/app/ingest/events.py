@@ -13,6 +13,7 @@ jobs, so changes to their stored jobs are not seen.
 
 Every event has an idempotency key (writing it twice is a no-op), the fetch run as correlation ID,
 the producer version and a timestamp. Events are kept EVENTS_KEEP_DAYS days (default 14).
+Stored in MongoDB (collection job_events, history: may spread over both clusters, app/mongo/router.py).
 
   python -m app.ingest.events                     # counts per type and source, last 24 hours
   python -m app.ingest.events --type job.changed --limit 20
@@ -24,11 +25,6 @@ import argparse
 import hashlib
 import re
 from datetime import datetime, timedelta, timezone
-
-from sqlalchemy import delete, func, select
-from sqlalchemy.orm import Session
-
-from app.models import Job, JobEvent
 
 PRODUCER = "market_radar/1.0"
 TRACKED = ("title", "company", "location_raw", "countries_allowed", "workplace_type", "employment_type",
@@ -56,16 +52,11 @@ def _comparable(field: str, value):
     return text or None
 
 
-def snapshot(db: Session, source: str, ids: list[str]) -> dict[str, dict]:
-    """source_job_id -> comparable values of the stored job, for the IDs that are stored already."""
-    cols = [getattr(Job, f) for f in TRACKED]
-    out: dict[str, dict] = {}
-    for i in range(0, len(ids), 500):
-        chunk = ids[i:i + 500]
-        for row in db.execute(select(Job.source_job_id, *cols).where(Job.source == source,
-                                                                     Job.source_job_id.in_(chunk))).all():
-            out[row[0]] = {f: _comparable(f, v) for f, v in zip(TRACKED, row[1:])}
-    return out
+def snapshot(db, source: str, ids: list[str]) -> dict[str, dict]:
+    """source_job_id -> comparable values of the stored job, for the IDs that are stored already (MongoDB)."""
+    from app.mongo import radar
+
+    return {sid: {k: v for k, v in snap.items() if k != "_id"} for sid, snap in radar.snapshot(source, ids).items()}
 
 
 def changes(before: dict, row: dict) -> dict[str, list]:
@@ -122,59 +113,31 @@ def sync_completed(source: str, run) -> dict:
     }
 
 
-def write(db: Session, events: list[dict], job_ids: dict[str, int] | None = None) -> int:
-    """Insert events; an event already written (same idempotency key) is skipped. Not committed here."""
-    if not events:
-        return 0
-    dialect = db.get_bind().dialect.name
-    if dialect == "postgresql":
-        from sqlalchemy.dialects.postgresql import insert
-    else:
-        from sqlalchemy.dialects.sqlite import insert
-    now = datetime.now(timezone.utc)
-    for i in range(0, len(events), 200):
-        batch = [{**e, "job_id": (job_ids or {}).get(e.get("source_job_id") or ""), "producer_version": PRODUCER,
-                  "created_at": now} for e in events[i:i + 200]]
-        db.execute(insert(JobEvent).values(batch).on_conflict_do_nothing(index_elements=["idempotency_key"]))
-    return len(events)
+def write(db, events: list[dict], job_ids: dict[str, int] | None = None) -> int:
+    """Insert events into MongoDB; an event already written (same idempotency key) is skipped."""
+    from app.mongo import radar
+
+    return radar.write_events(events, job_ids)
 
 
-def write_safely(db: Session, events: list[dict], ids: dict[str, int] | None = None, log=print) -> int:
-    """write() inside a savepoint: a problem with the events never undoes the jobs of the run."""
-    if not events:
-        return 0
-    try:
-        with db.begin_nested():
-            return write(db, events, ids)
-    except Exception as exc:
-        log(f"[events] not written ({len(events)}): {exc.__class__.__name__}: {str(exc)[:200]}")
-        return 0
+def write_safely(db, events: list[dict], ids: dict[str, int] | None = None, log=print) -> int:
+    """Like write(); a problem with the events is logged and never undoes the jobs of the run."""
+    from app.mongo import radar
+
+    return radar.write_events(events, ids, log=log)
 
 
-def job_ids(db: Session, source: str, ids: list[str]) -> dict[str, int]:
-    out: dict[str, int] = {}
-    for i in range(0, len(ids), 500):
-        chunk = ids[i:i + 500]
-        out.update({sid: jid for jid, sid in db.execute(
-            select(Job.id, Job.source_job_id).where(Job.source == source, Job.source_job_id.in_(chunk))).all()})
-    return out
+def delete_old_events(db, keep_days: int, log=print) -> int:
+    from app.mongo import radar
 
-
-def delete_old_events(db: Session, keep_days: int, log=print) -> int:
-    if keep_days <= 0:
-        return 0
-    cutoff = datetime.now(timezone.utc) - timedelta(days=keep_days)
-    result = db.execute(delete(JobEvent).where(JobEvent.created_at < cutoff),
-                        execution_options={"synchronize_session": False})
-    db.commit()
-    deleted = result.rowcount or 0
+    deleted = radar.delete_old_events(keep_days, datetime.now(timezone.utc))
     if deleted:
         log(f"[events] deleted {deleted} events older than {keep_days} days")
     return deleted
 
 
 def main() -> int:
-    from app.db import SessionLocal
+    from app.mongo import router
 
     parser = argparse.ArgumentParser(description="Show job events.")
     parser.add_argument("--type", help="job.discovered | job.changed | source.sync.completed")
@@ -183,24 +146,24 @@ def main() -> int:
     parser.add_argument("--limit", type=int, default=0, help="list the newest N events")
     args = parser.parse_args()
     since = datetime.now(timezone.utc) - timedelta(hours=args.hours)
-    with SessionLocal() as db:
-        q = select(JobEvent.event_type, JobEvent.source, func.count()).where(JobEvent.created_at >= since)
-        if args.type:
-            q = q.where(JobEvent.event_type == args.type)
-        if args.source:
-            q = q.where(JobEvent.source == args.source)
-        rows = db.execute(q.group_by(JobEvent.event_type, JobEvent.source).order_by(func.count().desc())).all()
-        print(f"Events in the last {args.hours} hours:")
-        for t, s, n in rows:
-            print(f"  {t:<24} {s:<18} {n}")
+    match = {"created_at": {"$gte": since}}
+    if args.type:
+        match["event_type"] = args.type
+    if args.source:
+        match["source"] = args.source
+    counts: dict[tuple, int] = {}
+    newest = []
+    for col in router.collections_for_read("job_events"):
+        for r in col.aggregate([{"$match": match}, {"$group": {"_id": {"t": "$event_type", "s": "$source"}, "n": {"$sum": 1}}}]):
+            key = (r["_id"]["t"], r["_id"]["s"])
+            counts[key] = counts.get(key, 0) + r["n"]
         if args.limit:
-            q = select(JobEvent).where(JobEvent.created_at >= since)
-            if args.type:
-                q = q.where(JobEvent.event_type == args.type)
-            if args.source:
-                q = q.where(JobEvent.source == args.source)
-            for e in db.scalars(q.order_by(JobEvent.id.desc()).limit(args.limit)).all():
-                print(f"  {e.created_at:%d %b %H:%M} {e.event_type:<22} {e.source:<14} {e.company or '':<25} {e.payload}")
+            newest.extend(col.find(match).sort("_id", -1).limit(args.limit))
+    print(f"Events in the last {args.hours} hours:")
+    for (t, s_), n in sorted(counts.items(), key=lambda kv: -kv[1]):
+        print(f"  {t:<24} {s_:<18} {n}")
+    for e in sorted(newest, key=lambda e: -e["_id"])[:args.limit]:
+        print(f"  {e['created_at']:%d %b %H:%M} {e['event_type']:<22} {e['source']:<14} {e.get('company') or '':<25} {e.get('payload')}")
     return 0
 
 

@@ -1,6 +1,6 @@
 """
 Agent 3 step 3.3 tests: python -m unittest tests.test_eligibility_store -v
-The record tests need nothing; the store tests use an in-memory SQLite database (skipped where SQLAlchemy is missing).
+The record tests need nothing; the store tests use mongomock (skipped where it is missing).
 """
 
 import importlib.util
@@ -10,7 +10,6 @@ from datetime import datetime, timezone
 from app.eligibility import record
 from app.eligibility.settings import DEFAULT, Business
 
-HAS_SQLALCHEMY = importlib.util.find_spec("sqlalchemy") is not None
 
 ELIGIBLE_INTEL = {"work_model": {"value": "remote", "source": "rule", "evidence": "Remote"}, "restrictions": {},
                   "contracting_open": {"c2c_accepted": {"value": True, "source": "rule", "evidence": "C2C ok"}},
@@ -53,47 +52,60 @@ class Record(unittest.TestCase):
         self.assertTrue(e["producer_version"].startswith("offshore_feasibility/"))
 
 
-@unittest.skipUnless(HAS_SQLALCHEMY, "SQLAlchemy not installed")
-class Store(unittest.TestCase):
+try:
+    import mongomock  # noqa: F401
+    from tests.test_mongo_radar import MongoTestCase
+    HAS_MONGOMOCK = True
+except ImportError:
+    MongoTestCase, HAS_MONGOMOCK = unittest.TestCase, False
+
+
+@unittest.skipUnless(HAS_MONGOMOCK, "pip install mongomock")
+class Store(MongoTestCase):
+    """job_assessments on MongoDB (mongomock)."""
+
     def setUp(self):
-        from sqlalchemy import create_engine
-        from sqlalchemy.orm import Session
+        super().setUp()
+        from app.mongo import codec
 
-        from app.db import Base
-        from app.eligibility.store import JobAssessment
-        from app.intel.store import JobIntel
-        from app.models import Job, JobEvent
-
-        self.Job, self.JobIntel, self.JobAssessment, self.JobEvent = Job, JobIntel, JobAssessment, JobEvent
-        self.engine = create_engine("sqlite://")
-        Base.metadata.create_all(self.engine, tables=[Job.__table__, JobIntel.__table__, JobAssessment.__table__,
-                                                      JobEvent.__table__])
-        self.db = Session(self.engine)
+        self.db = None
         now = datetime.now(timezone.utc)
-        self.db.add(Job(id=1, source="greenhouse", source_job_id="g1", title="Java Developer", company="Acme",
-                        description="Remote, candidates in India. 6 month contract, C2C ok."))
-        self.db.add(Job(id=2, source="lever", source_job_id="l2", title="Nurse", company="Clinic", description="On-site."))
-        self.db.add(JobIntel(job_id=1, rules_version="rules-10", input_hash="h1", lifecycle_state="normalized",
-                             has_restriction=False, data=dict(ELIGIBLE_INTEL), processed_at=now))
-        self.db.commit()  # job 2 has no job_intel
+        self.c1["jobs"].insert_many([
+            {"_id": 1, "id": 1, "source": "greenhouse", "source_job_id": "g1", "title": "Java Developer", "company": "Acme",
+             "last_seen_at": now},
+            {"_id": 2, "id": 2, "source": "lever", "source_job_id": "l2", "title": "Nurse", "company": "Clinic",
+             "last_seen_at": now}])
+        self.c2["job_texts"].insert_many([
+            {"_id": 1, "z": codec.pack_text("Remote, candidates in India. 6 month contract, C2C ok.")},
+            {"_id": 2, "z": codec.pack_text("On-site.")}])
+        self.set_intel("h1", ELIGIBLE_INTEL, "normalized")  # job 2 has no job_intel
 
-    def tearDown(self):
-        self.db.close()
+    def set_intel(self, input_hash, data, state):
+        from app.mongo import codec
+
+        self.c1["job_intel"].replace_one({"_id": 1}, {
+            "_id": 1, "job_id": 1, "rules_version": "rules-10", "input_hash": input_hash, "lifecycle_state": state,
+            "has_restriction": False, "data_z": codec.pack_json(dict(data)), "processed_at": datetime.now(timezone.utc)},
+            upsert=True)
 
     def events(self):
-        from sqlalchemy import select
+        return list(self.c1["job_events"].find({"event_type": "offshore.assessed"}).sort("_id", 1))
 
-        return list(self.db.scalars(select(self.JobEvent).where(self.JobEvent.event_type == "offshore.assessed")))
+    def saved(self, job_id=1):
+        return self.c1["job_assessments"].find_one({"_id": job_id})
 
     def test_store_skip_change_and_lifecycle(self):
-        from app.eligibility.store import assess_ids, stats
+        from app.eligibility.store import assess_ids, assessment_data, stats
+        from app.mongo.web import intel_doc
 
         c = assess_ids(self.db, [1, 2], log=lambda *a: None)
         self.assertEqual((c["new"], c["no_intel"], c["events"], c["marked_classified"]), (1, 1, 1, 1))
-        saved = self.db.get(self.JobAssessment, 1)
-        self.assertEqual(saved.classification, "Eligible")
-        self.assertEqual(self.db.get(self.JobIntel, 1).lifecycle_state, "classified")
+        self.assertEqual(self.saved()["classification"], "Eligible")
+        self.assertEqual(assessment_data(self.saved())["classification"], "Eligible")  # full result, packed
+        self.assertEqual(intel_doc(self.c1["job_intel"].find_one({"_id": 1})).lifecycle_state, "classified")
         self.assertEqual(len(self.events()), 1)
+        self.assertEqual(self.events()[0]["job_id"], 1)
+        self.assertTrue(self.events()[0]["producer_version"].startswith("offshore_feasibility/"))
 
         c = assess_ids(self.db, [1], log=lambda *a: None)  # nothing changed
         self.assertEqual((c["unchanged"], c["new"], c["updated"]), (1, 0, 0))
@@ -102,14 +114,11 @@ class Store(unittest.TestCase):
         self.assertEqual((c["updated"], c["classification_changed"]), (1, 0))
         self.assertEqual(len(self.events()), 1)
 
-        intel = self.db.get(self.JobIntel, 1)  # Agent 2 rebuilt the job: now US only
-        intel.input_hash, intel.data, intel.lifecycle_state = "h2", dict(US_ONLY_INTEL), "updated"
-        self.db.commit()
+        self.set_intel("h2", US_ONLY_INTEL, "updated")  # Agent 2 rebuilt the job: now US only
         c = assess_ids(self.db, [1], log=lambda *a: None)
         self.assertEqual((c["updated"], c["classification_changed"]), (1, 1))
-        self.db.expire_all()
-        self.assertEqual(self.db.get(self.JobAssessment, 1).classification, "Restricted")
-        self.assertEqual(self.events()[-1].payload["previous"], "Eligible")
+        self.assertEqual(self.saved()["classification"], "Restricted")
+        self.assertEqual(self.events()[-1]["payload"]["previous"], "Eligible")
         self.assertEqual(stats(self.db)["classification"], {"Restricted": 1})
 
     def test_dry_run_writes_nothing(self):
@@ -117,15 +126,21 @@ class Store(unittest.TestCase):
 
         c = assess_ids(self.db, [1], dry_run=True, log=lambda *a: None)
         self.assertEqual(c["new"], 1)
-        self.assertIsNone(self.db.get(self.JobAssessment, 1))
+        self.assertIsNone(self.saved())
         self.assertEqual(self.events(), [])
-        self.assertEqual(self.db.get(self.JobIntel, 1).lifecycle_state, "normalized")
+        self.assertEqual(self.c1["job_intel"].find_one({"_id": 1})["lifecycle_state"], "normalized")
 
     def test_run_newest_with_intel(self):
         from app.eligibility.store import run
 
         c = run(self.db, limit=10, log=lambda *a: None)
         self.assertEqual((c["seen"], c["new"]), (1, 1))
+
+    def test_rows_copied_from_postgres_are_read(self):
+        from app.eligibility.store import assessment_data
+
+        self.assertEqual(assessment_data({"data": {"classification": "Review"}})["classification"], "Review")
+        self.assertIsNone(assessment_data(None))
 
 
 if __name__ == "__main__":

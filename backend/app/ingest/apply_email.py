@@ -70,39 +70,55 @@ def apply_emails_text(description: str | None, apply_url: str | None = None) -> 
     return ", ".join(found)[:2000] if found else None
 
 
+def _each_job(fields: tuple, with_text: bool, batch: int):
+    """Yield lists of job documents (id order), with `description` filled from job_texts when asked."""
+    from app.mongo import jobsread
+    from app.mongo.registry import mdb
+
+    col = mdb()["jobs"]
+    last_id = None
+    while True:
+        flt = {"_id": {"$gt": last_id}} if last_id is not None else {}
+        rows = list(col.find(flt, {f: 1 for f in fields}).sort("_id", 1).limit(batch))
+        if not rows:
+            return
+        if with_text:
+            texts = jobsread.descriptions([r["_id"] for r in rows])
+            for r in rows:
+                r["description"] = texts.get(r["_id"])
+        last_id = rows[-1]["_id"]
+        yield rows
+
+
+def _write(changes: dict) -> None:
+    from pymongo import UpdateOne
+
+    from app.mongo.registry import mdb
+
+    if changes:
+        mdb()["jobs"].bulk_write([UpdateOne({"_id": i}, {"$set": v}) for i, v in changes.items()], ordered=False)
+
+
 def backfill(dry_run: bool = False, batch: int = 1000, log=print) -> dict:
     """Fill / correct jobs.apply_emails for every stored job. Writes only rows whose value changes."""
     import time
 
-    from sqlalchemy import select, update
-
-    from app.db import SessionLocal
-    from app.models import Job
-
     started = time.perf_counter()
     counts = {"jobs": 0, "with_email": 0, "changed": 0}
-    with SessionLocal() as db:
-        last_id = 0
-        while True:
-            rows = db.execute(select(Job.id, Job.description, Job.apply_url, Job.apply_emails)
-                              .where(Job.id > last_id).order_by(Job.id).limit(batch)).all()
-            if not rows:
-                break
-            last_id = rows[-1].id
-            changes = []
-            for r in rows:
-                value = apply_emails_text(r.description, r.apply_url)
-                counts["jobs"] += 1
-                counts["with_email"] += value is not None
-                if value != r.apply_emails:
-                    changes.append({"id": r.id, "apply_emails": value})
-            counts["changed"] += len(changes)
-            if changes and not dry_run:
-                db.execute(update(Job), changes)
-                db.commit()
-            if counts["jobs"] % 10000 < batch:
-                log(f"[apply-email] {counts['jobs']} jobs, {counts['with_email']} with an apply email, "
-                    f"{counts['changed']} to update" + (" (dry run)" if dry_run else ""))
+    for rows in _each_job(("apply_url", "apply_emails"), True, batch):
+        changes = {}
+        for r in rows:
+            value = apply_emails_text(r.get("description"), r.get("apply_url"))
+            counts["jobs"] += 1
+            counts["with_email"] += value is not None
+            if value != r.get("apply_emails"):
+                changes[r["_id"]] = {"apply_emails": value}
+        counts["changed"] += len(changes)
+        if not dry_run:
+            _write(changes)
+        if counts["jobs"] % 10000 < batch:
+            log(f"[apply-email] {counts['jobs']} jobs, {counts['with_email']} with an apply email, "
+                f"{counts['changed']} to update" + (" (dry run)" if dry_run else ""))
     counts["seconds"] = round(time.perf_counter() - started, 1)
     log(f"[apply-email] done: {counts}" + (" (dry run, nothing written)" if dry_run else ""))
     return counts

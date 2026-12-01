@@ -116,12 +116,9 @@ def look(session, url: str, follow_scripts: bool = True) -> None:
 
 
 def main() -> int:
-    from sqlalchemy import select
-
     from app.config import get_settings
-    from app.db import SessionLocal
     from app.ingest.connectors import make_session
-    from app.models import TargetCompany
+    from app.mongo import registry
 
     parser = argparse.ArgumentParser(description="Look at careers sites before writing a connector (nothing saved).")
     parser.add_argument("--name", help="only targets whose name contains this text")
@@ -134,12 +131,12 @@ def main() -> int:
             look(session, u)
         return 0
     systems = [s.lower() for s in (args.system or ["avature", "dayforce"])]
-    with SessionLocal() as db:
-        q = select(TargetCompany).where(TargetCompany.career_ats.in_(systems))
-        if args.name:
-            q = select(TargetCompany).where(TargetCompany.name.ilike(f"%{args.name}%"))
-        targets = [(t.name, t.career_ats or "", t.career_ats_ref, t.career_page, t.career_url, t.website)
-                   for t in db.scalars(q.order_by(TargetCompany.career_ats, TargetCompany.name)).all()]
+    if args.name:
+        rows = registry.find_targets(name=args.name, order=("career_ats", "name"))
+    else:
+        rows = [t for t in registry.find_targets(order=("career_ats", "name")) if t.get("career_ats") in systems]
+    targets = [(t.name, t.get("career_ats") or "", t.get("career_ats_ref"), t.get("career_page"), t.get("career_url"),
+                t.get("website")) for t in rows]
     for name, system, ref, page, career_url, website in targets:
         print(f"\n=== {name}  (system: {system or '-'}, saved ref: {ref or '-'})")
         print(f"    careers page seen: {page or career_url or website or '-'}")

@@ -263,11 +263,8 @@ async def run_all(work: list[tuple[str, str]], user_agent: str, on_result) -> li
 
 
 def main() -> int:
-    from sqlalchemy import select
-
     from app.config import get_settings
-    from app.db import SessionLocal
-    from app.models import TargetCompany
+    from app.mongo import registry
 
     try:
         import playwright  # noqa: F401
@@ -286,19 +283,17 @@ def main() -> int:
         work = [(urlparse(u).netloc, u) for u in args.url]
         meta = {}
     else:
-        with SessionLocal() as db:
-            q = select(TargetCompany).where(TargetCompany.jobs_7d == 0)
-            if not args.all_without_jobs:
-                q = q.where(TargetCompany.ats_match.in_(("none", "possible")))
-            if args.name:
-                q = select(TargetCompany).where(TargetCompany.name.ilike(f"%{args.name}%"))
-            rows = db.scalars(q.order_by(TargetCompany.priority, TargetCompany.name)).all()
-            meta = {t.name: (t.company_type or "", t.priority or "") for t in rows}
-            work = []
-            for t in rows:
-                url = t.career_url or t.career_page or t.website
-                if url:
-                    work.append((t.name, url if "://" in url else f"https://{url}"))
+        if args.name:
+            rows = registry.find_targets(name=args.name)
+        else:
+            rows = [t for t in registry.find_targets(match_in=None if args.all_without_jobs else ("none", "possible"))
+                    if t.get("jobs_7d") == 0]
+        meta = {t.name: (t.company_type or "", t.priority or "") for t in rows}
+        work = []
+        for t in rows:
+            url = t.career_url or t.career_page or t.website
+            if url:
+                work.append((t.name, url if "://" in url else f"https://{url}"))
     print(f"Companies to probe: {len(work)} ({CONCURRENCY} at a time; nothing is saved; report: {args.out})", flush=True)
 
     def show(r, i, n):

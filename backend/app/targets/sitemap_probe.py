@@ -156,12 +156,9 @@ def probe(session: requests.Session, website: str | None, career_url: str | None
 
 
 def main() -> int:
-    from sqlalchemy import or_, select
-
     from app.config import get_settings
-    from app.db import SessionLocal
     from app.ingest.connectors import make_session
-    from app.models import TargetCompany
+    from app.mongo import registry
 
     parser = argparse.ArgumentParser(description="Do targets without a board list their jobs in a sitemap? (nothing saved)")
     parser.add_argument("--name")
@@ -170,14 +167,9 @@ def main() -> int:
     parser.add_argument("--out", default="sitemap_report.csv")
     args = parser.parse_args()
     settings = get_settings()
-    with SessionLocal() as db:
-        q = select(TargetCompany).where(TargetCompany.ats_match == "none")
-        if args.name:
-            q = q.where(TargetCompany.name.ilike(f"%{args.name}%"))
-        if args.staffing:
-            q = q.where(or_(TargetCompany.company_type.ilike("%staff%"), TargetCompany.company_type.ilike("%recruit%")))
-        work = [(t.name, t.company_type or "", t.website, t.career_url) for t in db.scalars(q.order_by(TargetCompany.name)).all()
-                if t.website or t.career_url]
+    rows = registry.find_targets(match="none", name=args.name, staffing=args.staffing, order=("name",))
+    work = [(t.name, t.get("company_type") or "", t.get("website"), t.get("career_url")) for t in rows
+            if t.get("website") or t.get("career_url")]
     print(f"Targets to check: {len(work)} (nothing is saved; report: {args.out})", flush=True)
     local = threading.local()
 

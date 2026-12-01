@@ -17,10 +17,7 @@ from __future__ import annotations
 
 from datetime import datetime, timedelta, timezone
 
-from sqlalchemy import func, select
-from sqlalchemy.orm import Session
-
-from app.models import Source, SyncRun
+from app.mongo.docs import Doc
 
 FAILS_CRITICAL = 3
 STALE_FACTOR = 3
@@ -34,32 +31,42 @@ def _hours(delta: timedelta) -> int:
     return int(delta.total_seconds() // 3600)
 
 
-def check(db: Session, schedule: dict[str, float], now: datetime | None = None) -> list[dict]:
-    """One entry per problem: {source, display_name, level, kind, message, since}. Worst first."""
+def _aware(dt):
+    return dt.replace(tzinfo=timezone.utc) if dt is not None and dt.tzinfo is None else dt
+
+
+def check(db, schedule: dict[str, float], now: datetime | None = None) -> list[dict]:
+    """One entry per problem: {source, display_name, level, kind, message, since}. Worst first. (MongoDB)"""
+    from app.mongo import router as storage
+    from app.mongo.client import main_db
+
     now = now or datetime.now(timezone.utc)
     day_ago, week_ago = now - timedelta(days=1), now - timedelta(days=8)
-    new_by_day = {}
-    for name, recent, before in db.execute(
-        select(SyncRun.source,
-               func.sum(func.coalesce(SyncRun.jobs_new, 0)).filter(SyncRun.started_at >= day_ago),
-               func.sum(func.coalesce(SyncRun.jobs_new, 0)).filter(SyncRun.started_at < day_ago))
-        .where(SyncRun.status == "ok", SyncRun.started_at >= week_ago).group_by(SyncRun.source)
-    ).all():
-        new_by_day[name] = (int(recent or 0), int(before or 0))
-    ok_runs_24h = dict(db.execute(
-        select(SyncRun.source, func.count()).where(SyncRun.status == "ok", SyncRun.started_at >= day_ago)
-        .group_by(SyncRun.source)).all())
-    last_ok = dict(db.execute(
-        select(SyncRun.source, func.max(SyncRun.finished_at)).where(SyncRun.status == "ok")
-        .group_by(SyncRun.source)).all())
+    new_by_day: dict[str, tuple[int, int]] = {}
+    ok_runs_24h: dict[str, int] = {}
+    last_ok: dict[str, datetime] = {}
+    for col in storage.collections_for_read("sync_runs"):  # history: may be spread over both clusters
+        for r in col.find({"status": "ok", "started_at": {"$gte": week_ago}}, {"source": 1, "started_at": 1, "jobs_new": 1}):
+            recent, before = new_by_day.get(r["source"], (0, 0))
+            if _aware(r["started_at"]) >= day_ago:
+                recent += r.get("jobs_new") or 0
+                ok_runs_24h[r["source"]] = ok_runs_24h.get(r["source"], 0) + 1
+            else:
+                before += r.get("jobs_new") or 0
+            new_by_day[r["source"]] = (recent, before)
+        for r in col.aggregate([{"$match": {"status": "ok"}}, {"$group": {"_id": "$source", "at": {"$max": "$finished_at"}}}]):
+            at = _aware(r["at"])
+            if at is not None and (r["_id"] not in last_ok or at > last_ok[r["_id"]]):
+                last_ok[r["_id"]] = at
+    sources = [Doc(d) for d in main_db()["sources"].find().sort("id", 1)]
 
     out: list[dict] = []
 
-    def add(src: Source, level: str, kind: str, message: str, since=None) -> None:
+    def add(src: Doc, level: str, kind: str, message: str, since=None) -> None:
         out.append({"source": src.name, "display_name": src.display_name, "level": level, "kind": kind,
                     "message": message, "since": since.isoformat() if isinstance(since, datetime) else None})
 
-    for src in db.scalars(select(Source).order_by(Source.id)).all():
+    for src in sources:
         if not src.enabled:
             continue
         access = src.access_status or "approved"
@@ -87,16 +94,25 @@ def check(db: Session, schedule: dict[str, float], now: datetime | None = None) 
             per_day = before / 7
             if recent == 0 and per_day >= QUIET_MIN_PER_DAY:
                 add(src, "warning", "quiet", f"0 new jobs in the last 24 hours (usually ~{round(per_day)} a day)")
+    try:  # S3 archive of old jobs (app/archive/s3.py)
+        from app.archive.s3 import health as archive_health
+
+        problem = archive_health()
+    except Exception as exc:
+        problem = {"level": "warning", "message": f"archive status not readable: {exc}", "since": None}
+    if problem:
+        since = problem["since"]
+        out.append({"source": "s3_archive", "display_name": "S3 jobs archive", "level": problem["level"],
+                    "kind": "archive", "message": problem["message"],
+                    "since": since.isoformat() if isinstance(since, datetime) else None})
     out.sort(key=lambda p: (LEVELS[p["level"]], p["display_name"]))
     return out
 
 
 def main() -> int:
-    from app.db import SessionLocal
     from app.scheduler import get_schedule
 
-    with SessionLocal() as db:
-        problems = check(db, get_schedule())
+    problems = check(None, get_schedule())
     if not problems:
         print("All sources healthy.")
     for p in problems:

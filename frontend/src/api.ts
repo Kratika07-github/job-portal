@@ -357,3 +357,80 @@ export function fetchTargets(f: TargetFilters): Promise<Target[]> {
   if (f.hiring) p.set("hiring", "true");
   return request<Target[]>(`/v1/targets?${p.toString()}`);
 }
+
+// ---------------------------------------------------------------- admin notifications (the bell)
+
+export type NotificationLevel = "info" | "warning" | "critical";
+
+export type AppNotification = {
+  id: number;
+  at: string;
+  kind: string;
+  level: NotificationLevel;
+  title: string;
+  message: string;
+  link: string | null; // a page of this site, e.g. "/sources"
+  read: boolean;
+};
+
+export type NotificationList = {
+  items: AppNotification[];
+  unread: number;
+  kinds: Record<string, string>; // kind -> label, for the mute list
+  muted: string[];
+};
+
+export const fetchNotifications = () => request<NotificationList>("/v1/notifications?limit=30");
+export const fetchUnreadCount = () => request<{ unread: number }>("/v1/notifications/unread-count");
+export const markNotificationRead = (id: number) =>
+  request<{ ok: boolean }>(`/v1/notifications/${id}/read`, { method: "POST" });
+export const markAllNotificationsRead = () => request<{ ok: boolean }>("/v1/notifications/read-all", { method: "POST" });
+export const setMutedNotifications = (kinds: string[]) =>
+  request<{ muted: string[] }>("/v1/notifications/muted", {
+    method: "PUT",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ kinds }),
+  });
+
+// ---------------------------------------------------------------- Agent 2 weekly reports (admin page)
+
+export type IntelHeadline = {
+  work_model: number | null;
+  engagement: number | null;
+  is_tech: number | null;
+  dedup_precision: number | null;
+  new_skills: number | null;
+  pay_formats: number | null;
+  unknown_titles: number | null;
+};
+
+export type IntelReportRun = {
+  id: number;
+  at: string;
+  week: string;
+  trigger: string;
+  seconds: number;
+  rules_version: string;
+  ok: boolean;
+  headline: IntelHeadline;
+  errors: Record<string, string>;
+};
+
+export type IntelReportPart = {
+  summary: Record<string, unknown>;
+  rows: Record<string, string>[];
+  total: number;
+  seconds: number;
+};
+
+export type IntelReportDetail = IntelReportRun & {
+  reports: Record<string, IntelReportPart>;
+  labels: Record<string, string>;
+};
+
+export const fetchIntelReports = () =>
+  request<{ items: IntelReportRun[]; running: boolean; labels: Record<string, string> }>("/v1/intel-reports");
+export const fetchIntelReport = (id: number) => request<IntelReportDetail>(`/v1/intel-reports/${id}`);
+export const runIntelReports = () =>
+  request<{ started: boolean; message: string }>("/v1/intel-reports/run", { method: "POST" });
+export const intelReportCsvUrl = (id: number, report: string) => `${API_BASE}/v1/intel-reports/${id}/csv/${report}`;

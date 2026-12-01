@@ -419,19 +419,21 @@ def _as_dict(row) -> dict:
 
 def run(db, sample: int = 3000, out: str = "eval.csv", dedup_companies: int = 25, per_company: int = 400,
         seed: int = 7, log=print) -> dict:
-    from sqlalchemy import func, select
+    from app.mongo import jobsread
+    from app.mongo.client import main_db
 
-    from app.intel.store import _FIELDS
-    from app.models import Job
+    keep = ("id", "title", "company", "description", "location_raw", "countries_allowed", "country", "workplace_type",
+            "job_type", "employment_type", "seniority", "salary_min", "salary_max", "currency", "salary_period", "tags",
+            "posted_at", "source")
+
+    def as_dicts(rows):
+        return [{k: r.get(k) for k in keep} for r in rows]
 
     t0 = time.perf_counter()
-    fields = (*_FIELDS,)
-    ids = list(db.scalars(select(Job.id).where(Job.description.is_not(None), func.length(Job.description) > 200)))
+    ids = [d["_id"] for d in main_db()["jobs"].find({"desc_hash": {"$ne": None}}, {"_id": 1})]  # has a description
     rng = random.Random(seed)
-    picked = rng.sample(ids, min(sample, len(ids)))
-    jobs: list[dict] = []
-    for i in range(0, len(picked), 500):
-        jobs += [_as_dict(r) for r in db.execute(select(*fields).where(Job.id.in_(picked[i:i + 500])))]
+    picked = rng.sample(ids, min(int(sample * 1.5), len(ids)))  # some are short: keep JDs over 200 characters
+    jobs = [j for j in as_dicts(jobsread.by_ids(picked)) if len(j.get("description") or "") > 200][:sample]
     log(f"[eval] {len(jobs)} sampled jobs loaded ({time.perf_counter() - t0:.0f} s)")
 
     cache: dict = {}
@@ -448,8 +450,7 @@ def run(db, sample: int = 3000, out: str = "eval.csv", dedup_companies: int = 25
             with_req[job["company"]] += 1
     company_jobs: list[dict] = []
     for name, _ in with_req.most_common(dedup_companies):
-        q = select(*fields).where(Job.company == name).order_by(Job.id.desc()).limit(per_company)
-        company_jobs += [_as_dict(r) for r in db.execute(q)]
+        company_jobs += as_dicts(jobsread.find({"company": name}, sort=[("_id", -1)], limit=per_company))
     dd_sum, dd_rows = evaluate_dedup(company_jobs, cache) if company_jobs else ({"jobs_loaded": 0}, [])
     log(f"[eval] dedup done ({time.perf_counter() - t0:.0f} s)")
 

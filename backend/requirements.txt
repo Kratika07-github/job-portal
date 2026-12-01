@@ -1,8 +1,7 @@
 fastapi>=0.115
 uvicorn[standard]>=0.30
-sqlalchemy>=2.0.30
-psycopg[binary]>=3.2
-alembic>=1.13
+pymongo>=4.8
 pydantic>=2.7
 pydantic-settings>=2.3
 requests>=2.31
+boto3>=1.34
