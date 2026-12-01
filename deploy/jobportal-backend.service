@@ -1,0 +1,17 @@
+# systemd unit for the FastAPI backend. deploy/setup_vps.sh fills in APP_USER and APP_DIR.
+# One process only (no --workers): the scheduler runs inside it.
+[Unit]
+Description=Job portal backend (FastAPI)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+User=__APP_USER__
+WorkingDirectory=__APP_DIR__/backend
+ExecStart=__APP_DIR__/backend/.venv/bin/uvicorn app.main:app --host 127.0.0.1 --port 8000 --proxy-headers --forwarded-allow-ips 127.0.0.1
+Restart=always
+RestartSec=5
+TimeoutStopSec=30
+
+[Install]
+WantedBy=multi-user.target

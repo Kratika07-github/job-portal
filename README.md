@@ -404,3 +404,23 @@ Target names shorter than 4 letters (GTT, TCS) are never confirmed by name alone
 
 - No eligibility rules or LLM yet: this phase only collects and shows jobs.
 - Keep `job_url` (link to the original posting) when showing jobs: RemoteOK and Himalayas ask for credit / link-back.
+
+## Deploy on a VPS (https://jobportal-mettle.duckdns.org)
+
+Frontend and backend run on one Ubuntu/Debian VPS: nginx serves the built React app and forwards `/v1` and
+`/health` to the backend (uvicorn on 127.0.0.1:8000, a systemd service), with HTTPS from Let's Encrypt.
+Files are in `deploy/`.
+
+1. Point the DuckDNS domain at the VPS's public IP, and open ports 80 and 443.
+2. Clone the repo on the VPS and create `backend/.env` (from `backend/.env.example`) with the production values.
+   Same origin as the API, so set:
+   ```
+   CORS_ORIGINS=https://jobportal-mettle.duckdns.org
+   APP_URL=https://jobportal-mettle.duckdns.org
+   SESSION_COOKIE_SECURE=true
+   SESSION_COOKIE_SAMESITE=lax
+   SCHEDULER_ENABLED=true
+   ```
+3. From the repo folder: `sudo DOMAIN=jobportal-mettle.duckdns.org EMAIL=you@example.com bash deploy/setup_vps.sh`
+
+Later updates: `bash deploy/update.sh` (git pull, rebuild, restart). Logs: `journalctl -u jobportal-backend -f`.
