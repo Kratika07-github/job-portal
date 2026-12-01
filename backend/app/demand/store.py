@@ -100,7 +100,8 @@ def read_postings(db=None) -> list[ledger.Posting]:
     jobs, assessed = {}, {}
     for chunk in _chunks(ids):
         jobs.update({d["_id"]: d for d in mdb["jobs"].find({"_id": {"$in": chunk}},
-                                                            {"company": 1, "source": 1, "posted_at": 1, "first_seen_at": 1})})
+                                                            {"company": 1, "source": 1, "posted_at": 1, "first_seen_at": 1,
+                                                             "title": 1, "job_url": 1, "apply_url": 1})})
         assessed.update({d["_id"]: d for d in mdb["job_assessments"].find({"_id": {"$in": chunk}},
                                                                           {"classification": 1, "assessed_at": 1})})
     out = []
@@ -112,7 +113,8 @@ def read_postings(db=None) -> list[ledger.Posting]:
         out.append(ledger.Posting(job_id=jid, company=j.get("company"), source=j.get("source"), posted_at=j.get("posted_at"),
                                   first_seen_at=j.get("first_seen_at"), cluster_key=i["cluster_key"],
                                   role_family=i.get("role_family"), positions_explicit=i.get("positions_explicit"),
-                                  offshore_class=a.get("classification"), assessed_at=a.get("assessed_at")))
+                                  offshore_class=a.get("classification"), assessed_at=a.get("assessed_at"),
+                                  url=j.get("job_url") or j.get("apply_url"), title=j.get("title")))
     return out
 
 
@@ -136,7 +138,7 @@ def _upsert_ledger(db, openings: dict, today: date, now: datetime) -> tuple[int,
                              **_stored(ledger.merge(None, opening, today))})
             continue
         known = {k: row.get(k) for k in ("first_seen_on", "last_seen_on", "posting_count", "positions_explicit",
-                                         "sources", "offshore_class")}
+                                         "sources", "offshore_class", "url", "title")}
         ops.append(UpdateOne({"_id": row["_id"]}, {"$set": {**_stored(ledger.merge(known, opening, today)),
                                                             "updated_at": now}}))
     if new_rows:
@@ -258,7 +260,9 @@ def record_openings(db=None, today: date | None = None, force: bool = False, log
                    "companies_new": companies_new, "snapshot_rows": snapshot_rows,
                    "deleted": deleted})
     _mdb()["demand_runs"].replace_one({"_id": D(today)}, {"_id": D(today), "day": D(today), "recorded_at": now,
-                                                          "coverage_pct": pct, "counts": counts}, upsert=True)
+                                                          "coverage_pct": pct, "counts": counts,
+                                                          # Agent 5 marks a week with a rules change (1 Dec)
+                                                          "rules_version": RULES_VERSION}, upsert=True)
     log(f"[demand] {today}: {len(openings)} unique tech openings ({new} new, {updated} seen again), "
         f"{companies_new} new companies, {snapshot_rows} snapshot rows, coverage {pct}%")
     return counts
@@ -302,10 +306,10 @@ def compute_signals(db, today: date, write: bool = True) -> list[dict]:
     sums: dict[tuple, list[int]] = {}
     for r in mdb["demand_snapshots"].find({"day": {"$gte": D(base_lo), "$lte": D(today)}}):
         key = (r["company_key"], r["role_family"])
-        acc = sums.setdefault(key, [0, 0, 0, 0, 0, 0])
+        acc = sums.setdefault(key, [0, 0] + [0] * len(ledger.CLASS_COLUMNS))
         if day_of(r["day"]) >= recent_lo:
             acc[0] += r.get("new_openings") or 0
-            for i, f in enumerate(("eligible", "unconfirmed", "review", "restricted"), start=2):
+            for i, f in enumerate(ledger.CLASS_COLUMNS, start=2):
                 acc[i] += r.get(f) or 0
         else:
             acc[1] += r.get("new_openings") or 0
@@ -319,7 +323,7 @@ def compute_signals(db, today: date, write: bool = True) -> list[dict]:
     if write:
         signals.delete_many({"signal_type": "hiring_velocity", "observed_on": D(today)})
     out, new_docs = [], []
-    for (key, family), (r, b, el, un, rv, rs) in sorted(candidates):
+    for (key, family), (r, b, *by_column) in sorted(candidates):
         if score.excluded_from_triggers(key, family):  # aggregators, tech_other: kept in the ledger, no trigger
             continue
         start = starts.get(key)
@@ -334,7 +338,7 @@ def compute_signals(db, today: date, write: bool = True) -> list[dict]:
         sources = {s for row in ledger_rows for s in (row.get("sources") or "").split(",") if s}
         newest = max((row["first_seen_on"] for row in ledger_rows), default=recent_lo)
         cred, fresh = score.credibility(sources), score.freshness((today - newest).days)
-        classes = {"Eligible": el, "Unconfirmed": un, "Review": rv, "Restricted": rs}
+        classes = dict(zip(ledger.CLASSES, by_column))  # {"Eligible": n, "Likely": n, ...}
         metrics = {"recent": r, "baseline": b, "velocity": ev["velocity"], "low_history": ev["low_history"],
                    "history_days": history, "baseline_days": baseline_days, "classes": classes, "newest_on": newest.isoformat(),
                    "sources": sorted(sources)}

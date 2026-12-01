@@ -21,6 +21,15 @@ without a User-Agent that contains an email. Nothing is written to any database.
     python -m app.demand.edgar --days 3                           # companies from Agent 4 (Mongo, read only)
     python -m app.demand.edgar --date 2026-11-25 --company "Accenture" --company "Salesforce"   # no database
     python -m app.demand.edgar --days 5 --all-items --json edgar.json
+
+Daily (after approval): `run_daily(log)` reads the last 3 indexes and saves; it does nothing while the flag is off
+and never raises, so it can be called after demand_daily once Kratika wires it.
+
+Saving (Kratika, 1 Dec: build it now, keep it OFF until sir approves news signals; not in the scheduler):
+    EDGAR_STORE_ENABLED=true python -m app.demand.edgar --days 3 --store
+Each company x signal type x filing day is one demand_signals row (role_family None = company-wide: it corroborates
+every trigger of that company). Its accession numbers are added with $addToSet, so running the same days again
+changes nothing (idempotent by accession). Only filings with a signal type are saved.
 """
 
 from __future__ import annotations
@@ -39,8 +48,11 @@ from app.intel.dedup import normalize_company
 
 BASE = "https://www.sec.gov/Archives/"
 FORMS = ("8-K", "8-K/A")
+STORE_FLAG = "EDGAR_STORE_ENABLED"  # default off: nothing is saved unless this is "true"
+SIGNAL_SOURCE = "sec_edgar"
 MIN_INTERVAL = 0.125  # seconds between requests: 8 a second, under the SEC limit of 10
-HEADER_MAX_BYTES = 64_000  # the SEC header is a few KB; never read the whole filing
+HEADER_MAX_BYTES = 64_000
+RETRY_WAIT = 5.0  # seconds before the one retry after a 5xx / network error (SEC answered 503 on 1 Dec)  # the SEC header is a few KB; never read the whole filing
 TIMEOUT = 30
 
 ITEM_TYPES: dict[str, str] = {
@@ -82,6 +94,12 @@ class Filing:
     signal_types: list[str] = field(default_factory=list)
 
     @property
+    def accession(self) -> str | None:
+        """SEC accession number from the path (edgar/data/<cik>/<accession>.txt)."""
+        m = re.search(r"(\d{10}-\d{2}-\d{6})\.txt$", self.path)
+        return m.group(1) if m else None
+
+    @property
     def url(self) -> str:
         """The filing's index page (for people), built from the .txt path."""
         m = re.match(r"edgar/data/(\d+)/(\d{10}-\d{2}-\d{6})\.txt$", self.path)
@@ -93,6 +111,10 @@ class Filing:
 
 class EdgarError(RuntimeError):
     pass
+
+
+class EdgarBusy(EdgarError):
+    """SEC answered 5xx (or the network failed) twice: skip this day / filing, the next run picks it up."""
 
 
 def check_user_agent(user_agent: str | None) -> str:
@@ -164,24 +186,39 @@ class Client:
         self._last = self.clock()
         self.requests += 1
 
+    def _get(self, url: str, stream: bool = False):
+        """One GET with the spacing; a 5xx or a network error is retried once after RETRY_WAIT, then EdgarBusy.
+        429 stops the whole run (EdgarError): we were too fast, never retry that."""
+        for attempt in (1, 2):
+            self._wait()
+            try:
+                r = self.session.get(url, timeout=TIMEOUT, stream=stream)
+            except Exception as exc:  # requests' connection / timeout errors
+                err = f"{type(exc).__name__}"
+            else:
+                if r.status_code == 429:
+                    r.close()
+                    raise EdgarError("SEC answered 429 (too many requests): stop and try again later")
+                if r.status_code < 500:
+                    return r
+                err = f"HTTP {r.status_code}"
+                r.close()
+            if attempt == 1:
+                self.sleep(RETRY_WAIT)
+        raise EdgarBusy(f"SEC busy ({err}) for {url}")
+
     def get_text(self, url: str) -> str | None:
         """Whole small file (an index). None on 403/404 (weekend, holiday, index not out yet)."""
-        self._wait()
-        r = self.session.get(url, timeout=TIMEOUT)
+        r = self._get(url)
         if r.status_code in (403, 404):
             return None
-        if r.status_code == 429:
-            raise EdgarError("SEC answered 429 (too many requests): stop and try again later")
         r.raise_for_status()
         return r.text
 
     def get_header(self, url: str) -> str:
         """Only the SEC header of a filing: streamed, stops at </SEC-HEADER> or HEADER_MAX_BYTES."""
-        self._wait()
-        r = self.session.get(url, timeout=TIMEOUT, stream=True)
+        r = self._get(url, stream=True)
         try:
-            if r.status_code == 429:
-                raise EdgarError("SEC answered 429 (too many requests): stop and try again later")
             r.raise_for_status()
             buf = b""
             for chunk in r.iter_content(chunk_size=8192):
@@ -208,7 +245,11 @@ def scan(client: Client, days: list[date], companies: dict[str, str], all_items:
     keys = {k for k in companies if k}
     out: list[Filing] = []
     for day in days:
-        text = client.get_text(index_url(day))
+        try:
+            text = client.get_text(index_url(day))
+        except EdgarBusy as exc:
+            log(f"[edgar] {day}: skipped, {exc}; the next run reads it again")
+            continue
         if text is None:
             log(f"[edgar] {day}: no index (weekend, holiday or not published yet)")
             continue
@@ -220,11 +261,105 @@ def scan(client: Client, days: list[date], companies: dict[str, str], all_items:
                 matched.append(f)
         log(f"[edgar] {day}: {len(rows)} 8-K filings, {len(matched)} from tracked companies")
         for f in matched:
-            f.items = parse_items(client.get_header(BASE + f.path))
+            try:
+                f.items = parse_items(client.get_header(BASE + f.path))
+            except EdgarBusy as exc:
+                log(f"[edgar] {f.company}: filing skipped, {exc}")
+                continue
             f.signal_types = signal_types(f.items)
             if all_items or f.signal_types:
                 out.append(f)
     return out
+
+
+def store_enabled() -> bool:
+    """EDGAR_STORE_ENABLED from the environment, or from backend/.env through the app settings (the server)."""
+    if os.environ.get(STORE_FLAG, "").strip().lower() in ("1", "true", "yes", "on"):
+        return True
+    try:
+        from app.config import get_settings
+
+        return bool(get_settings().edgar_store_enabled)
+    except Exception:
+        return False
+
+
+def user_agent() -> str | None:
+    """SEC_USER_AGENT from the environment, or from backend/.env through the app settings."""
+    ua = os.environ.get("SEC_USER_AGENT")
+    if ua:
+        return ua
+    try:
+        from app.config import get_settings
+
+        return get_settings().sec_user_agent
+    except Exception:
+        return None
+
+
+def store(filings: list[Filing], today: date | None = None, log: Callable[[str], None] = print) -> dict:
+    """Save filings with a signal type into demand_signals: one row per company x signal type x filing day, its
+    accession numbers kept with $addToSet (same filing again = no change). Refuses while EDGAR_STORE_ENABLED is off."""
+    if not store_enabled():
+        raise EdgarError(f"saving is off: set {STORE_FLAG}=true (only after sir's approval of news signals)")
+    from app.demand import score
+    from app.demand.store import D, _mdb
+    from app.mongo import ids
+
+    today = today or datetime.now(timezone.utc).date()
+    col = _mdb()["demand_signals"]
+    counts = {"new": 0, "updated": 0, "unchanged": 0}
+    for f in filings:
+        acc = f.accession
+        if not f.company_key or not acc:
+            continue
+        filed = date.fromisoformat(f.filed)
+        for kind in f.signal_types:
+            key = {"signal_type": kind, "company_key": f.company_key, "role_family": None, "observed_on": D(filed)}
+            row = col.find_one(key, {"evidence.accessions": 1})
+            if row is None:
+                sid = ids.next_id(_mdb(), "demand_signals")
+                col.insert_one({"_id": sid, "id": sid, **key, "source": SIGNAL_SOURCE,
+                                "metrics": {"company": f.company, "cik": f.cik, "forms": [f.form], "items": f.items},
+                                "evidence": {"accessions": [acc], "urls": [f.url]},
+                                "credibility": 100.0, "freshness": score.freshness((today - filed).days),
+                                "created_at": datetime.now(timezone.utc)})
+                counts["new"] += 1
+            elif acc in ((row.get("evidence") or {}).get("accessions") or []):
+                counts["unchanged"] += 1
+            else:
+                col.update_one({"_id": row["_id"]}, {"$addToSet": {"evidence.accessions": acc, "evidence.urls": f.url,
+                                                                   "metrics.forms": f.form,
+                                                                   "metrics.items": {"$each": f.items}}})
+                counts["updated"] += 1
+    log(f"[edgar] saved: {counts['new']} new signals, {counts['updated']} with another filing, "
+        f"{counts['unchanged']} already saved")
+    return counts
+
+
+DAILY_DAYS = 3  # the daily run reads the last 3 indexes (a late index or a missed day is picked up; idempotent)
+
+
+def run_daily(log: Callable[[str], None] = print, today: date | None = None, client=None) -> dict:
+    """Ready for the scheduler once sir approves news signals (NOT wired yet; Kratika, 1 Dec). Reads the last
+    DAILY_DAYS daily indexes for tracked companies and saves them. Never raises: it must not break a fetch run.
+    Does nothing while EDGAR_STORE_ENABLED is off or SEC_USER_AGENT is missing."""
+    if not store_enabled():
+        return {"skipped": f"{STORE_FLAG} is off"}
+    ua = user_agent()
+    try:
+        client = client or Client(ua)
+    except EdgarError as exc:
+        log(f"[edgar] daily run skipped: {exc}")
+        return {"skipped": "SEC_USER_AGENT missing or without an email"}
+    today = today or datetime.now(timezone.utc).date()
+    days = [today - timedelta(days=i) for i in range(DAILY_DAYS, 0, -1)]
+    try:
+        found = scan(client, days, tracked_companies(), log=log)
+        return {"filings": len(found), "requests": client.requests, **store(found, today=today, log=log)}
+    except Exception as exc:  # never break the caller
+        log(f"[edgar] daily run failed: {type(exc).__name__}: {exc}")
+        return {"error": str(exc)}
 
 
 def _days(args) -> list[date]:
@@ -244,17 +379,23 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--user-agent", default=os.environ.get("SEC_USER_AGENT"), help="default: SEC_USER_AGENT")
     p.add_argument("--all-items", action="store_true", help="also show 8-Ks with no signal type (earnings, other)")
     p.add_argument("--json", help="also write the result to this file")
+    p.add_argument("--store", action="store_true",
+                   help=f"save the signals to demand_signals (needs {STORE_FLAG}=true; off until sir approves)")
     args = p.parse_args(argv)
     if not 1 <= args.days <= 14:
         p.error("--days must be 1 to 14")
 
+    if args.store and not store_enabled():
+        print(f"saving is off: set {STORE_FLAG}=true (only after sir's approval of news signals)", file=sys.stderr)
+        return 2
     try:
         client = Client(args.user_agent)
     except EdgarError as exc:
         print(exc, file=sys.stderr)
         return 2
     companies = ({normalize_company(c): c for c in args.company} if args.company else tracked_companies())
-    print(f"[edgar] {len(companies)} companies to match, read only, nothing is saved")
+    print(f"[edgar] {len(companies)} companies to match" + (", saving to demand_signals" if args.store
+                                                              else ", read only, nothing is saved"))
     try:
         found = scan(client, _days(args), companies, all_items=args.all_items)
     except EdgarError as exc:
@@ -266,6 +407,8 @@ def main(argv: list[str] | None = None) -> int:
         print(f"{f.filed}  {f.form:<6} {f.company[:40]:<40} items {','.join(f.items) or '-':<18} {kinds}")
         print(f"            {f.url}")
     print(f"[edgar] {len(found)} filings, {client.requests} requests to sec.gov")
+    if args.store:
+        store(found)
     if args.json:
         with open(args.json, "w", encoding="utf-8") as fh:
             json.dump([{**asdict(f), "url": f.url} for f in found], fh, indent=2)

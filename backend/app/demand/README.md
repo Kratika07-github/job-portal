@@ -21,6 +21,8 @@ in the score P = 0 and R = 0, and F is provisional until Agent 3's business answ
 Jobs are deleted 4 days after posting, so Agent 4 keeps its own memory:
 
 - `opening_ledger`: one row per unique opening (one Agent 2 `cluster_key`), kept 90 days after it was last seen.
+  Since 1 Dec it also keeps the original posting's `url` and `title` (first ones seen), so the Opportunities page can
+  link to the posting after the 4-day cleanup has removed the job here.
   A repost or the same job on another board is the same row, so it is never counted as new again.
 - `demand_companies`: one row per company (`normalize_company()` key), with `history_start` (the first day we fetched
   one of its jobs, never before recording began), `target_id` (target list match) and `is_staffing`.
@@ -62,13 +64,14 @@ the hourly fetch already recorded the day; it stops when coverage is too low).
   run, e.g. 28-30 Nov 2026) also count as `low_history`. Stored in the signal / trigger metrics as `baseline_days`.
 - **Score** (`score.py`, blueprint weights): `T = 0.30P + 0.25H + 0.20R + 0.15F + 0.10C`, with P = 0 and R = 0 in v1,
   so the maximum is 50. H = 60 x min(1, (V - 1) / 3) + 40 x min(1, R / 20). F (provisional) = average of the recent
-  openings' Agent 3 class (Eligible 100, Unconfirmed / Review / not classified 40, Restricted 0). C = average of
+  openings' Agent 3 label (demand-2, 1 Dec: Eligible 100, Likely 70, Unconfirmed / Review / not classified 40,
+  Location limited 25, Restricted 0; snapshots have a column per label). C = average of
   credibility (own ATS or careers site 100, job board 60) and freshness (newest opening: 2 days 100, 7 days 80,
   14 days 60, older 30).
 - **Triggers**: one per company x role family. New -> `detected`; score 30+ and not excluded -> `prioritized`
   automatically, with an `opportunity.prioritized` event in `job_events` (`source` = "agent4", one per trigger and
-  day). Agent 4 never moves a status a person set. 90%+ of the recent openings Restricted -> `excluded_reason`, kept
-  but out of the queue. No signal for 14 days -> `signal_active` = false. Staffing firms -> `demand_kind` =
+  day). Agent 4 never moves a status a person set. 90%+ of the recent openings Restricted (a written restriction;
+  Location limited never counts) -> `excluded_reason`, kept but out of the queue. No signal for 14 days -> `signal_active` = false. Staffing firms -> `demand_kind` =
   `client_demand`; `target_id` comes from `demand_companies`. Every status change writes `demand_trigger_history`.
 - **Never a trigger** (`settings.EXCLUDED_COMPANIES`, `EXCLUDED_FAMILIES`): aggregators (Jobgether, CFO Insights,
   HRtechX, ...) and the vague `tech_other` family. They stay in the ledger and snapshots.
@@ -119,3 +122,59 @@ Until sir approves news signals it is run by hand only (Kratika, 1 Dec).
     python -m app.demand.edgar --days 5 --all-items --json edgar.json
 
 US-listed companies only. Tests: `tests/test_demand_edgar.py` (no network).
+A 5xx from SEC or a network error is retried once after 5 s; if it fails again only that day (or that filing) is
+skipped and the run goes on: the next run reads it again (1 Dec: SEC answered 503 for one index). 429 still stops.
+
+Saving (built 1 Dec, OFF until sir approves news signals; Kratika): `--store` with `EDGAR_STORE_ENABLED=true` writes
+filings with a signal type to `demand_signals`: one row per company x signal type x filing day, `role_family` None
+(company-wide), `source` "sec_edgar", accession numbers and filing links in `evidence` (`$addToSet`: the same filing
+again changes nothing). The opportunity detail API and page show them as "Company news" on every trigger of that
+company. They do not change the score (P stays 0) and are not in the scheduler. Tests on mongomock (`Store` class).
+
+## Sales outcomes (backend, 1 Dec; page later)
+
+`app/demand/outcomes.py` + routes in `app/routes/opportunities.py`, from the design doc "Sales outcomes on
+opportunities" and Kratika's notes. Every sales step is one record in `opportunity_outcomes` (append-only, in the
+router's HISTORY list; indexes in `app/mongo/indexes.py`): stage (contacted, reply, meeting, submitted, interview,
+placed, lost), happened_on (never in the future), channel, contact_id (a `vendor_contacts` id, never the person's
+details), job_ids, candidates (a count, never names), rate (placed), lost_reason (required for lost; incl.
+`no_candidate`), note (2,000 characters), the trigger's signal as it was (score, H / F / C, velocity, status), by_user,
+at, external_id (for a CRM later). company_key is required; trigger_id is optional (steps from the Jobs page's contact
+buttons may have no trigger) and the company can also come from job_ids. On a trigger it keeps `outcome_stage` /
+`outcome_at` (the furthest step of the current track; placed / lost close it, a new contacted reopens it). Agent 4's
+status is never changed: a first contacted on a detected / prioritized trigger returns `suggest_status` for the page
+to offer. No edit or delete routes: a correction is a new step with a note.
+
+| Method and path | Returns |
+| --- | --- |
+| `GET /v1/opportunities/{id}/outcomes` | the steps of one opportunity, oldest first, and its `outcome_stage` |
+| `POST /v1/opportunities/{id}/outcomes` | adds a step (any signed-in user); 422 with the rule it breaks |
+| `POST /v1/outcomes` | a step for a company without a trigger (`company_key` or `job_ids`) |
+| `GET /v1/outcomes?company_key=` | the steps of one company |
+| `GET /v1/outcomes/summary` | counts per stage, per stage x skill area, per stage x month; lost reasons |
+| `GET /v1/outcomes/export.csv` | every step as CSV, admin only |
+
+The queue (`GET /v1/opportunities`) items carry `outcome_stage` / `outcome_at`; filter `sales_stage` = none,
+in_progress, placed, lost. Who may enter steps, margin and the CRM are open (sir); for now any signed-in user, no
+margin. Tests: `tests/test_demand_outcomes.py` (validation pure; store + API on mongomock).
+
+`outcome_at` is the date of the step that set `outcome_stage` (the furthest step of the current track), not of the
+step entered last. The CSV export puts a `'` before any text cell starting with `=`, `+`, `-`, `@`, tab or CR, so
+Excel never runs it as a formula. `GET /v1/opportunities/{id}/contacts` lists the company's people from
+`vendor_contacts` (same matching and order as a job's "Contact vendor" button) for the page's contact picker.
+
+Page (`frontend/src/components/SalesSteps.tsx` in the Opportunities row detail): the steps as a timeline and a form
+(step, date, channel, contact, openings, profiles sent as a number, agreed rate, lost reason, note with "No personal
+data about candidates"). After a first contact on a detected / prioritized opportunity it offers "Move to
+Qualifying"; only the person's click changes the status. The table has a "Sales" column and a "Sales stage" filter.
+
+## Tuning report (PR 4 foundation, `tuning.py`)
+
+Built on 1 Dec before there is data; it switches itself on. The scheduler's maintenance thread saves one
+`demand_tuning` document per week (Monday on). Under 28 recorded days (`demand_runs`) it only says "collecting".
+After that it replays the last 28 days with `score.py` and shows: signals and would-be prioritized per week, score / F
+spread, and "what if" for ACCELERATION_V (1.5-3), MIN_RECENT (3-5) and PRIORITIZED_SCORE (25-40), one at a time.
+With 20+ judged opportunities (good = buyer_qualification / confirmed or a reply in the sales steps; bad = rejected
+or lost for no_offshore / not_a_fit) it suggests thresholds. Nothing is applied by itself: a person changes
+`settings.py`. Bell (`agent4.tuning`) when it is first ready and when a suggestion appears.
+`GET /v1/demand/tuning` (admins), `python -m app.demand.cli tuning [--save]`, `DEMAND_TUNING_ENABLED=false` turns it off.

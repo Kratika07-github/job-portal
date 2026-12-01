@@ -5,7 +5,7 @@ The cleanup deletes a job a few days after its posting date (the job itself goes
 never shows when a job really closed. This small collection keeps, per job, only ids and dates:
 
     _id            "<source>:<source_job_id>"   (source_job_id = "<board slug>:<id on the board>")
-    source, board, sid, job_id, company, is_tech (filled after Agent 2)
+    source, board, sid, job_id, company, is_tech + role_family (filled from Agent 2 after K1)
     posted_at, first_seen_at        from the job
     last_listed_at                  last fetch that still found the job on its board
     status         "open" | "closed"
@@ -76,7 +76,7 @@ def _aware(value: datetime | None) -> datetime | None:
 def _doc(source: str, j: dict, now: datetime) -> dict:
     sid = j["source_job_id"]
     return {"_id": key(source, sid), "source": source, "board": board_of(sid), "sid": sid, "job_id": j.get("_id"),
-            "company": (j.get("company") or "")[:120] or None, "is_tech": None,
+            "company": (j.get("company") or "")[:120] or None, "is_tech": None, "role_family": None,
             "posted_at": j.get("posted_at"), "first_seen_at": j.get("first_seen_at") or now,
             "last_listed_at": now, "status": "open", "closed_at": None, "open_days": None}
 
@@ -186,7 +186,8 @@ def after_fetch(source: str, new_sids: list[str], listings: dict[str, set[str]],
 
 
 def fill_tech(now: datetime | None = None, limit: int = 20000) -> int:
-    """is_tech from Agent 2 (job_intel) on index rows of the last 7 days that do not have it yet. Run after K1."""
+    """is_tech + role_family (skill area) from Agent 2 (job_intel) on index rows of the last 7 days that do not have
+    them yet. Run after K1. role_family lets Agent 5 give time-to-fill per skill area."""
     from pymongo import UpdateOne
 
     from app.mongo.client import cluster_dbs
@@ -200,9 +201,10 @@ def fill_tech(now: datetime | None = None, limit: int = 20000) -> int:
     by_job = {r["job_id"]: r["_id"] for r in rows}
     ops = []
     for chunk in _chunks(list(by_job)):
-        for d in cluster_dbs()[0]["job_intel"].find({"_id": {"$in": chunk}}, {"is_tech": 1}):
+        for d in cluster_dbs()[0]["job_intel"].find({"_id": {"$in": chunk}}, {"is_tech": 1, "role_family": 1}):
             if d.get("is_tech") is not None:
-                ops.append(UpdateOne({"_id": by_job[d["_id"]]}, {"$set": {"is_tech": bool(d["is_tech"])}}))
+                ops.append(UpdateOne({"_id": by_job[d["_id"]]}, {"$set": {"is_tech": bool(d["is_tech"]),
+                                                                          "role_family": d.get("role_family")}}))
     done = 0
     for chunk in _chunks(ops):
         res = col.bulk_write(chunk, ordered=False)

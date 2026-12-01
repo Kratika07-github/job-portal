@@ -18,10 +18,11 @@ def at(day: date, hour: int = 9) -> datetime:
 
 
 def posting(job_id, cluster="acme|salesforce developer|remote", company="Acme Inc.", family="salesforce",
-            source="greenhouse", posted=TODAY, seen=TODAY, cls=None, assessed=None, positions=None):
+            source="greenhouse", posted=TODAY, seen=TODAY, cls=None, assessed=None, positions=None, url=None,
+            title=None):
     return Posting(job_id=job_id, company=company, source=source, posted_at=at(posted) if posted else None,
                    first_seen_at=at(seen), cluster_key=cluster, role_family=family, positions_explicit=positions,
-                   offshore_class=cls, assessed_at=assessed)
+                   offshore_class=cls, assessed_at=assessed, url=url, title=title)
 
 
 class GroupOpenings(unittest.TestCase):
@@ -78,6 +79,29 @@ def opening(**kw):
                 first_seen_on=TODAY, fetched_on=TODAY, job_ids=[1], sources=["greenhouse"], posting_count=1)
     base.update(kw)
     return Opening(**base)
+
+
+class OriginalLink(unittest.TestCase):
+    """The page links to the original posting once the cleanup has removed the job (Kratika, 1 Dec)."""
+
+    def test_oldest_posting_with_a_link_wins(self):
+        (o,) = ledger.group_openings([posting(5, url=None, title=" "), posting(3, url="https://b.test/3", title="SF Dev"),
+                                      posting(9, url="https://c.test/9", title="Other")], TODAY).values()
+        self.assertEqual((o.url, o.title), ("https://b.test/3", "SF Dev"))
+
+    def test_no_link_is_none(self):
+        (o,) = ledger.group_openings([posting(1)], TODAY).values()
+        self.assertEqual((o.url, o.title), (None, None))
+
+    def test_merge_keeps_the_first_link(self):
+        new = ledger.merge(None, opening(url="https://a.test/1", title="A"), TODAY)
+        self.assertEqual((new["url"], new["title"]), ("https://a.test/1", "A"))
+        known = {"first_seen_on": TODAY, "last_seen_on": TODAY, "posting_count": 1, "positions_explicit": None,
+                 "sources": None, "offshore_class": None, "url": "https://a.test/1", "title": "A"}
+        again = ledger.merge(known, opening(url="https://b.test/2", title="B"), TODAY)
+        self.assertEqual((again["url"], again["title"]), ("https://a.test/1", "A"))
+        old_row = {**known, "url": None, "title": None}  # recorded before 1 Dec: filled on the next sighting
+        self.assertEqual(ledger.merge(old_row, opening(url="https://b.test/2"), TODAY)["url"], "https://b.test/2")
 
 
 class Merge(unittest.TestCase):

@@ -66,7 +66,7 @@ export default function JobDetailPage() {
             </div>
           </header>
 
-          <EligibilityBlock e={j.eligibility_detail} />
+          <EligibilityBlock e={j.eligibility_detail} jobId={j.id} />
 
           <JobInsights insights={j.insights} hasSalary={Boolean(j.salary_min || j.salary_max)} />
 

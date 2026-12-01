@@ -66,6 +66,16 @@ class EligibilityCheck(BaseModel):
     notes: list[str] = []
 
 
+class CompanyMemory(BaseModel):
+    """What the company told us about delivery from India (Agent 3 eligibility memory)."""
+
+    company: str | None = None
+    answer: str  # yes / no
+    note: str | None = None
+    at: datetime | None = None
+    by_user: int | None = None
+
+
 class JobEligibility(BaseModel):
     """Agent 3 (Offshore Feasibility) for one job: can Ziventra supply it from India?"""
 
@@ -77,6 +87,7 @@ class JobEligibility(BaseModel):
     notes: list[str] = []  # delivery (travel, time zone) and rate notes
     version: str | None = None
     assessed_at: datetime | None = None
+    company_memory: CompanyMemory | None = None  # the company's answer, applied to this job's label
 
 
 class JobSummary(BaseModel):

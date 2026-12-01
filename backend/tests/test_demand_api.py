@@ -83,8 +83,8 @@ class DemandApi(MongoTestCase):
         return d
 
     def listing(self, **kw):
-        args = dict(status=None, role_family=None, company=None, min_score=0.0, include_excluded=False, page=1,
-                    page_size=25)
+        args = dict(status=None, role_family=None, company=None, min_score=0.0, include_excluded=False, sales_stage=None,
+                    page=1, page_size=25)
         args.update(kw)
         return self.api.list_opportunities(**args)
 
@@ -137,6 +137,16 @@ class DemandApi(MongoTestCase):
         first = ev["openings"][0]
         self.assertTrue(first["jobs"][0]["url"].startswith("https://example.test/acme/"))
         self.assertEqual(first["sources"], ["greenhouse"])
+
+    def test_evidence_keeps_the_original_link_after_cleanup(self):
+        row = self.c1["opening_ledger"].find_one({"company_key": "acme"})
+        self.c1["opening_ledger"].update_one({"_id": row["_id"]}, {"$set": {"url": "https://boards.test/acme/1",
+                                                                          "title": "Salesforce Developer"}})
+        self.c1["jobs"].delete_many({"_id": {"$in": row["job_ids"]}})  # the 4-day cleanup
+        ev = self.api.opportunity_evidence(self.acme.id)
+        gone = next(o for o in ev["openings"] if o["cluster_key"] == row["cluster_key"])
+        self.assertEqual(gone["jobs"], [])
+        self.assertEqual((gone["url"], gone["title"]), ("https://boards.test/acme/1", "Salesforce Developer"))
 
     def test_member_can_qualify_but_not_confirm(self):
         from fastapi import HTTPException

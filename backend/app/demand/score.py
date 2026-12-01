@@ -27,18 +27,20 @@ def velocity(recent: int, baseline: int, baseline_days: int | None = None) -> fl
     return (recent / settings.RECENT_DAYS + k) / (baseline / days + k)
 
 
-def evaluate(recent: int, baseline: int, history_days: int, baseline_days: int | None = None) -> dict:
+def evaluate(recent: int, baseline: int, history_days: int, baseline_days: int | None = None,
+             min_recent: int | None = None, acceleration_v: float | None = None) -> dict:
     """Does Trigger C fire? Under MIN_HISTORY_DAYS, or with fewer than MIN_BASELINE_DAYS recorded baseline days
     (young history, days without a record), only a burst counts (low_history)."""
     v = velocity(recent, baseline, baseline_days)
     low = history_days < settings.MIN_HISTORY_DAYS or (
         baseline_days is not None and baseline_days < settings.MIN_BASELINE_DAYS)
-    if recent < settings.MIN_RECENT:
+    # min_recent / acceleration_v: other thresholds for the tuning report's "what if" (tuning.py); None = settings
+    if recent < (settings.MIN_RECENT if min_recent is None else min_recent):
         fires = False
     elif low:
         fires = recent >= settings.LOW_HISTORY_MIN_RECENT
     else:
-        fires = v >= settings.ACCELERATION_V
+        fires = v >= (settings.ACCELERATION_V if acceleration_v is None else acceleration_v)
     return {"velocity": round(v, 2), "low_history": low, "fires": fires}
 
 
@@ -95,7 +97,7 @@ def why(family: str, recent: int, baseline: int, metrics: dict, classes: dict, d
     else:
         head = (f"{recent} new {name} openings in {settings.RECENT_DAYS} days vs {baseline} in the "
                 f"{settings.BASELINE_DAYS} days before (rate x{metrics['velocity']:.1f})")
-    parts = [f"{classes.get(c, 0)} {c}" for c in ("Eligible", "Unconfirmed", "Review", "Restricted") if classes.get(c)]
+    parts = [f"{classes.get(c, 0)} {c}" for c in settings.F_POINTS if classes.get(c)]
     tail = f"; {', '.join(parts)}" if parts else ""
     note = "; staffing firm: demand of its clients" if demand_kind == "client_demand" else ""
     return head + tail + note

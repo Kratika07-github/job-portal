@@ -650,6 +650,10 @@ def _after_steps(started: datetime, targets_before: dict, log) -> None:
         demand_after_fetch(log)
     except Exception as exc:
         log(f"[demand] not run: {exc}")
+    try:  # Agent 4 news (SEC EDGAR): once a day, only while EDGAR_STORE_ENABLED is on (off until sir approves)
+        _edgar_daily(log)
+    except Exception as exc:
+        log(f"[edgar] not run: {exc}")
     now = datetime.now(timezone.utc)
     keep_days = settings.jobs_keep_days
     if keep_days > 0:  # jobs posted more than JOBS_KEEP_DAYS days ago are removed after every run
@@ -683,6 +687,29 @@ def _after_steps(started: datetime, targets_before: dict, log) -> None:
         notify_after_fetch(started, targets_before, log)
     except Exception as exc:
         log(f"[notify] not run: {exc}")
+
+
+_edgar_state = {"day": None}  # the UTC day EDGAR last ran in this process
+
+
+def _edgar_daily(log) -> dict | None:
+    """SEC 8-K filings of the companies Agent 4 tracks, once a UTC day per process (restarts may read again: saving is
+    idempotent by accession number). Nothing at all, not even a request, while the flag is off."""
+    from app.demand import edgar
+
+    if not edgar.store_enabled():
+        return None
+    today = datetime.now(timezone.utc).date()
+    if _edgar_state["day"] == today:
+        return None
+    from app.demand.store import recorded_on
+
+    if recorded_on(today) is None:  # after Agent 4's daily record: its company list is the one to match
+        return None
+    _edgar_state["day"] = today
+    out = edgar.run_daily(log=log)
+    log(f"[edgar] daily: {out}")
+    return out
 
 
 def run_maintenance(log=print, now: datetime | None = None) -> bool:

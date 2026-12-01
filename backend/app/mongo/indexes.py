@@ -32,8 +32,12 @@ INDEXES: dict[str, list[tuple[list, bool]]] = {
     "demand_signals": [(["signal_type", "company_key", "role_family", "observed_on"], True)],
     "demand_triggers": [(["company_key", "role_family"], True)],
     "demand_trigger_history": [(["trigger_id"], False)],
+    "opportunity_outcomes": [(["trigger_id", "happened_on"], False), (["company_key", "happened_on"], False),
+                             (["stage", "happened_on"], False)],
     "notifications": [([("at", -1)], False), (["key", "at"], False)],
     "intel_reports": [([("at", -1)], False)],
+    "forecasts": [([("week", -1)], False)],
+    "demand_tuning": [([("week", -1)], False)],
     "job_index": [(["source", "board", "status"], False), (["status", "closed_at"], False), (["last_listed_at"], False),
                   (["is_tech", "first_seen_at"], False)],
 }
