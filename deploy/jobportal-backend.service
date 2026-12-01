@@ -8,7 +8,7 @@ Wants=network-online.target
 [Service]
 User=__APP_USER__
 WorkingDirectory=__APP_DIR__/backend
-ExecStart=__APP_DIR__/backend/.venv/bin/uvicorn app.main:app --host 127.0.0.1 --port 8000 --proxy-headers --forwarded-allow-ips 127.0.0.1
+ExecStart=__APP_DIR__/backend/.venv/bin/uvicorn app.main:app --host 127.0.0.1 --port __PORT__ --proxy-headers --forwarded-allow-ips 127.0.0.1
 Restart=always
 RestartSec=5
 TimeoutStopSec=30

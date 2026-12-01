@@ -422,5 +422,6 @@ Files are in `deploy/`.
    SCHEDULER_ENABLED=true
    ```
 3. From the repo folder: `sudo DOMAIN=jobportal-mettle.duckdns.org EMAIL=you@example.com bash deploy/setup_vps.sh`
+   Other sites on the VPS are left alone. If port 8000 is taken by another app, add `PORT=8010` (any free port).
 
 Later updates: `bash deploy/update.sh` (git pull, rebuild, restart). Logs: `journalctl -u jobportal-backend -f`.

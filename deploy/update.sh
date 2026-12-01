@@ -8,4 +8,5 @@ git pull --ff-only
 bash deploy/build.sh
 sudo systemctl restart jobportal-backend
 sleep 3
-curl -fsS http://127.0.0.1:8000/health && echo " backend ok"
+PORT="$(grep -o -- "--port [0-9]*" /etc/systemd/system/jobportal-backend.service | cut -d" " -f2)"
+curl -fsS "http://127.0.0.1:${PORT:-8000}/health" && echo " backend ok"
