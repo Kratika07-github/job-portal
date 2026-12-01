@@ -1,0 +1,277 @@
+"""
+Agent 4 news trigger, first source: SEC EDGAR 8-K filings (READ ONLY, manual CLI test; not in the scheduler).
+
+US public companies file an 8-K within 4 business days of a major event. The items it lists tell us what happened:
+
+    1.01  Entry into a Material Definitive Agreement          -> material_agreement
+    2.01  Completion of Acquisition or Disposition of Assets  -> acquisition
+    5.02  Departure / election of directors or officers       -> leadership_change
+    (other items are listed but get no signal type)
+
+How it reads (only public files under /Archives, which robots.txt allows; /cgi-bin is disallowed and not used):
+  1. the daily form index of each day:  https://www.sec.gov/Archives/edgar/daily-index/YYYY/QTRn/form.YYYYMMDD.idx
+  2. keeps 8-K and 8-K/A rows whose company matches a company Agent 4 tracks (normalize_company, exact match)
+  3. for each match, reads only the SEC header of the filing (streamed, stops at </SEC-HEADER>) for its items
+
+SEC fair access policy (https://www.sec.gov/os/accessing-edgar-data): a User-Agent with a name and an email, and at
+most 10 requests a second. This client waits at least MIN_INTERVAL between requests (~8 a second) and refuses to run
+without a User-Agent that contains an email. Nothing is written to any database.
+
+    set SEC_USER_AGENT=Ziventra Varsha varsha@example.com        (PowerShell: $env:SEC_USER_AGENT="...")
+    python -m app.demand.edgar --days 3                           # companies from Agent 4 (Mongo, read only)
+    python -m app.demand.edgar --date 2026-11-25 --company "Accenture" --company "Salesforce"   # no database
+    python -m app.demand.edgar --days 5 --all-items --json edgar.json
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import re
+import sys
+import time
+from dataclasses import asdict, dataclass, field
+from datetime import date, datetime, timedelta, timezone
+from typing import Callable, Iterable
+
+from app.intel.dedup import normalize_company
+
+BASE = "https://www.sec.gov/Archives/"
+FORMS = ("8-K", "8-K/A")
+MIN_INTERVAL = 0.125  # seconds between requests: 8 a second, under the SEC limit of 10
+HEADER_MAX_BYTES = 64_000  # the SEC header is a few KB; never read the whole filing
+TIMEOUT = 30
+
+ITEM_TYPES: dict[str, str] = {
+    "1.01": "material_agreement",
+    "2.01": "acquisition",
+    "5.02": "leadership_change",
+}
+# 8-K headers name items by their title, not their number
+ITEM_TITLES: dict[str, str] = {
+    "entry into a material definitive agreement": "1.01",
+    "termination of a material definitive agreement": "1.02",
+    "bankruptcy or receivership": "1.03",
+    "completion of acquisition or disposition of assets": "2.01",
+    "results of operations and financial condition": "2.02",
+    "creation of a direct financial obligation": "2.03",
+    "costs associated with exit or disposal activities": "2.05",
+    "material impairments": "2.06",
+    "changes in control of registrant": "5.01",
+    "departure of directors or certain officers": "5.02",
+    "amendments to articles of incorporation or bylaws": "5.03",
+    "submission of matters to a vote of security holders": "5.07",
+    "regulation fd disclosure": "7.01",
+    "other events": "8.01",
+    "financial statements and exhibits": "9.01",
+}
+
+_ROW = re.compile(r"^(?P<form>\S+(?: \S+)?)\s{2,}(?P<company>.+?)\s{2,}(?P<cik>\d+)\s+(?P<filed>\d{8})\s+(?P<path>edgar/\S+)\s*$")
+
+
+@dataclass
+class Filing:
+    form: str
+    company: str
+    cik: str
+    filed: str  # YYYY-MM-DD
+    path: str  # edgar/data/<cik>/<accession>.txt
+    company_key: str = ""
+    items: list[str] = field(default_factory=list)  # "2.01", ...
+    signal_types: list[str] = field(default_factory=list)
+
+    @property
+    def url(self) -> str:
+        """The filing's index page (for people), built from the .txt path."""
+        m = re.match(r"edgar/data/(\d+)/(\d{10}-\d{2}-\d{6})\.txt$", self.path)
+        if not m:
+            return BASE + self.path
+        acc = m.group(2)
+        return f"{BASE}edgar/data/{m.group(1)}/{acc.replace('-', '')}/{acc}-index.htm"
+
+
+class EdgarError(RuntimeError):
+    pass
+
+
+def check_user_agent(user_agent: str | None) -> str:
+    ua = (user_agent or "").strip()
+    if not re.search(r"\S+@\S+\.\S+", ua) or len(ua.split()) < 2:
+        raise EdgarError("SEC needs a User-Agent with a name and an email, e.g. "
+                         "SEC_USER_AGENT=\"Ziventra Varsha varsha@example.com\"")
+    return ua
+
+
+def index_url(day: date) -> str:
+    q = (day.month - 1) // 3 + 1
+    return f"{BASE}edgar/daily-index/{day.year}/QTR{q}/form.{day:%Y%m%d}.idx"
+
+
+def parse_index(text: str, forms: Iterable[str] = FORMS) -> list[Filing]:
+    """Rows of a daily form index (fixed-width text after a line of dashes) whose form is one of `forms`."""
+    wanted = set(forms)
+    out: list[Filing] = []
+    started = False
+    for line in text.splitlines():
+        if not started:
+            started = line.startswith("---")
+            continue
+        m = _ROW.match(line.rstrip())
+        if not m or m.group("form") not in wanted:
+            continue
+        f = m.group("filed")
+        out.append(Filing(form=m.group("form"), company=m.group("company").strip(), cik=m.group("cik"),
+                          filed=f"{f[:4]}-{f[4:6]}-{f[6:]}", path=m.group("path")))
+    return out
+
+
+def parse_items(header: str) -> list[str]:
+    """Item numbers from the SEC header's ITEM INFORMATION lines (titles mapped to numbers; unknown titles kept)."""
+    items: list[str] = []
+    for m in re.finditer(r"^ITEM INFORMATION:\s*(.+?)\s*$", header, re.M):
+        title = m.group(1).strip().lower()
+        num = next((n for t, n in ITEM_TITLES.items() if title.startswith(t)), title)
+        if num not in items:
+            items.append(num)
+    return items
+
+
+def signal_types(items: Iterable[str]) -> list[str]:
+    return [ITEM_TYPES[i] for i in items if i in ITEM_TYPES]
+
+
+class Client:
+    """requests.Session with the SEC User-Agent and the request spacing. `session` and `sleep` are for tests."""
+
+    def __init__(self, user_agent: str, session=None, sleep: Callable[[float], None] = time.sleep,
+                 clock: Callable[[], float] = time.monotonic):
+        if session is None:
+            import requests
+
+            session = requests.Session()
+        self.session = session
+        self.session.headers.update({"User-Agent": check_user_agent(user_agent), "Accept-Encoding": "gzip, deflate"})
+        self.sleep, self.clock = sleep, clock
+        self._last = None
+        self.requests = 0
+
+    def _wait(self) -> None:
+        if self._last is not None:
+            gap = MIN_INTERVAL - (self.clock() - self._last)
+            if gap > 0:
+                self.sleep(gap)
+        self._last = self.clock()
+        self.requests += 1
+
+    def get_text(self, url: str) -> str | None:
+        """Whole small file (an index). None on 403/404 (weekend, holiday, index not out yet)."""
+        self._wait()
+        r = self.session.get(url, timeout=TIMEOUT)
+        if r.status_code in (403, 404):
+            return None
+        if r.status_code == 429:
+            raise EdgarError("SEC answered 429 (too many requests): stop and try again later")
+        r.raise_for_status()
+        return r.text
+
+    def get_header(self, url: str) -> str:
+        """Only the SEC header of a filing: streamed, stops at </SEC-HEADER> or HEADER_MAX_BYTES."""
+        self._wait()
+        r = self.session.get(url, timeout=TIMEOUT, stream=True)
+        try:
+            if r.status_code == 429:
+                raise EdgarError("SEC answered 429 (too many requests): stop and try again later")
+            r.raise_for_status()
+            buf = b""
+            for chunk in r.iter_content(chunk_size=8192):
+                buf += chunk
+                if b"</SEC-HEADER>" in buf or len(buf) >= HEADER_MAX_BYTES:
+                    break
+            return buf.split(b"</SEC-HEADER>")[0].decode("latin-1", errors="replace")
+        finally:
+            r.close()
+
+
+def tracked_companies() -> dict[str, str]:
+    """company_key -> name of every company Agent 4 tracks (Mongo demand_companies; read only)."""
+    from app.mongo.client import main_db
+
+    return {d["_id"]: d.get("company") or d["_id"]
+            for d in main_db()["demand_companies"].find({}, {"_id": 1, "company": 1})}
+
+
+def scan(client: Client, days: list[date], companies: dict[str, str], all_items: bool = False,
+         log: Callable[[str], None] = print) -> list[Filing]:
+    """8-K filings of tracked companies on these days, with their items. all_items=False keeps only filings with a
+    signal type (acquisition, leadership change, material agreement)."""
+    keys = {k for k in companies if k}
+    out: list[Filing] = []
+    for day in days:
+        text = client.get_text(index_url(day))
+        if text is None:
+            log(f"[edgar] {day}: no index (weekend, holiday or not published yet)")
+            continue
+        rows = parse_index(text)
+        matched = []
+        for f in rows:
+            f.company_key = normalize_company(f.company)
+            if f.company_key in keys:
+                matched.append(f)
+        log(f"[edgar] {day}: {len(rows)} 8-K filings, {len(matched)} from tracked companies")
+        for f in matched:
+            f.items = parse_items(client.get_header(BASE + f.path))
+            f.signal_types = signal_types(f.items)
+            if all_items or f.signal_types:
+                out.append(f)
+    return out
+
+
+def _days(args) -> list[date]:
+    if args.date:
+        return [date.fromisoformat(args.date)]
+    end = datetime.now(timezone.utc).date() - timedelta(days=1)  # today's index is still being written
+    return [end - timedelta(days=i) for i in range(args.days - 1, -1, -1)]
+
+
+def main(argv: list[str] | None = None) -> int:
+    p = argparse.ArgumentParser(prog="python -m app.demand.edgar",
+                                description="Read-only test: SEC 8-K filings of companies Agent 4 tracks")
+    p.add_argument("--days", type=int, default=3, help="last N days, up to yesterday (default 3, max 14)")
+    p.add_argument("--date", help="one day, YYYY-MM-DD (instead of --days)")
+    p.add_argument("--company", action="append", default=[],
+                   help="company name to match (repeat); without it the list comes from Agent 4 (Mongo, read only)")
+    p.add_argument("--user-agent", default=os.environ.get("SEC_USER_AGENT"), help="default: SEC_USER_AGENT")
+    p.add_argument("--all-items", action="store_true", help="also show 8-Ks with no signal type (earnings, other)")
+    p.add_argument("--json", help="also write the result to this file")
+    args = p.parse_args(argv)
+    if not 1 <= args.days <= 14:
+        p.error("--days must be 1 to 14")
+
+    try:
+        client = Client(args.user_agent)
+    except EdgarError as exc:
+        print(exc, file=sys.stderr)
+        return 2
+    companies = ({normalize_company(c): c for c in args.company} if args.company else tracked_companies())
+    print(f"[edgar] {len(companies)} companies to match, read only, nothing is saved")
+    try:
+        found = scan(client, _days(args), companies, all_items=args.all_items)
+    except EdgarError as exc:
+        print(exc, file=sys.stderr)
+        return 1
+
+    for f in found:
+        kinds = ", ".join(f.signal_types) or "-"
+        print(f"{f.filed}  {f.form:<6} {f.company[:40]:<40} items {','.join(f.items) or '-':<18} {kinds}")
+        print(f"            {f.url}")
+    print(f"[edgar] {len(found)} filings, {client.requests} requests to sec.gov")
+    if args.json:
+        with open(args.json, "w", encoding="utf-8") as fh:
+            json.dump([{**asdict(f), "url": f.url} for f in found], fh, indent=2)
+        print(f"[edgar] written {args.json}")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

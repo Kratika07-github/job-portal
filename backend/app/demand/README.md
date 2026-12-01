@@ -100,3 +100,19 @@ Allowed steps: detected / corroborated / prioritized -> buyer_qualification or r
 confirmed, rejected or nurture; nurture -> buyer_qualification or rejected; confirmed and rejected are final. Every
 item carries `score_max_now` = 50 (P and R are 0 in v1) and `signal_kind`: `volume` in the first ~4 weeks (low
 history, with `signal_note` for the page), `acceleration` after. Tests: `tests/test_demand_api.py` (route functions, SQLite).
+
+## News trigger, first source: SEC EDGAR 8-K (read-only test, not in the scheduler)
+
+`app/demand/edgar.py` reads the SEC daily form index (`/Archives/edgar/daily-index/...`, allowed by robots.txt; the
+`/cgi-bin` feed is disallowed and not used), keeps 8-K / 8-K/A filings of companies Agent 4 tracks (exact
+`normalize_company` match) and reads only the SEC header of each match for its items: 1.01 -> `material_agreement`,
+2.01 -> `acquisition`, 5.02 -> `leadership_change`. SEC fair access: User-Agent with a name and an email (refuses to run
+without one), at most ~8 requests a second, stops on 429. Writes nothing; Mongo is only read for the company list.
+Until sir approves news signals it is run by hand only (Kratika, 1 Dec).
+
+    $env:SEC_USER_AGENT="Ziventra Varsha varsha@example.com"
+    python -m app.demand.edgar --days 3
+    python -m app.demand.edgar --date 2026-11-25 --company "Accenture" --company "Salesforce"   # no database
+    python -m app.demand.edgar --days 5 --all-items --json edgar.json
+
+US-listed companies only. Tests: `tests/test_demand_edgar.py` (no network).
