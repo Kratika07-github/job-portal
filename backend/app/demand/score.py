@@ -18,15 +18,21 @@ def excluded_from_triggers(company_key: str, family: str | None) -> bool:
     return company_key in _EXCLUDED_KEYS or family in settings.EXCLUDED_FAMILIES
 
 
-def velocity(recent: int, baseline: int) -> float:
+def velocity(recent: int, baseline: int, baseline_days: int | None = None) -> float:
+    """Daily rate of the last 14 days over the daily rate of the baseline. baseline_days = days the baseline really
+    covers (recorded days since the company's history began, at most BASELINE_DAYS): dividing a 2-week baseline by 56
+    days would make the old rate 4x too low and every company look like it is accelerating."""
     k = settings.SMOOTHING_PER_DAY
-    return (recent / settings.RECENT_DAYS + k) / (baseline / settings.BASELINE_DAYS + k)
+    days = settings.BASELINE_DAYS if baseline_days is None else max(1, min(baseline_days, settings.BASELINE_DAYS))
+    return (recent / settings.RECENT_DAYS + k) / (baseline / days + k)
 
 
-def evaluate(recent: int, baseline: int, history_days: int) -> dict:
-    """Does Trigger C fire? Under MIN_HISTORY_DAYS only a burst counts (low_history)."""
-    v = velocity(recent, baseline)
-    low = history_days < settings.MIN_HISTORY_DAYS
+def evaluate(recent: int, baseline: int, history_days: int, baseline_days: int | None = None) -> dict:
+    """Does Trigger C fire? Under MIN_HISTORY_DAYS, or with fewer than MIN_BASELINE_DAYS recorded baseline days
+    (young history, days without a record), only a burst counts (low_history)."""
+    v = velocity(recent, baseline, baseline_days)
+    low = history_days < settings.MIN_HISTORY_DAYS or (
+        baseline_days is not None and baseline_days < settings.MIN_BASELINE_DAYS)
     if recent < settings.MIN_RECENT:
         fires = False
     elif low:

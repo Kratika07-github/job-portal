@@ -20,21 +20,33 @@ The source's country field is a remote permission only when the job is remote; o
 
 Geography and engagement are never merged: "remote, US only" is a geography no even if C2C is fine.
 
-classification:
-  Restricted   any confirmed_no in geography / engagement / legal
-  Review       conflicting evidence, or regulated data (HIPAA, FedRAMP, data residency ...)
-  Eligible     geography confirmed_yes AND engagement confirmed_yes
-  Unconfirmed  everything else (next_question says what to ask the company)
+classification (3.2-draft, 30 Nov: "reject only on a written restriction", Kratika):
+  Restricted        a WRITTEN no: citizenship / clearance / export control, W2 only / no C2C / no agencies, internship,
+                    work authorization / local only / onsite required / "only <country>" (also "US Only" in the
+                    location or country field), or onsite / hybrid read from the job text (outside India)
+  Review            conflicting evidence, or regulated data (HIPAA, FedRAMP, data residency ...)
+  Eligible          geography confirmed_yes AND engagement confirmed_yes; or the job is located in India and no
+                    written no (Ziventra fills India jobs as contract or placement, engagement stated or not)
+  Location limited  no written restriction, but the listing's fields point outside India: the ATS says onsite /
+                    hybrid, or a remote job's source country is not India / worldwide (a soft no: ask, never reject);
+                    a regulated-data note does not lift it to Review. If the text says "anywhere" but the listing
+                    points elsewhere, that is conflicting (Review): "work from anywhere" is often a perk
+  Likely            no restriction and one side confirmed, the other open: remote + contract / C2C but countries not
+                    stated, or open to India / anywhere but the engagement not stated (not permanent / part-time)
+  Unconfirmed       everything else (next_question says what to ask the company)
+Sales order: Eligible, Likely, Review, Unconfirmed, Location limited; Restricted never.
 """
 
 from __future__ import annotations
 
+import re
 from datetime import datetime
 
 from app.eligibility import rules as R
 from app.eligibility.settings import DEFAULT, Business
 
-ASSESS_VERSION = "3.1.2"
+ASSESS_VERSION = "3.2-draft"
+LABELS = ("Eligible", "Likely", "Review", "Unconfirmed", "Location limited", "Restricted")
 
 YES, NO, UNKNOWN, CONFLICT, REVIEW, NOTED = (
     "confirmed_yes", "confirmed_no", "unknown", "conflicting_evidence", "review", "noted")
@@ -46,6 +58,7 @@ JOB_KEYS = ("title", "company", "description", "location_raw", "countries_allowe
 TO_USD = {"USD": 1.0, "CAD": 0.73, "GBP": 1.27, "EUR": 1.08, "AUD": 0.66, "INR": 0.012,
           "NZD": 0.60, "SGD": 0.74, "HKD": 0.13, "BRL": 0.18}  # NZD..BRL: rules-21 currencies (27 Nov)
 REVIEW_LABEL = {"hipaa_phi": "HIPAA / PHI", "fedramp_gov": "government / FedRAMP", "data_residency": "data residency"}
+ONLY_WORD = re.compile(r"\b(?:only|exclusively)\b", re.I)  # "USA Only" in a source's country field
 HOURS = {"hour": 1, "day": 8, "week": 40, "month": 173, "year": 2080}
 
 
@@ -84,14 +97,21 @@ def located_in_india(job: dict) -> str | None:
 
 
 def geography(intel: dict, job: dict, text: str, biz: Business) -> dict:
-    yes, no, notes = [], [], []
+    yes, no, notes, soft = [], [], [], []
+    limited = False  # "remote in any country where we have a presence": written, so never "Likely"
     wm = (intel.get("work_model") or {}).get("value")
     india_place = located_in_india(job)
     if india_place:
         # Ziventra is in India: an India-based job (onsite / hybrid / remote) is deliverable
         yes.append(f"job located in India ({wm or 'work model not stated'}): {india_place}")
     elif wm in ("onsite", "hybrid"):
-        no.append(f"work model {wm}: {_ev(intel['work_model'])}")
+        if (intel.get("work_model") or {}).get("source") == "api":  # only the ATS field says so: a soft no (3.2)
+            soft.append(f"listed as {wm} (ATS field): {_ev(intel['work_model'])}")
+        else:  # written in the job text
+            no.append(f"work model {wm}: {_ev(intel['work_model'])}")
+    loc = str(job.get("location_raw") or "")
+    if not india_place and ONLY_WORD.search(loc) and not R.INDIA_TEXT.search(loc):
+        no.append(f"listing says: {loc}")  # "US Only" written in the location itself (3.2)
     rest = intel.get("restrictions") or {}
     for key in ("work_authorization", "local_only", "onsite_required"):
         if key in rest and not (india_place and key in ("local_only", "onsite_required")):
@@ -108,8 +128,10 @@ def geography(intel: dict, job: dict, text: str, biz: Business) -> dict:
                 notes.append(f"job located in: {val}")
             elif R.INDIA_TEXT.search(val) or R.WORLD_TEXT.search(val):
                 yes.append(f"remote, countries allowed: {val}")
-            else:
+            elif ONLY_WORD.search(val):  # the field itself says "only" ("USA Only"): a written restriction
                 no.append(f"remote, countries allowed: {val}")
+            else:  # the source's country field only, nothing written in the job text: a soft no (3.2)
+                soft.append(f"remote, listed for: {val}")
         elif val.startswith("only:"):
             place = val[5:]
             (yes if _is_delivery_place(place, biz) else no).append(f"only {place}: {ev}")
@@ -118,6 +140,7 @@ def geography(intel: dict, job: dict, text: str, biz: Business) -> dict:
         elif val == "anywhere":
             if R.LIMITED_ANYWHERE.search(ev):
                 notes.append("remote only in countries where the company has a presence: " + ev)
+                limited = True
             else:
                 (yes if R.STRONG_ANYWHERE.search(ev) else weak_yes).append(f"anywhere: {ev}")
     # a bare "worldwide" / "Asia" is usually about the company ("a worldwide leader", "offices across Asia-Pacific"):
@@ -135,6 +158,12 @@ def geography(intel: dict, job: dict, text: str, biz: Business) -> dict:
         notes.append("no visa sponsorship (does not matter for an offshore team): " + _ev(rest["no_sponsorship"]))
     d = _dim(yes, no, notes)
     d["india_based"] = bool(india_place)
+    d["soft_no"] = soft
+    if d["status"] == YES and soft:  # "work from anywhere" in the text is often a perk: the listing says otherwise
+        d["status"] = CONFLICT
+        d["notes"] = d["notes"] + [f"listing points outside India: {x}" for x in soft]
+    d["work_model"] = wm
+    d["limited"] = limited
     return d
 
 
@@ -229,6 +258,8 @@ def _question(dims: dict, intel: dict) -> str | None:
         return "The posting says both yes and no on location: is a remote team in India acceptable?"
     if e["status"] == CONFLICT:
         return "The posting is unclear on vendors: would you engage a vendor on a contract / C2C basis?"
+    if g.get("soft_no") and g["status"] != YES:
+        return f"The listing points outside India ({g['soft_no'][0]}): would a team working from India be considered?"
     if g["status"] == UNKNOWN:
         return "Is this role open to a remote team based in India?"
     if e["status"] == UNKNOWN:
@@ -246,6 +277,11 @@ def classify(dims: dict) -> tuple[str, list[str]]:
             reasons += [f"{name}: {x}" for x in dims[name]["no"]]
     if reasons:
         return "Restricted", reasons
+    g, e = dims["geography"], dims["engagement"]
+    if g.get("soft_no") and CONFLICT not in (g["status"], e["status"]):
+        # the listing points outside India: a regulated-data note does not lift it to Review (3.2)
+        return "Location limited", ([f"geography (listing, not written in the post): {x}" for x in g["soft_no"]]
+                                    + [f"legal: {x}" for x in dims["legal"].get("review", [])])
     for name in ("geography", "engagement"):
         if dims[name]["status"] == CONFLICT:
             reasons.append(f"{name}: conflicting evidence")
@@ -253,8 +289,16 @@ def classify(dims: dict) -> tuple[str, list[str]]:
         reasons += [f"legal: {x}" for x in dims["legal"]["review"]]
     if reasons:
         return "Review", reasons
-    if dims["geography"]["status"] == YES and dims["engagement"]["status"] == YES:
+    if g["status"] == YES and e["status"] == YES:
         return "Eligible", ["geography and engagement confirmed"]
+    if g.get("india_based") and g["status"] == YES and e["status"] == UNKNOWN:
+        # Kratika, 30 Nov: a job located in India is Ziventra's to fill (contract or placement), engagement or not
+        return "Eligible", [f"job located in India; engagement {e.get('type') or 'not stated'} (Ziventra supplies from India)"]
+    geo_open = g["status"] == UNKNOWN and g.get("work_model") == "remote" and not g.get("limited")
+    eng_open = e["status"] == UNKNOWN and e.get("type") not in ("permanent", "part_time")
+    if (g["status"] == YES and eng_open) or (geo_open and e["status"] == YES):
+        return "Likely", (["geography confirmed; engagement not stated"] if g["status"] == YES
+                          else ["engagement confirmed; remote, countries not stated"])
     reasons = []
     if dims["geography"]["status"] != YES:
         reasons.append("geography: not stated")

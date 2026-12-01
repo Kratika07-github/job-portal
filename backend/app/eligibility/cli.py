@@ -9,6 +9,7 @@ Agent 3 (Offshore Feasibility) from the command line.
   python -m app.eligibility.cli stats               # saved results: counts per classification
   python -m app.eligibility.cli scan --limit 500    # newest N jobs: counts per classification + examples
   python -m app.eligibility.cli scan --tech         # only jobs that Agent 2 marked is_tech
+  python -m app.eligibility.cli compare --all --out compare.csv   # saved labels vs the current rules (read only)
 """
 
 from __future__ import annotations
@@ -18,6 +19,7 @@ import json
 import sys
 from collections import Counter
 
+from app.eligibility.assess import LABELS
 from app.intel.cli import SAMPLES as INTEL_SAMPLES
 
 SAMPLES = [{"title": t, "company": c, "description": d} for t, c, d in INTEL_SAMPLES] + [
@@ -94,14 +96,65 @@ def cmd_scan(args) -> int:
         examples.setdefault(r["classification"], []).append((row.id, row.title, row.company, r))
     total = sum(counts.values())
     print(f"jobs assessed: {total}")
-    for label in ("Eligible", "Review", "Unconfirmed", "Restricted"):
+    for label in LABELS:
         print(f"  {label:<12} {counts[label]:>6}  ({100 * counts[label] / total:.0f}%)" if total else f"  {label}: 0")
-    for label in ("Eligible", "Review", "Unconfirmed", "Restricted"):
+    for label in LABELS:
         rows_ = examples.get(label, [])[: args.examples]
         if rows_:
             print(f"\n--- {label} (examples)")
             for jid, title, company, r in rows_:
                 print(f"  #{jid} {title} @ {company}\n    {_short(r)}")
+    return 0
+
+
+def cmd_compare(args) -> int:
+    """Saved labels vs what the current rules say now, in memory (writes nothing to the database). CSV: examples of
+    every change (job, location fields, old and new label, new reasons, question) to check by eye."""
+    import csv
+
+    from app.eligibility.assess import ASSESS_VERSION, assess
+    from app.eligibility.store import _mdb
+    from app.mongo import jobsread
+
+    saved = {d["_id"]: d["classification"] for d in
+             _mdb()["job_assessments"].find({}, {"classification": 1}).sort("_id", -1).limit(0 if args.all else args.limit)}
+    ids = list(saved)
+    moves, new_counts, examples = Counter(), Counter(), {}
+    for i in range(0, len(ids), 1000):
+        chunk = ids[i:i + 1000]
+        intel = jobsread.intel_by_ids(chunk)
+        for row in jobsread.by_ids(chunk):
+            rec = intel.get(row.id)
+            r = assess(_row_dict(row), intel=rec.data if rec is not None else None)
+            old, new = saved[row.id], r["classification"]
+            moves[(old, new)] += 1
+            new_counts[new] += 1
+            if old != new and len(examples.setdefault((old, new), [])) < args.per:
+                examples[(old, new)].append({
+                    "job_id": row.id, "source": row.source, "title": row.title, "company": row.company,
+                    "location_raw": row.location_raw, "countries_allowed": row.countries_allowed,
+                    "workplace_type": row.workplace_type, "old": old, "new": new,
+                    "new_reasons": "; ".join(r["reasons"])[:400], "question": r["next_question"] or ""})
+        print(f"  {min(i + 1000, len(ids))} of {len(ids)} compared", flush=True)
+    total = sum(new_counts.values())
+    old_counts = Counter()
+    for (o, _), n in moves.items():
+        old_counts[o] += n
+    print(f"\n{total} saved assessments compared with rules {ASSESS_VERSION} (nothing written)")
+    print(f"  {'label':<18} {'saved':>8} {'now':>8}")
+    for label in LABELS:
+        print(f"  {label:<18} {old_counts[label]:>8} {new_counts[label]:>8}")
+    print("\nchanges (saved -> now):")
+    for (o, n), k in sorted(moves.items(), key=lambda x: -x[1]):
+        if o != n:
+            print(f"  {k:>7}  {o} -> {n}")
+    rows = [e for key in sorted(examples, key=lambda k: -moves[k]) for e in examples[key]]
+    if rows:
+        with open(args.out, "w", newline="", encoding="utf-8-sig") as f:
+            w = csv.DictWriter(f, fieldnames=list(rows[0]))
+            w.writeheader()
+            w.writerows(rows)
+        print(f"\n{len(rows)} examples (up to {args.per} per change) -> {args.out}")
     return 0
 
 
@@ -124,7 +177,7 @@ def cmd_stats(_args) -> int:
     for title, key in (("all jobs", "classification"), ("tech jobs", "classification_tech_jobs")):
         print(f"\n{title}:")
         total = sum(s[key].values())
-        for label in ("Eligible", "Review", "Unconfirmed", "Restricted"):
+        for label in LABELS:
             n = s[key].get(label, 0)
             print(f"  {label:<12} {n:>7}  ({100 * n / total:.0f}%)" if total else f"  {label:<12} {n:>7}")
     print(f"\nindia_based: {s['india_based']}")
@@ -151,8 +204,14 @@ def main(argv: list[str] | None = None) -> int:
     rn.add_argument("--tech", action="store_true", help="only is_tech jobs")
     rn.add_argument("--source", help="only one source, e.g. greenhouse")
     sub.add_parser("stats", help="saved results: counts per classification")
+    cp = sub.add_parser("compare", help="saved labels vs the current rules, with examples (read only)")
+    cp.add_argument("--limit", type=int, default=5000, help="newest N saved assessments (default 5000)")
+    cp.add_argument("--all", action="store_true", help="every saved assessment")
+    cp.add_argument("--per", type=int, default=20, help="examples per change in the CSV")
+    cp.add_argument("--out", default="compare.csv")
     args = parser.parse_args(argv)
-    return {"sample": cmd_sample, "show": cmd_show, "scan": cmd_scan, "run": cmd_run, "stats": cmd_stats}[args.cmd](args)
+    return {"sample": cmd_sample, "show": cmd_show, "scan": cmd_scan, "run": cmd_run, "stats": cmd_stats,
+            "compare": cmd_compare}[args.cmd](args)
 
 
 if __name__ == "__main__":

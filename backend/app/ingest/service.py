@@ -13,6 +13,7 @@ from app.ats.providers import PROVIDERS as ATS_PROVIDERS
 from app.ingest.countries import country_of
 from app.ingest.job_types import classify as job_type_of
 from app.ats import adeccogroup, amazon, apple, atlassian, avionte, collabera, gem, gdkn, haley, paylocity, personio, teamtailor, breezy, bamboohr, rippling, kpmg, techmahindra, careerpage, cybercoders, dayforce, healthcaresupport, judge, eightfold, jibe, oracle, phenom, radancy, recruitee, sitemap, workable_board, smartrecruiters, successfactors, workday
+from app.ats import feed_boards
 from app.ats.feed_boards import Blocked, BoardGone
 from app.ats.providers import BoardNotFound, fetch_board_conditional, posted_at
 from app.ingest.connectors import CONNECTORS, FetchOptions, make_session
@@ -29,7 +30,8 @@ SITES = {"oracle": oracle, "eightfold": eightfold, "jibe": jibe, "phenom": pheno
          "healthcaresupport": healthcaresupport, "adeccogroup": adeccogroup, "judge": judge, "avionte": avionte, "amazon": amazon, "kpmg": kpmg, "techmahindra": techmahindra, "gdkn": gdkn, "apple": apple, "paylocity": paylocity, "atlassian": atlassian, "collabera": collabera,
          "bamboohr": bamboohr, "rippling": rippling}  # careers sites read newest first, page by page
 ALL_ATS = (*ATS_PROVIDERS, "workday", "smartrecruiters", *SITES, *FEEDS)  # boards in ats_boards, fetched board by board
-INCREMENTAL = ("workday", "smartrecruiters", *SITES, *FEEDS)  # stored jobs are recognised by ID (only new ones are stored)
+INCREMENTAL = ("workday", "smartrecruiters", *SITES, *FEEDS)
+LAST_LISTINGS: dict[str, dict[str, set[str]]] = {}  # provider -> board slug -> every job id listed (job index)  # stored jobs are recognised by ID (only new ones are stored)
 REMEMBERING = ("careerpage", "sitemap", "kpmg", "techmahindra", "gdkn", "atlassian", "collabera", "bamboohr", "rippling")  # boards that keep the job IDs they decided (ats_boards.seen_ids)
 DAY_FILTERED = (*FEEDS, "oracle", "successfactors", "radancy", "careerpage", "sitemap", "dayforce",
                 "cybercoders", "healthcaresupport", "adeccogroup", "judge", "avionte", "amazon", "kpmg", "techmahindra", "gdkn", "apple", "paylocity", "atlassian", "collabera", "bamboohr", "rippling")  # filtered by date inside the fetch (most of these dates have no time)
@@ -39,7 +41,21 @@ SEARCH_SOURCES = ("workable",)  # site-wide searches that stop paging at jobs al
 
 
 class _Skipped(RuntimeError):
-    """Not asked this run because the site blocked an earlier request."""
+    """Not asked this run: the site blocked an earlier request, or the source's time limit (FETCH_MAX_MINUTES) passed."""
+
+
+def max_minutes(text: str | None) -> dict[str, float]:
+    """'smartrecruiters=20, phenom=30' -> {'smartrecruiters': 20.0, 'phenom': 30.0} (bad parts ignored)."""
+    out: dict[str, float] = {}
+    for part in (text or "").split(","):
+        name, sep, value = part.partition("=")
+        try:
+            minutes = float(value) if sep else 0.0
+        except ValueError:
+            continue
+        if name.strip() and minutes > 0:
+            out[name.strip().lower()] = minutes
+    return out
 
 JOB_FIELDS = [
     "title", "company", "location_raw", "countries_allowed", "country", "timezones", "employment_type",
@@ -121,6 +137,7 @@ def _fetch_ats(provider: str, opts: FetchOptions, log,
     """
     import time
 
+    LAST_LISTINGS[provider] = {}  # nothing listed yet: an early return must not leave an old run's listings
     boards = radar.due_boards(provider, opts.ats_max_boards)
     all_boards = boards
     if provider == "smartrecruiters" and boards:
@@ -149,27 +166,35 @@ def _fetch_ats(provider: str, opts: FetchOptions, log,
     memory = {b.slug: set((b.seen_ids or "").split()) for b in boards} if provider in REMEMBERING else {}
     patterns = {b.slug: b.url_pattern for b in boards} if provider == "sitemap" else {}
     blocked = threading.Event()  # set when the site refuses us (Cloudflare 403): stop asking it this run
+    limit = max_minutes(opts.fetch_max_minutes).get(provider)
+    deadline = time.monotonic() + limit * 60 if limit else None
+    timed_out = threading.Event()  # the time limit passed: boards not started yet wait for the next run
 
-    def work(slug: str) -> tuple[list, int, list, str | None, bool]:
+    def work(slug: str) -> tuple[list, int, list, str | None, bool, set[str] | None]:
+        """(jobs, open total, stored ids seen again, etag, not modified, EVERY id the board listed or None)."""
         if blocked.is_set():
+            raise _Skipped(slug)
+        if deadline is not None and time.monotonic() > deadline:
+            timed_out.set()
             raise _Skipped(slug)
         if not hasattr(local, "session"):
             local.session = polite_session(opts.user_agent, log)  # robots.txt + Crawl-delay (app/ingest/polite.py)
         try:
             if provider in FEEDS:  # every job in one request; the date filter runs on the list
                 max_age = opts.ats_posted_within_days if opts.ats_posted_within_days > 0 else None
+                feed_boards.LISTED.ids = None
                 company_jobs, total, seen = FEEDS[provider].fetch_company(
                     local.session, slug, max_age_days=max_age, known_ids=known.get(slug, set()),
                     max_new=opts.workday_max_new or None,
                 )
-                return company_jobs, total, seen, None, False
+                return company_jobs, total, seen, None, False, getattr(feed_boards.LISTED, "ids", None)
             if provider == "workday":  # newest first: stops at the age limit or at jobs we already have
                 max_age = opts.ats_posted_within_days if opts.ats_posted_within_days > 0 else None
                 site_jobs, total, seen = workday.fetch_site(
                     local.session, slug, max_age_days=max_age, known_ids=known.get(slug, set()),
                     stop_at_known=slug in recent, max_new=opts.workday_max_new or None,
                 )
-                return site_jobs, total, seen, None, False
+                return site_jobs, total, seen, None, False, None
             if provider in SITES:  # newest first, like Workday: stops at old or stored jobs
                 max_age = opts.ats_posted_within_days if opts.ats_posted_within_days > 0 else None
                 extra = {"remembered": memory.get(slug, set())} if provider in REMEMBERING else {}
@@ -179,18 +204,19 @@ def _fetch_ats(provider: str, opts: FetchOptions, log,
                     local.session, slug, max_age_days=max_age, known_ids=known.get(slug, set()),
                     max_new=opts.workday_max_new or None, **extra,
                 )
-                return site_jobs, total, seen, None, False
+                return site_jobs, total, seen, None, False, None
             if provider == "smartrecruiters":  # careers pages: only new jobs get a page request
                 max_age = opts.ats_posted_within_days if opts.ats_posted_within_days > 0 else None
                 company_jobs, total, seen = smartrecruiters.fetch_company(
                     local.session, slug, max_age_days=max_age, known_ids=known.get(slug, set()),
                     max_new=opts.workday_max_new or None,
                 )
-                return company_jobs, total, seen, None, False
+                return company_jobs, total, seen, None, False, None
             result = fetch_board_conditional(local.session, provider, slug, etags.get(slug))
             if result.not_modified:
-                return [], 0, [], result.etag, True
-            return result.jobs, len(result.jobs), [], result.etag, False
+                return [], 0, [], result.etag, True, None
+            listed = {str(j["id"]).strip() for j in result.jobs if isinstance(j, dict) and j.get("id") not in (None, "")}
+            return result.jobs, len(result.jobs), [], result.etag, False, listed
         finally:
             time.sleep(opts.ats_delay_seconds)
 
@@ -198,6 +224,8 @@ def _fetch_ats(provider: str, opts: FetchOptions, log,
     jobs: list[dict] = []
     seen_again: list[str] = []
     unchanged: list[str] = []
+    listings: dict[str, set[str]] = {}
+    LAST_LISTINGS[provider] = listings  # read by _sync_one for the job index (FULL_LIST sources)
     failures = gone = too_old = skipped = 0
     now = datetime.now(timezone.utc)
     workers = max(1, opts.smartrecruiters_workers if provider == "smartrecruiters" else opts.ats_workers)
@@ -207,7 +235,7 @@ def _fetch_ats(provider: str, opts: FetchOptions, log,
         for done, future in enumerate(as_completed(futures), start=1):
             board = by_slug[futures.pop(future)]  # pop: let the board payload be freed
             try:
-                board_jobs, open_total, seen_ids, new_etag, not_modified = future.result()
+                board_jobs, open_total, seen_ids, new_etag, not_modified, listed = future.result()
             except (BoardNotFound, workday.SiteNotFound, smartrecruiters.CompanyNotFound, BoardGone,
                     oracle.SiteNotFound, eightfold.SiteNotFound, jibe.SiteNotFound,
                     phenom.SiteNotFound, successfactors.SiteNotFound, radancy.SiteNotFound, careerpage.SiteNotFound,
@@ -241,6 +269,8 @@ def _fetch_ats(provider: str, opts: FetchOptions, log,
                     log(f"[{provider}] {done}/{len(boards)} boards done, {len(jobs)} jobs kept so far, "
                         f"{len(unchanged)} unchanged")
                 continue
+            if listed is not None:
+                listings[board.slug] = listed
             if provider not in INCREMENTAL:
                 board.etag, board.etag_at = new_etag, (now if new_etag else None)
             for job in board_jobs:
@@ -284,7 +314,10 @@ def _fetch_ats(provider: str, opts: FetchOptions, log,
         raise RuntimeError(f"all {len(boards)} boards failed" + (" (blocked by the site)" if blocked.is_set() else ""))
     if failures or gone:
         log(f"[{provider}] {failures} boards failed, {gone} boards gone")
-    if skipped:
+    if skipped and timed_out.is_set():
+        log(f"[{provider}] time limit of {limit:g} minutes reached: {skipped} boards not asked this run; "
+            f"they go first next run")
+    elif skipped:
         log(f"[{provider}] {skipped} boards not asked after the block; they go first next run")
     if unchanged:
         log(f"[{provider}] {len(unchanged)} of {len(boards)} boards unchanged since the last fetch (not downloaded)")
@@ -445,6 +478,8 @@ def _sync_one(name: str, opts: FetchOptions, log):
             except Exception as exc:  # one bad job must not stop the run
                 log(f"[{name}] skipped one job: {exc}")
                 continue
+            if row.get("posted_at") and row["posted_at"] > now:
+                row["posted_at"] = now  # a source sent a future date: never show a job as newer than our fetch
             key = row.get("source_job_id") or f"{row.get('company') or ''}|{row.get('title') or ''}".lower()
             if key == "|":
                 continue
@@ -478,6 +513,15 @@ def _sync_one(name: str, opts: FetchOptions, log):
             radar.mark_boards_seen(name, unchanged, now)
         if boards:  # last fetched / etag / gone: saved only now that the jobs are stored (like the old commit)
             radar.save_boards(boards)
+        if is_ats:  # job index: open / closed dates for time-to-fill (full-list sources only, never breaks the run)
+            listings = LAST_LISTINGS.pop(name, {})
+            try:
+                from app.ingest import job_index
+
+                job_index.after_fetch(name, [r["source_job_id"] for r in rows.values()], listings, unchanged, now,
+                                      run_id=run.id, log=log)
+            except Exception as exc:
+                log(f"[job-index] {name}: not updated: {exc.__class__.__name__}: {str(exc)[:200]}")
 
         run.status = "ok"
         run.error = None  # e.g. "interrupted" written by another machine's restart while this run went on
@@ -540,6 +584,7 @@ def run_sync(source_names: list[str] | None = None, log=print, overrides: dict |
             feed_max_boards=settings.feed_max_boards,
             workable_locations=settings.workable_locations,
             workable_delay_seconds=settings.workable_delay_seconds,
+            fetch_max_minutes=settings.fetch_max_minutes,
         )
         for key, value in (overrides or {}).items():
             if value is not None:
@@ -567,54 +612,101 @@ def run_sync(source_names: list[str] | None = None, log=print, overrides: dict |
                 {"source": name, "status": run.status, "jobs_fetched": run.jobs_fetched,
                  "jobs_new": run.jobs_new, "jobs_updated": run.jobs_updated, "error": run.error}
             )
-        try:  # K1: Agent 2 + Agent 3 on new / changed jobs (MongoDB, never raises)
-            from app.ingest.auto_intel import after_fetch
-
-            after_fetch(log)
-        except Exception as exc:
-            log(f"[auto-intel] not run: {exc}")
-        try:  # Agent 4, once a day: ledger + snapshots + velocity triggers (before the cleanup deletes jobs)
-            from app.ingest.demand_daily import after_fetch as demand_after_fetch
-
-            demand_after_fetch(log)
-        except Exception as exc:
-            log(f"[demand] not run: {exc}")
-        now = datetime.now(timezone.utc)
-        keep_days = settings.jobs_keep_days
-        if keep_days > 0:  # jobs posted more than JOBS_KEEP_DAYS days ago are removed after every run
-            try:
-                from app.ingest.cleanup import delete_old_jobs
-
-                delete_old_jobs(None, keep_days, log=log)
-            except Exception as exc:
-                log(f"[cleanup] failed: {exc}")
-        try:  # jobs left out by the English-only filter: remembered for SKIPPED_KEEP_DAYS
-            from app.ingest.language import SKIPPED_KEEP_DAYS
-
-            radar.delete_old_skipped(SKIPPED_KEEP_DAYS, now)
-        except Exception as exc:
-            log(f"[skipped jobs] cleanup failed: {exc}")
-        try:  # events are kept longer than jobs (EVENTS_KEEP_DAYS, default 14)
-            from app.ingest.events import delete_old_events
-
-            delete_old_events(None, settings.events_keep_days, log=log)
-        except Exception as exc:
-            log(f"[events] cleanup failed: {exc}")
-        try:  # keep the target companies' job counts current
-            from app.targets.match import refresh_targets
-
-            refresh_targets(None, log)
-        except Exception as exc:
-            log(f"[targets] not refreshed: {exc}")
-        try:  # admin bell: Eligible jobs, opportunities, targets hiring, problems, storage (app/notify.py)
-            from app.notify import after_fetch as notify_after_fetch
-
-            notify_after_fetch(started, targets_before, log)
-        except Exception as exc:
-            log(f"[notify] not run: {exc}")
+        with _post_lock:
+            _after_steps(started, targets_before, log)
+            _post_state["at"] = datetime.now(timezone.utc)
         return results
     finally:
         _sync_lock.release()
+
+
+_post_lock = threading.Lock()  # the after-steps never run twice at the same time (fetch end / maintenance)
+_post_state = {"at": datetime.now(timezone.utc)}  # when they last finished (process start counts as a start)
+
+
+def _after_steps(started: datetime, targets_before: dict, log) -> None:
+    """
+    What runs after the fetch of a run (each step on its own, none breaks the others): K1 (Agent 2 + 3), job index,
+    Agent 4 daily record, cleanup (+ S3 archive), skipped jobs, old events, target counts, admin notifications.
+    """
+    settings = get_settings()
+    try:  # K1: Agent 2 + Agent 3 on new / changed jobs (MongoDB, never raises)
+        from app.ingest.auto_intel import after_fetch
+
+        after_fetch(log)
+    except Exception as exc:
+        log(f"[auto-intel] not run: {exc}")
+    try:  # job index: tech / non-tech from Agent 2, and rows not listed for JOB_INDEX_KEEP_DAYS removed
+        from app.ingest import job_index
+
+        if settings.job_index_enabled:
+            job_index.fill_tech()
+            job_index.prune(settings.job_index_keep_days, datetime.now(timezone.utc))
+    except Exception as exc:
+        log(f"[job-index] not run: {exc}")
+    try:  # Agent 4, once a day: ledger + snapshots + velocity triggers (before the cleanup deletes jobs)
+        from app.ingest.demand_daily import after_fetch as demand_after_fetch
+
+        demand_after_fetch(log)
+    except Exception as exc:
+        log(f"[demand] not run: {exc}")
+    now = datetime.now(timezone.utc)
+    keep_days = settings.jobs_keep_days
+    if keep_days > 0:  # jobs posted more than JOBS_KEEP_DAYS days ago are removed after every run
+        try:
+            from app.ingest.cleanup import delete_old_jobs
+
+            delete_old_jobs(None, keep_days, log=log)
+        except Exception as exc:
+            log(f"[cleanup] failed: {exc}")
+    try:  # jobs left out by the English-only filter: remembered for SKIPPED_KEEP_DAYS
+        from app.ingest.language import SKIPPED_KEEP_DAYS
+
+        radar.delete_old_skipped(SKIPPED_KEEP_DAYS, now)
+    except Exception as exc:
+        log(f"[skipped jobs] cleanup failed: {exc}")
+    try:  # events are kept longer than jobs (EVENTS_KEEP_DAYS, default 14)
+        from app.ingest.events import delete_old_events
+
+        delete_old_events(None, settings.events_keep_days, log=log)
+    except Exception as exc:
+        log(f"[events] cleanup failed: {exc}")
+    try:  # keep the target companies' job counts current
+        from app.targets.match import refresh_targets
+
+        refresh_targets(None, log)
+    except Exception as exc:
+        log(f"[targets] not refreshed: {exc}")
+    try:  # admin bell: Eligible jobs, opportunities, targets hiring, problems, storage (app/notify.py)
+        from app.notify import after_fetch as notify_after_fetch
+
+        notify_after_fetch(started, targets_before, log)
+    except Exception as exc:
+        log(f"[notify] not run: {exc}")
+
+
+def run_maintenance(log=print, now: datetime | None = None) -> bool:
+    """
+    Safety net, called by the scheduler: when no run has finished its after-steps for MAINTENANCE_AFTER_MINUTES
+    (a very long fetch, or restarts that cut runs off before their end), run them now. Same steps, same rules as
+    after a fetch; a fetch that is going on is not touched. Returns True when it ran.
+    """
+    settings = get_settings()
+    minutes = settings.maintenance_after_minutes
+    now = now or datetime.now(timezone.utc)
+    if minutes <= 0 or now - _post_state["at"] < timedelta(minutes=minutes):
+        return False
+    if not _post_lock.acquire(blocking=False):  # a fetch is finishing its own after-steps right now
+        return False
+    try:
+        since = _post_state["at"]
+        log(f"[maintenance] no fetch finished its after-steps since {since:%H:%M} UTC: "
+            f"running K1, Agent 4, cleanup ... now")
+        _after_steps(since, {}, log)  # {}: no "targets hiring again" check (needs the counts before a fetch)
+        _post_state["at"] = datetime.now(timezone.utc)
+        return True
+    finally:
+        _post_lock.release()
 
 
 STUCK_AFTER = timedelta(hours=3)

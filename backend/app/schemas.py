@@ -57,6 +57,28 @@ class JobInsights(BaseModel):
     rules_version: str | None = None
 
 
+class EligibilityCheck(BaseModel):
+    """One Agent 3 check: geography, engagement or legal, with the lines of the post behind it."""
+
+    name: str
+    status: str | None = None  # confirmed_yes / confirmed_no / unknown / conflicting_evidence / review
+    lines: list[str] = []
+    notes: list[str] = []
+
+
+class JobEligibility(BaseModel):
+    """Agent 3 (Offshore Feasibility) for one job: can Ziventra supply it from India?"""
+
+    label: str  # Eligible / Likely / Review / Unconfirmed / Location limited / Restricted
+    india_based: bool = False
+    reasons: list[str] = []
+    question: str | None = None  # what to ask the company (None for Eligible / Restricted)
+    checks: list[EligibilityCheck] = []
+    notes: list[str] = []  # delivery (travel, time zone) and rate notes
+    version: str | None = None
+    assessed_at: datetime | None = None
+
+
 class JobSummary(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
@@ -78,6 +100,7 @@ class JobSummary(BaseModel):
     has_apply_email: bool = False  # the post gives an e-mail to apply (jobs.apply_emails)
     has_vendor_contact: bool = False  # the company is a vendor in the contact sheet (Contact vendor button)
     intel: JobTags | None = None  # Agent 2 labels (None while the job has no job_intel yet)
+    eligibility: str | None = None  # Agent 3 label (None while the job is not assessed yet)
 
 
 class JobDetail(JobSummary):
@@ -92,6 +115,7 @@ class JobDetail(JobSummary):
     last_seen_at: datetime
     apply_emails: list[str] = []  # addresses the post gives for applying (app.ingest.apply_email), worked out on read
     insights: JobInsights | None = None  # Agent 2 (None while the job has no job_intel yet)
+    eligibility_detail: JobEligibility | None = None  # Agent 3 (None while the job is not assessed yet)
 
     @field_validator("apply_emails", mode="before")
     @classmethod

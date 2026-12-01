@@ -104,7 +104,10 @@ def job_id(job: dict) -> str | None:
     return clean_str(job.get("jobId")) or clean_str(job.get("reqId"))
 
 
-def posted_at(job: dict) -> datetime | None:
+def posted_at(job: dict, now: datetime | None = None) -> datetime | None:
+    """postedDate, else dateCreated. Some sites (DHL) send a future postedDate; a future date is never used."""
+    now = now or datetime.now(timezone.utc)
+    found = False
     for key in ("postedDate", "dateCreated"):
         text = clean_str(job.get(key))
         if not text:
@@ -112,10 +115,14 @@ def posted_at(job: dict) -> datetime | None:
         for fmt in ("%Y-%m-%dT%H:%M:%S.%f%z", "%Y-%m-%dT%H:%M:%S%z", "%Y-%m-%d"):
             try:
                 dt = datetime.strptime(text, fmt)
-                return (dt if dt.tzinfo else dt.replace(tzinfo=timezone.utc)).astimezone(timezone.utc)
             except ValueError:
                 continue
-    return None
+            dt = (dt if dt.tzinfo else dt.replace(tzinfo=timezone.utc)).astimezone(timezone.utc)
+            if dt <= now:
+                return dt
+            found = True
+            break
+    return now if found else None
 
 
 def fetch_site(session: requests.Session, slug: str, max_age_days: int | None = None,

@@ -10,6 +10,7 @@ import Dashboard from "./pages/Dashboard";
 import JobDetailPage from "./pages/JobDetail";
 import Jobs from "./pages/Jobs";
 import LoginPage from "./pages/Login";
+import Opportunities from "./pages/Opportunities";
 import AdminUsers from "./pages/AdminUsers";
 import IntelReports from "./pages/IntelReports";
 import ResetPasswordPage from "./pages/ResetPassword";
@@ -88,6 +89,7 @@ export default function App() {
             <Route path="/jobs" element={<Jobs />} />
             <Route path="/jobs/:id" element={<JobDetailPage />} />
             <Route path="/targets" element={<Targets />} />
+            <Route path="/opportunities" element={<Opportunities user={me.data} />} />
             <Route path="/sources" element={me.data.is_admin ? <Sources /> : <AdminOnly />} />
             <Route
               path="/admin/users"

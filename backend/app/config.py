@@ -41,6 +41,14 @@ class Settings(BaseSettings):
     jobs_keep_days: int = 7  # after every fetch, jobs posted more than N days ago are deleted (0 = keep all)
     jobs_english_only: bool = True  # jobs written in another language are not stored (app/ingest/language.py) ...
     english_only_sources: str = "personio,teamtailor"  # ... for these sources (comma-separated; "*" = every source)
+    # A source that may run long: after N minutes no new board of it is asked this run; the boards left go first in the
+    # next run (least recently fetched first), so nothing is lost and the run's cleanup / K1 / Agent 4 are not held up
+    fetch_max_minutes: str = "smartrecruiters=20"
+    # Safety net: if no fetch run has finished its after-steps (K1, Agent 4 daily, cleanup + S3 archive, ...) for N
+    # minutes (a long fetch, a restart), the scheduler runs them on its own. 0 = off
+    maintenance_after_minutes: int = 120
+    job_index_enabled: bool = True  # open / closed dates of every job of the full-list sources (app/ingest/job_index.py)
+    job_index_keep_days: int = 90  # index rows not listed for N days are deleted
     events_keep_days: int = 14  # job_events (discovered / changed / sync completed) older than N days are deleted
     # S3 archive of old jobs (app/archive): before the cleanup deletes jobs, they are uploaded to
     # s3://AWS_S3_BUCKET_NAME/jobs/<posting day>/. JOBS_ARCHIVE=off deletes without archiving (old behaviour).

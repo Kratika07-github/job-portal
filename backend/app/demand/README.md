@@ -57,6 +57,9 @@ the hourly fetch already recorded the day; it stops when coverage is too low).
 - **Velocity (Trigger C)**: `V = (R/14 + 0.05) / (B/56 + 0.05)`, R = new openings in the last 14 days, B = in the
   56 days before. Fires when R is 3+ and V is 2+, with 28+ days since the company's `history_start`; under 28 days
   only a burst of 5+ fires, marked `low_history` (score: volume only).
+  The baseline rate is divided by the days it really covers: days with a `demand_runs` record in the baseline window,
+  from the company's `history_start` (at most 56). Fewer than 14 such days (young history, or days the fetch did not
+  run, e.g. 28-30 Nov 2026) also count as `low_history`. Stored in the signal / trigger metrics as `baseline_days`.
 - **Score** (`score.py`, blueprint weights): `T = 0.30P + 0.25H + 0.20R + 0.15F + 0.10C`, with P = 0 and R = 0 in v1,
   so the maximum is 50. H = 60 x min(1, (V - 1) / 3) + 40 x min(1, R / 20). F (provisional) = average of the recent
   openings' Agent 3 class (Eligible 100, Unconfirmed / Review / not classified 40, Restricted 0). C = average of
@@ -100,3 +103,19 @@ Allowed steps: detected / corroborated / prioritized -> buyer_qualification or r
 confirmed, rejected or nurture; nurture -> buyer_qualification or rejected; confirmed and rejected are final. Every
 item carries `score_max_now` = 50 (P and R are 0 in v1) and `signal_kind`: `volume` in the first ~4 weeks (low
 history, with `signal_note` for the page), `acceleration` after. Tests: `tests/test_demand_api.py` (route functions, SQLite).
+
+## News trigger, first source: SEC EDGAR 8-K (read-only test, not in the scheduler)
+
+`app/demand/edgar.py` reads the SEC daily form index (`/Archives/edgar/daily-index/...`, allowed by robots.txt; the
+`/cgi-bin` feed is disallowed and not used), keeps 8-K / 8-K/A filings of companies Agent 4 tracks (exact
+`normalize_company` match) and reads only the SEC header of each match for its items: 1.01 -> `material_agreement`,
+2.01 -> `acquisition`, 5.02 -> `leadership_change`. SEC fair access: User-Agent with a name and an email (refuses to run
+without one), at most ~8 requests a second, stops on 429. Writes nothing; Mongo is only read for the company list.
+Until sir approves news signals it is run by hand only (Kratika, 1 Dec).
+
+    $env:SEC_USER_AGENT="Ziventra Varsha varsha@example.com"
+    python -m app.demand.edgar --days 3
+    python -m app.demand.edgar --date 2026-11-25 --company "Accenture" --company "Salesforce"   # no database
+    python -m app.demand.edgar --days 5 --all-items --json edgar.json
+
+US-listed companies only. Tests: `tests/test_demand_edgar.py` (no network).

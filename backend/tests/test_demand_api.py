@@ -36,6 +36,10 @@ class DemandApi(MongoTestCase):
         self.seed("acme", "Acme", "salesforce", recent=9, restricted=2)  # the design example: score 36.2
         self.seed("usonly", "US Only Co", "security", recent=4, restricted=4)  # excluded
         self.seed("smallco", "Small Co", "sap", recent=5, baseline=20)  # fires? V < 2 -> no trigger
+        for back in range(14, 70):  # every day of the 56-day baseline window was recorded
+            day = self.store.D(TODAY - timedelta(days=back))
+            self.c1["demand_runs"].insert_one({"_id": day, "day": day, "recorded_at": day, "coverage_pct": 100.0,
+                                               "counts": {}})
         self.store.score_day(None, TODAY, log=lambda *_: None)
         self.acme = self.trigger("acme")
 
@@ -50,7 +54,7 @@ class DemandApi(MongoTestCase):
 
         s = self.store
         self.c1["demand_companies"].insert_one({"_id": key, "company_key": key, "company": name,
-                                                "history_start": s.D(TODAY - timedelta(days=39)), "target_id": None,
+                                                "history_start": s.D(TODAY - timedelta(days=80)), "target_id": None,
                                                 "company_type": None, "is_staffing": False})
         self.snap(TODAY - timedelta(days=30), key, family, baseline)
         eligible = 2 if recent - restricted >= 2 else 0
@@ -122,7 +126,7 @@ class DemandApi(MongoTestCase):
         self.assertEqual([h["to"] for h in d["status_history"]], ["detected", "prioritized"])
         self.assertEqual(d["signals"][0]["type"], "hiring_velocity")
         self.assertEqual(d["skills"][0]["project"], "Salesforce Revenue Cloud rollout")
-        self.assertEqual(d["history_start"], (TODAY - timedelta(days=39)).isoformat())
+        self.assertEqual(d["history_start"], (TODAY - timedelta(days=80)).isoformat())
         with self.assertRaises(HTTPException) as ctx:
             self.api.get_opportunity(999999)
         self.assertEqual(ctx.exception.status_code, 404)

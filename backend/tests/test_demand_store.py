@@ -15,6 +15,12 @@ DAY2 = DAY1 + timedelta(days=1)
 DAY3 = DAY1 + timedelta(days=2)
 
 
+def settings_mod():
+    from app.demand import settings
+
+    return settings
+
+
 def at(day: date, hour: int = 9) -> datetime:
     return datetime(day.year, day.month, day.day, hour, tzinfo=timezone.utc)
 
@@ -259,6 +265,19 @@ T = date(2026, 12, 20)
 class Triggers(DemandStoreBase):
     """PR 2: velocity signals and triggers from snapshots + ledger rows written directly."""
 
+    def setUp(self):
+        super().setUp()
+        # every day of T's baseline window was recorded (the hourly fetch ran): a full 56-day baseline
+        self.add_runs(T - timedelta(days=settings_mod().RECENT_DAYS + settings_mod().BASELINE_DAYS - 1),
+                      T - timedelta(days=settings_mod().RECENT_DAYS))
+
+    def add_runs(self, first, last):
+        day = first
+        while day <= last:
+            self.c1["demand_runs"].insert_one({"_id": self.store.D(day), "day": self.store.D(day), "recorded_at": at(day),
+                                               "coverage_pct": 100.0, "counts": {}})
+            day += timedelta(days=1)
+
     def add_company(self, key, start, staffing=False, target=None, name=None):
         target_id = self.add_target(target, "Staffing Prime" if staffing else "End Client / Product") if target else None
         self.c1["demand_companies"].insert_one({"_id": key, "company_key": key, "company": name or key.title(),
@@ -282,7 +301,7 @@ class Triggers(DemandStoreBase):
                                                   "first_seen_on": self.store.D(first), "last_seen_on": self.store.D(first),
                                                   "posting_count": 1, "sources": sources, "job_ids": [i + 1]})
 
-    def design_example(self, key="acme", start=T - timedelta(days=39), staffing=False, target=None):
+    def design_example(self, key="acme", start=T - timedelta(days=80), staffing=False, target=None):
         self.add_company(key, start, staffing=staffing, target=target)
         self.add_snap(T - timedelta(days=30), key, "salesforce", 2)
         self.add_snap(T - timedelta(days=20), key, "salesforce", 2)
@@ -398,6 +417,27 @@ class Triggers(DemandStoreBase):
         (t,) = self.triggers()
         self.assertFalse(t.signal_active)
         self.assertEqual(t.status, "prioritized")  # status and history stay
+
+    def test_young_history_uses_only_its_own_baseline_days(self):
+        """History of 40 days: the baseline covers 26 recorded days, not 56 (else the old rate looks 2x too low)."""
+        from app.demand import score
+
+        self.design_example(start=T - timedelta(days=39))
+        self.score()
+        (t,) = self.triggers()
+        self.assertEqual(t.metrics["baseline_days"], 26)
+        self.assertEqual(t.metrics["velocity"], round(score.velocity(9, 4, 26), 2))  # 3.4, not 5.71
+        self.assertFalse(t.metrics["low_history"])
+
+    def test_days_without_a_record_are_not_a_baseline(self):
+        """The fetch stopped (28-30 Nov 2026): too few recorded baseline days -> volume only, no fake acceleration."""
+        self.c1["demand_runs"].delete_many({})
+        self.add_runs(T - timedelta(days=20), T - timedelta(days=14))  # 7 recorded days < MIN_BASELINE_DAYS
+        self.design_example()
+        self.score()
+        (t,) = self.triggers()
+        self.assertEqual(t.metrics["baseline_days"], 7)
+        self.assertTrue(t.metrics["low_history"])
 
     def test_dry_run_writes_nothing(self):
         self.design_example()

@@ -19,6 +19,7 @@ export type JobSummary = {
   has_apply_email?: boolean; // the post gives an e-mail to send a resume to
   has_vendor_contact?: boolean; // the company is a vendor in the contact sheet
   intel?: JobTags | null; // Agent 2 labels (null while the job is not processed yet)
+  eligibility?: string | null; // Agent 3 label (null while the job is not assessed yet)
 };
 
 /** Agent 2 (Job Intelligence) labels for a job card. */
@@ -67,6 +68,25 @@ export type IntelFacets = {
   engagement: NameCount[];
   seniority: NameCount[];
   tech: number;
+  eligibility?: NameCount[]; // Agent 3 labels with counts
+};
+
+export type EligibilityCheck = {
+  name: string; // geography | engagement | legal
+  status: string | null; // confirmed_yes | confirmed_no | unknown | conflicting_evidence | review
+  lines: string[];
+  notes: string[];
+};
+
+export type JobEligibility = {
+  label: string;
+  india_based: boolean;
+  reasons: string[];
+  question: string | null;
+  checks: EligibilityCheck[];
+  notes: string[];
+  version: string | null;
+  assessed_at: string | null;
 };
 
 export type JobDetail = JobSummary & {
@@ -81,6 +101,7 @@ export type JobDetail = JobSummary & {
   last_seen_at: string;
   apply_emails?: string[]; // addresses the post gives for applying (empty for most jobs)
   insights?: JobInsights | null; // Agent 2 (null while the job is not processed yet)
+  eligibility_detail?: JobEligibility | null; // Agent 3 (null while the job is not assessed yet)
 };
 
 export type JobList = {
@@ -245,6 +266,7 @@ export type JobFilters = {
   workModels?: string[]; // Agent 2, from the post: remote / hybrid / onsite
   engagements?: string[]; // Agent 2: contract, contract_to_hire, permanent, ...
   seniorities?: string[]; // Agent 2: junior, mid, senior, lead, ...
+  eligibility?: string; // Agent 3, comma-separated labels ("Eligible,Likely")
   unique?: boolean; // one posting per opening (Agent 2 dedup)
   page: number;
   pageSize: number;
@@ -327,6 +349,7 @@ export function fetchJobs(f: JobFilters): Promise<JobList> {
   if (f.engagements?.length) p.set("engagement", f.engagements.join(","));
   if (f.seniorities?.length) p.set("seniority", f.seniorities.join(","));
   if (f.unique) p.set("unique", "true");
+  if (f.eligibility) p.set("eligibility", f.eligibility);
   p.set("page", String(f.page));
   p.set("page_size", String(f.pageSize));
   return request<JobList>(`/v1/jobs?${p.toString()}`);
@@ -434,3 +457,129 @@ export const fetchIntelReport = (id: number) => request<IntelReportDetail>(`/v1/
 export const runIntelReports = () =>
   request<{ started: boolean; message: string }>("/v1/intel-reports/run", { method: "POST" });
 export const intelReportCsvUrl = (id: number, report: string) => `${API_BASE}/v1/intel-reports/${id}/csv/${report}`;
+
+// ---------------------------------------------------------------- Agent 4: hiring-demand opportunities
+
+/** Agent 4 trigger lifecycle. Agent 4 itself sets detected / prioritized; people move it on from there. */
+export type OpportunityStatus =
+  | "detected"
+  | "corroborated"
+  | "prioritized"
+  | "buyer_qualification"
+  | "confirmed"
+  | "rejected"
+  | "nurture";
+
+/** One company x skill area in the queue (GET /v1/opportunities). Score is out of 50 for now (P = R = 0). */
+export type Opportunity = {
+  id: number;
+  company: string | null;
+  company_key: string;
+  role_family: string;
+  target_id: number | null; // on the Ziventra target list
+  demand_kind: "own" | "client_demand"; // client_demand = a staffing firm hiring for its clients
+  status: OpportunityStatus;
+  score: number | null;
+  score_max_now: number;
+  h: number | null; // hiring strength
+  f: number | null; // offshore fit (Agent 3)
+  c: number | null; // source credibility + freshness
+  p: number | null;
+  r: number | null;
+  f_provisional: boolean | null;
+  signal_active: boolean | null;
+  low_history: boolean;
+  signal_kind: "volume" | "acceleration";
+  signal_note: string | null;
+  recent_openings: number | null; // new openings in the last 14 days
+  velocity: number | null;
+  excluded_reason: string | null;
+  why: string | null;
+  next_action: string | null;
+  first_detected_at: string | null;
+  last_scored_at: string | null;
+  status_changed_at: string | null;
+};
+
+export type OpportunityList = { items: Opportunity[]; total: number; page: number; page_size: number; pages: number };
+
+export type OpportunityDetail = Opportunity & {
+  metrics: Record<string, unknown> | null;
+  skills: { project: string; skills: string[] }[];
+  signal_types: string[];
+  history_start: string | null;
+  company_type: string | null;
+  signals: { type: string; observed_on: string | null; metrics: Record<string, unknown> | null }[];
+  status_history: { from: string | null; to: string; by_user: number | null; at: string | null; note: string | null }[];
+};
+
+export type OpportunityEvidence = {
+  id: number;
+  company: string | null;
+  role_family: string;
+  since: string;
+  openings: {
+    cluster_key: string;
+    first_seen_on: string | null;
+    last_seen_on: string | null;
+    posting_count: number | null;
+    sources: string[];
+    offshore_class: string | null;
+    title: string | null;
+    jobs: { id: number; title: string | null; source: string; url: string | null }[];
+  }[];
+};
+
+export type DemandVelocity = {
+  company_key: string;
+  role_family: string;
+  days: number;
+  history_start: string | null;
+  series: { day: string; new_openings: number; open_openings: number; postings: number }[];
+};
+
+export type DemandStats = {
+  coverage_pct: number | null;
+  ledger_openings: number;
+  companies: number;
+  companies_on_target_list: number;
+  snapshot_first_day: string | null;
+  snapshot_last_day: string | null;
+  snapshot_days: number;
+  last_recorded_day: string | null;
+  triggers_by_status: Record<string, number>;
+  triggers_excluded: number;
+  last_signal_day: string | null;
+};
+
+export type OpportunityFilters = {
+  status?: string; // "" = all open statuses
+  roleFamily?: string;
+  company?: string;
+  minScore?: number;
+  includeExcluded?: boolean;
+  page: number;
+  pageSize: number;
+};
+
+export function fetchOpportunities(f: OpportunityFilters): Promise<OpportunityList> {
+  const p = new URLSearchParams();
+  if (f.status) p.set("status", f.status);
+  if (f.roleFamily) p.set("role_family", f.roleFamily);
+  if (f.company) p.set("company", f.company);
+  if (f.minScore) p.set("min_score", String(f.minScore));
+  if (f.includeExcluded) p.set("include_excluded", "true");
+  p.set("page", String(f.page));
+  p.set("page_size", String(f.pageSize));
+  return request<OpportunityList>(`/v1/opportunities?${p.toString()}`);
+}
+export const fetchOpportunity = (id: number) => request<OpportunityDetail>(`/v1/opportunities/${id}`);
+export const fetchOpportunityEvidence = (id: number) =>
+  request<OpportunityEvidence>(`/v1/opportunities/${id}/evidence`);
+export const changeOpportunityStatus = (id: number, status: OpportunityStatus, note: string) =>
+  request<Opportunity>(`/v1/opportunities/${id}/status`, postJson({ status, note: note || null }));
+export const fetchDemandVelocity = (companyKey: string, roleFamily: string, days = 60) =>
+  request<DemandVelocity>(
+    `/v1/demand/velocity?company_key=${encodeURIComponent(companyKey)}&role_family=${encodeURIComponent(roleFamily)}&days=${days}`,
+  );
+export const fetchDemandStats = () => request<DemandStats>("/v1/demand/stats");

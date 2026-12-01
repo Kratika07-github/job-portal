@@ -57,7 +57,7 @@ class WebTestCase(MongoTestCase):
         params = dict(q=None, source=None, location=None, country=None, has_salary=False, job_type=None,
                       posted_within_days=None, remote=False, apply_email=False, vendor=False, tech=False,
                       role_family=None, work_model=None, engagement=None, seniority=None, unique=False,
-                      page=1, page_size=25)
+                      eligibility=None, page=1, page_size=25)
         params.update(kw)
         return list_jobs(**params)
 
@@ -165,6 +165,55 @@ class JobDetailAndFacetsTests(WebTestCase):
         types = {t.name: t.count for t in job_types()}
         self.assertEqual(types["remote"], 2)
         self.assertEqual(sum(v for k, v in types.items() if k != "remote"), 3)
+
+
+class EligibilityTests(WebTestCase):
+    def setUp(self):
+        super().setUp()
+        result = {"classification": "Restricted", "india_based": False, "assess_version": "3.2-draft",
+                  "reasons": ["legal: us_citizenship: You must be a US citizen."], "next_question": None,
+                  "dimensions": {"geography": {"status": "unknown", "yes": [], "no": [],
+                                               "notes": ["remote, but the countries allowed are not stated"]},
+                                 "engagement": {"status": "confirmed_yes", "yes": ["engagement contract: Contract."],
+                                                "no": [], "notes": []},
+                                 "legal": {"status": "confirmed_no", "yes": [], "no": ["us_citizenship: US citizen"],
+                                           "review": [], "notes": []},
+                                 "delivery": {"status": "noted", "notes": ["travel 25%"]},
+                                 "commercial": {"status": "noted", "notes": ["$75/hr"]}}}
+        self.c1["job_assessments"].insert_many([
+            {"_id": self.ids["acme:1"], "classification": "Eligible", "india_based": True, "next_question": None,
+             "assess_version": "3.2-draft", "data_z": codec.pack_json({"classification": "Eligible"})},
+            {"_id": self.ids["acme:2"], "classification": "Restricted", "india_based": False, "next_question": None,
+             "assess_version": "3.2-draft", "assessed_at": NOW, "data_z": codec.pack_json(result)},
+        ])
+
+    def test_filter_and_card_label(self):
+        self.assertEqual(self.titles(eligibility="Eligible"), ["ServiceNow Developer"])
+        self.assertEqual(self.titles(eligibility="Eligible,Restricted"), ["ServiceNow Developer", "SAP FICO Consultant"])
+        self.assertEqual(self.titles(eligibility="Likely"), [])
+        self.assertEqual(len(self.titles(eligibility="nonsense")), 3)  # unknown label = filter off
+        labels = {i.title: i.eligibility for i in self.list().items}
+        self.assertEqual(labels, {"ServiceNow Developer": "Eligible", "SAP FICO Consultant": "Restricted",
+                                  "Store Manager": None})
+
+    def test_facets(self):
+        from app.routes.jobs import intel_facets
+
+        self.assertEqual(intel_facets()["eligibility"], [{"name": "Eligible", "count": 1}, {"name": "Restricted", "count": 1}])
+
+    def test_detail(self):
+        from app.routes.jobs import get_job
+
+        out = get_job(self.ids["acme:2"])
+        e = out.eligibility_detail
+        self.assertEqual((out.eligibility, e.label, e.version), ("Restricted", "Restricted", "3.2-draft"))
+        self.assertEqual(e.reasons, ["legal: us_citizenship: You must be a US citizen."])
+        checks = {c.name: c for c in e.checks}
+        self.assertEqual(list(checks), ["geography", "engagement", "legal"])
+        self.assertEqual((checks["legal"].status, checks["legal"].lines), ("confirmed_no", ["us_citizenship: US citizen"]))
+        self.assertEqual(checks["geography"].notes, ["remote, but the countries allowed are not stated"])
+        self.assertEqual(e.notes, ["travel 25%", "$75/hr"])
+        self.assertIsNone(get_job(self.ids["beta:1"]).eligibility_detail)  # not assessed yet
 
 
 class StatsTests(WebTestCase):

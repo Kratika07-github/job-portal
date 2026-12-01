@@ -42,6 +42,7 @@ class FetchOptions:
     feed_max_boards: int = 600  # ... and at most N of them per run (0 = no limit)
     workable_locations: str = "United States"  # comma-separated; "" = every country
     workable_delay_seconds: float = 2.0  # pause between Workable search pages
+    fetch_max_minutes: str = ""  # "smartrecruiters=20": stop asking new boards of that source after N minutes
     known_ids: set = field(default_factory=set)  # source_job_ids already stored (set by the sync for Workable)
 
 
