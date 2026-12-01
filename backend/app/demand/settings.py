@@ -30,6 +30,7 @@ SMOOTHING_PER_DAY = 0.05  # k in V = (R/14 + k) / (B/56 + k): about 1 opening in
 MIN_RECENT = 3  # 1 or 2 openings are noise
 ACCELERATION_V = 2.0  # the rate at least doubled
 MIN_HISTORY_DAYS = 28  # since the company's history_start; before that B is not real
+MIN_BASELINE_DAYS = 14  # recorded days in the baseline window needed to call it acceleration (gaps, young history)
 LOW_HISTORY_MIN_RECENT = 5  # under 28 days of history only a burst of 5+ fires, marked low_history
 SIGNAL_ACTIVE_DAYS = 14  # a trigger without a signal for this long gets signal_active = false
 

@@ -312,6 +312,9 @@ def compute_signals(db, today: date, write: bool = True) -> list[dict]:
     candidates = [(k, v) for k, v in sums.items() if v[0] >= settings.MIN_RECENT]
     starts = {c["_id"]: day_of(c["history_start"]) for c in mdb["demand_companies"].find(
         {"_id": {"$in": sorted({k[0] for k, _ in candidates})}}, {"history_start": 1})}
+    # days that were really recorded in the baseline window (the fetch can stop for days, e.g. 28-30 Nov 2026)
+    run_days = sorted(day_of(r["day"]) for r in mdb["demand_runs"].find(
+        {"day": {"$gte": D(base_lo), "$lt": D(recent_lo)}}, {"day": 1}))
     signals = mdb["demand_signals"]
     if write:
         signals.delete_many({"signal_type": "hiring_velocity", "observed_on": D(today)})
@@ -321,7 +324,8 @@ def compute_signals(db, today: date, write: bool = True) -> list[dict]:
             continue
         start = starts.get(key)
         history = (today - start).days + 1 if start else 0
-        ev = score.evaluate(r, b, history)
+        baseline_days = sum(1 for d in run_days if start is None or d >= start)
+        ev = score.evaluate(r, b, history, baseline_days)
         if not ev["fires"]:
             continue
         ledger_rows = [_doc(x, "opening_ledger") for x in mdb["opening_ledger"].find(
@@ -332,7 +336,7 @@ def compute_signals(db, today: date, write: bool = True) -> list[dict]:
         cred, fresh = score.credibility(sources), score.freshness((today - newest).days)
         classes = {"Eligible": el, "Unconfirmed": un, "Review": rv, "Restricted": rs}
         metrics = {"recent": r, "baseline": b, "velocity": ev["velocity"], "low_history": ev["low_history"],
-                   "history_days": history, "classes": classes, "newest_on": newest.isoformat(),
+                   "history_days": history, "baseline_days": baseline_days, "classes": classes, "newest_on": newest.isoformat(),
                    "sources": sorted(sources)}
         evidence = {"cluster_keys": [row["cluster_key"] for row in ledger_rows][:50],
                     "job_ids": sorted({j for row in ledger_rows for j in (row.get("job_ids") or [])})[:50]}
@@ -406,10 +410,14 @@ def update_triggers(db, today: date, signals: list[dict], now: datetime) -> dict
         if values["excluded_reason"]:
             counts["excluded"] += 1
         if trig["status"] == "detected" and not values["excluded_reason"] and values["score"] >= settings.PRIORITIZED_SCORE:
-            _history(trig["_id"], "detected", "prioritized", None, now, f"auto: score {values['score']}")
-            change.update(status="prioritized", status_changed_at=now)
-            _prioritized_event(db, {**trig, **values}, today)
-            counts["prioritized"] += 1
+            # only while still "detected": a person may have moved it since it was read above
+            res = col.update_one({"_id": trig["_id"], "status": "detected"},
+                                 {"$set": {**change, "status": "prioritized", "status_changed_at": now}})
+            if res.modified_count == 1:
+                _history(trig["_id"], "detected", "prioritized", None, now, f"auto: score {values['score']}")
+                _prioritized_event(db, {**trig, **values}, today)
+                counts["prioritized"] += 1
+                continue
         col.update_one({"_id": trig["_id"]}, {"$set": change})
     # triggers with no signal for SIGNAL_ACTIVE_DAYS: the hiring burst is over (the trigger and its history stay)
     quiet_since = today - timedelta(days=settings.SIGNAL_ACTIVE_DAYS)

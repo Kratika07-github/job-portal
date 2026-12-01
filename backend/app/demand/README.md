@@ -57,6 +57,9 @@ the hourly fetch already recorded the day; it stops when coverage is too low).
 - **Velocity (Trigger C)**: `V = (R/14 + 0.05) / (B/56 + 0.05)`, R = new openings in the last 14 days, B = in the
   56 days before. Fires when R is 3+ and V is 2+, with 28+ days since the company's `history_start`; under 28 days
   only a burst of 5+ fires, marked `low_history` (score: volume only).
+  The baseline rate is divided by the days it really covers: days with a `demand_runs` record in the baseline window,
+  from the company's `history_start` (at most 56). Fewer than 14 such days (young history, or days the fetch did not
+  run, e.g. 28-30 Nov 2026) also count as `low_history`. Stored in the signal / trigger metrics as `baseline_days`.
 - **Score** (`score.py`, blueprint weights): `T = 0.30P + 0.25H + 0.20R + 0.15F + 0.10C`, with P = 0 and R = 0 in v1,
   so the maximum is 50. H = 60 x min(1, (V - 1) / 3) + 40 x min(1, R / 20). F (provisional) = average of the recent
   openings' Agent 3 class (Eligible 100, Unconfirmed / Review / not classified 40, Restricted 0). C = average of

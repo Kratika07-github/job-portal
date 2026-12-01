@@ -32,6 +32,16 @@ class Velocity(unittest.TestCase):
             ev = score.evaluate(recent, baseline, history)
             self.assertEqual((ev["fires"], ev["low_history"]), (fires, low), (recent, baseline, history))
 
+    def test_baseline_uses_the_days_it_covers(self):
+        self.assertAlmostEqual(score.velocity(9, 4, 56), score.velocity(9, 4), places=9)
+        self.assertAlmostEqual(score.velocity(4, 4, 14), 1.0, places=6)  # 2 weeks vs 2 weeks, same pace
+        self.assertGreater(score.velocity(4, 4, 56), 2.0)  # the old bug: 2 weeks of baseline spread over 56 days
+        self.assertEqual(score.velocity(9, 4, 500), score.velocity(9, 4, 56))  # capped at BASELINE_DAYS
+
+    def test_short_baseline_is_low_history(self):
+        self.assertTrue(score.evaluate(5, 0, 60, settings.MIN_BASELINE_DAYS - 1)["low_history"])
+        self.assertFalse(score.evaluate(5, 0, 60, settings.MIN_BASELINE_DAYS)["low_history"])
+
     def test_history_boundary(self):
         self.assertTrue(score.evaluate(3, 0, settings.MIN_HISTORY_DAYS - 1)["low_history"])
         self.assertFalse(score.evaluate(3, 0, settings.MIN_HISTORY_DAYS)["low_history"])
