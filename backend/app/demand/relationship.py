@@ -5,7 +5,7 @@ R (0-100) = what Ziventra already has with the company, from our own records onl
 
     contact in the contact sheet (vendor_contacts)          15
     sales step contacted / reply / meeting                  20 / 40 / 55
-    sales step submitted / interview / placed               70 / 85 / 100
+    sales step submitted / interview / offer / placed       70 / 85 / 95 / 100
     a buyer-confirmed requirement (app/demand/requirements)  75   (not once it is cancelled)
 
 The strongest item counts, weighed by age: full for RECENT_DAYS, then AGED_FACTOR, after OLD_DAYS OLD_FACTOR (a contact
@@ -29,11 +29,11 @@ from datetime import date, datetime, timedelta
 from app.demand import settings
 
 POINTS = {"contact": 15.0, "contacted": 20.0, "reply": 40.0, "meeting": 55.0, "submitted": 70.0, "requirement": 75.0,
-          "interview": 85.0, "placed": 100.0}
+          "interview": 85.0, "offer": 95.0, "placed": 100.0}
 LABELS = {"contact": "contact in our sheet", "contacted": "we contacted them", "reply": "they replied",
           "meeting": "meeting held", "submitted": "profiles submitted", "requirement": "buyer-confirmed requirement",
-          "interview": "interview", "placed": "placement"}
-PAST_DEMAND = ("requirement", "submitted", "interview", "placed")  # what Trigger E rests on
+          "interview": "interview", "offer": "offer made", "placed": "placement"}
+PAST_DEMAND = ("requirement", "submitted", "interview", "offer", "placed")  # what Trigger E rests on
 NOT_COUNTED = ("cancelled", "rejected")  # requirement statuses that never count (2 Dec: a cancelled test entry did)
 
 
@@ -167,6 +167,6 @@ def past_demand_companies(today: date) -> set[str]:
     keys = {q["company_key"] for q in _mdb()["requirements"].find(
         {"confirmed_at": {"$gte": since}, "status": {"$nin": list(NOT_COUNTED)}}, {"company_key": 1})}
     for col in storage.collections_for_read(outcomes.COLLECTION):
-        keys |= {r["company_key"] for r in col.find({"stage": {"$in": ["submitted", "interview", "placed"]},
+        keys |= {r["company_key"] for r in col.find({"stage": {"$in": ["submitted", "interview", "offer", "placed"]},
                                                      "happened_on": {"$gte": since}}, {"company_key": 1})}
     return keys

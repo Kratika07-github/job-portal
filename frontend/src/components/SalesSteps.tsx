@@ -25,6 +25,7 @@ export const SALES_STAGES: { value: SalesStage; label: string }[] = [
   { value: "meeting", label: "Meeting" },
   { value: "submitted", label: "Submitted" },
   { value: "interview", label: "Interview" },
+  { value: "offer", label: "Offer" },
   { value: "placed", label: "Placed" },
   { value: "lost", label: "Lost" },
 ];
@@ -55,7 +56,7 @@ const SUGGEST_LABEL: Partial<Record<OpportunityStatus, string>> = { buyer_qualif
 const today = () => new Date().toISOString().slice(0, 10);
 const field = "min-h-10 box-border px-3 border border-[#D0D5DD] rounded-lg text-sm bg-white";
 
-/** Openings that can be named on a submitted / interview / placed step (from the evidence list). */
+/** Openings that can be named on a submitted / interview / offer / placed step (from the evidence list). */
 export type StepJob = { id: number; title: string | null };
 
 export default function SalesSteps({ id, jobs }: { id: number; jobs: StepJob[] }) {
@@ -117,7 +118,7 @@ export default function SalesSteps({ id, jobs }: { id: number; jobs: StepJob[] }
 
   const withChannel = stage === "contacted" || stage === "reply";
   const withContact = stage === "contacted" || stage === "reply" || stage === "meeting";
-  const withJobs = stage === "submitted" || stage === "interview" || stage === "placed";
+  const withJobs = stage === "submitted" || stage === "interview" || stage === "offer" || stage === "placed";
   // a step on a buyer-confirmed requirement (only the ones still open)
   const openReqs = (reqs.data?.items ?? []).filter((r) => r.counts_as_confirmed && r.status !== "filled");
   const withRequirement = (withJobs || stage === "lost") && openReqs.length > 0;

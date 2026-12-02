@@ -329,7 +329,7 @@ class OutcomeRate(BaseModel):
 
 
 class OutcomeIn(BaseModel):
-    stage: Literal["contacted", "reply", "meeting", "submitted", "interview", "placed", "lost"]
+    stage: Literal["contacted", "reply", "meeting", "submitted", "interview", "offer", "placed", "lost"]
     happened_on: str | None = Field(default=None, description="YYYY-MM-DD, default today, never in the future")
     channel: Literal["email", "linkedin", "phone", "vendor_portal", "referral", "other"] | None = None
     contact_id: int | None = None

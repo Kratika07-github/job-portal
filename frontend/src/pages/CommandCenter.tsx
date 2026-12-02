@@ -1,7 +1,7 @@
 import { Link, useSearchParams } from "react-router-dom";
 import { keepPreviousData, useQuery } from "@tanstack/react-query";
 
-import { fetchCommandCenter, type CommandCenter as CC, type Opportunity } from "../api";
+import { fetchCommandCenter, fetchPipelineGap, type CommandCenter as CC, type Opportunity, type PipelineGap } from "../api";
 import { Card, ErrorBox, Loading, PageHeader, SectionTitle } from "../components/ui";
 import { formatDate } from "../lib/format";
 import { FAMILY_LABELS, familyLabel } from "../lib/labels";
@@ -54,6 +54,8 @@ export default function CommandCenter() {
         title="Command Center"
         subtitle={d ? `Unique tech openings first seen ${formatDate(d.since)} – ${formatDate(d.today)}` : "Where the demand is, and how much of it we can serve"}
       />
+
+      <OffersCard />
 
       <section aria-label="Filters" className="bg-white border border-line rounded-xl p-4 flex flex-wrap items-end gap-4">
         <Field id="cc-days" label="Period">
@@ -325,5 +327,149 @@ function QueueRow({ o }: { o: Opportunity }) {
       <td className="p-2 text-body">{o.why ?? "—"}</td>
       <td className="py-2.5 pl-2 text-body">{o.next_action ?? "—"}</td>
     </tr>
+  );
+}
+
+const STAGE_LABELS: Record<string, string> = {
+  confirmed: "Confirmed, no profiles yet",
+  submitted: "Profiles submitted",
+  interview: "Interview",
+};
+
+/** Plan section 12: offers this month vs the target, the open buyer-confirmed pipeline, and what to do about the gap. */
+function OffersCard() {
+  const q = useQuery({ queryKey: ["pipeline-gap"], queryFn: fetchPipelineGap, staleTime: 60_000 });
+  if (q.isError) return <ErrorBox error={q.error} />;
+  if (!q.data) return <Loading label="Loading the offers forecast…" />;
+  const g: PipelineGap = q.data;
+  const month = new Date(`${g.month}-01T00:00:00Z`).toLocaleDateString("en-IN", { month: "long", year: "numeric", timeZone: "UTC" });
+  const scale = Math.max(g.target, g.forecast, 1);
+  const tip = `${g.achieved} offers so far + ${g.expected_from_pipeline} expected from the pipeline (likely ${g.range[0]}–${g.range[1]}) against a target of ${g.target}`;
+  return (
+    <Card className="flex flex-col gap-4">
+      <div className="flex flex-wrap items-baseline justify-between gap-2">
+        <SectionTitle>Offers: {month}</SectionTitle>
+        <span className="text-xs text-muted">{g.days_left} days left this month</span>
+      </div>
+
+      <div className="grid grid-cols-[repeat(auto-fit,minmax(170px,1fr))] gap-4">
+        <Big label="Target" value={g.target} hint="offers this month" />
+        <Big label="Offers so far" value={g.achieved} hint="offer steps this month" />
+        <Big
+          label="Expected from pipeline"
+          value={g.expected_from_pipeline}
+          hint={`likely ${g.range[0]}–${g.range[1]} · ${g.positions_open} open positions`}
+        />
+        <Big
+          label="Gap"
+          value={g.gap}
+          hint={g.gap ? `≈ ${g.openings_needed} more confirmed openings needed (each ≈ ${Math.round(g.p_new_opening * 100)}% to an offer)` : "target covered"}
+          tone={g.gap ? "warn" : "good"}
+        />
+      </div>
+
+      <figure className="m-0 flex flex-col gap-1.5">
+        <div className="relative h-3 rounded-[4px] bg-line-soft overflow-hidden flex gap-[2px]" role="img" aria-label={tip} title={tip}>
+          {g.achieved ? <span style={{ width: `${(g.achieved / scale) * 100}%`, background: FIT }} /> : null}
+          {g.expected_from_pipeline ? <span style={{ width: `${(g.expected_from_pipeline / scale) * 100}%`, background: REST }} /> : null}
+          <span aria-hidden="true" className="absolute top-0 bottom-0 w-[2px] bg-ink" style={{ left: `calc(${(g.target / scale) * 100}% - 2px)` }} />
+        </div>
+        <figcaption className="flex flex-wrap gap-4 text-xs text-body">
+          <span className="flex items-center gap-1.5">
+            <span aria-hidden="true" className="inline-block w-3 h-3 rounded-sm" style={{ background: FIT }} />
+            Offers so far
+          </span>
+          <span className="flex items-center gap-1.5">
+            <span aria-hidden="true" className="inline-block w-3 h-3 rounded-sm" style={{ background: REST }} />
+            Expected from open requirements
+          </span>
+          <span className="flex items-center gap-1.5">
+            <span aria-hidden="true" className="inline-block w-[2px] h-3 bg-ink" />
+            Target
+          </span>
+        </figcaption>
+      </figure>
+
+      <p className={`m-0 text-xs ${g.calibration.state === "assumptions" ? "text-[#7A4B00]" : "text-muted"}`}>
+        {g.calibration.note} {g.timing_note}
+        {g.positions_estimated
+          ? ` ${g.positions_estimated} requirement${g.positions_estimated === 1 ? " has" : "s have"} no position count and ${g.positions_estimated === 1 ? "counts" : "count"} as 1.`
+          : ""}
+      </p>
+
+      {g.recommendations.length ? (
+        <div className="flex flex-col gap-2">
+          <span className="text-xs font-semibold uppercase tracking-wide text-muted">What to do now</span>
+          <ol className="m-0 pl-5 flex flex-col gap-2 text-sm">
+            {g.recommendations.map((r) => (
+              <li key={r.kind}>
+                <Link to={r.link} className="font-semibold text-brand">
+                  {r.title}
+                </Link>
+                {r.detail ? <span className="block text-xs text-muted">{r.detail}</span> : null}
+              </li>
+            ))}
+          </ol>
+        </div>
+      ) : null}
+
+      <details className="text-sm">
+        <summary className="cursor-pointer font-semibold text-body">
+          Open pipeline: {g.pipeline.length} confirmed requirement{g.pipeline.length === 1 ? "" : "s"} · chance per stage:{" "}
+          {(["confirmed", "submitted", "interview"] as const).map((st) => `${STAGE_LABELS[st].split(",")[0].toLowerCase()} ${Math.round(g.probabilities[st].p * 100)}%`).join(" · ")}
+        </summary>
+        {g.pipeline.length === 0 ? (
+          <p className="m-0 mt-2 text-sm text-muted">
+            No open buyer-confirmed requirements. Add them on the <Link to="/requirements" className="text-brand font-semibold">Requirements</Link> page
+            when a buyer tells you what they need.
+          </p>
+        ) : (
+          <div className="overflow-x-auto mt-2">
+            <table className="w-full min-w-[720px] border-collapse text-sm">
+              <thead>
+                <tr className="text-left text-muted text-xs uppercase tracking-wide">
+                  <th scope="col" className="py-1.5 pr-2 font-semibold">Requirement</th>
+                  <th scope="col" className="p-1.5 font-semibold">Stage</th>
+                  <th scope="col" className="p-1.5 font-semibold text-right">Open positions</th>
+                  <th scope="col" className="p-1.5 font-semibold text-right">Chance each</th>
+                  <th scope="col" className="py-1.5 pl-2 font-semibold text-right">Expected offers</th>
+                </tr>
+              </thead>
+              <tbody>
+                {g.pipeline.map((i) => (
+                  <tr key={i.requirement_id} className="border-t border-line-soft">
+                    <td className="py-1.5 pr-2">
+                      <Link to={`/requirements?status=all&open=${i.requirement_id}`} className="text-brand font-semibold">
+                        {i.company}
+                      </Link>{" "}
+                      <span className="text-body">{i.title}</span>
+                      {i.stale ? <span className="ml-1.5 text-xs text-[#9A3412]">no activity {">"}45 days</span> : null}
+                    </td>
+                    <td className="p-1.5 whitespace-nowrap">{STAGE_LABELS[i.stage]}</td>
+                    <td className="p-1.5 text-right tabular-nums">
+                      {i.q}
+                      {i.positions_estimated ? <span className="text-xs text-muted"> (not given)</span> : null}
+                    </td>
+                    <td className="p-1.5 text-right tabular-nums">{Math.round(i.p * 100)}%</td>
+                    <td className="py-1.5 pl-2 text-right tabular-nums font-semibold">{i.expected}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </details>
+    </Card>
+  );
+}
+
+function Big({ label, value, hint, tone }: { label: string; value: number; hint: string; tone?: "warn" | "good" }) {
+  const color = tone === "warn" ? "text-[#B42318]" : tone === "good" ? "text-[#11692F]" : "text-ink";
+  return (
+    <div className="flex flex-col gap-1">
+      <span className="text-[13px] text-muted font-medium">{label}</span>
+      <span className={`font-display text-[32px] font-semibold leading-none tabular-nums ${color}`}>{value}</span>
+      <span className="text-xs text-muted">{hint}</span>
+    </div>
   );
 }

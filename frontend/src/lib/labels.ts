@@ -81,5 +81,6 @@ export const RELATIONSHIP_LABELS: Record<RelationshipLevel, string> = {
   submitted: "Profiles submitted",
   requirement: "Buyer-confirmed requirement",
   interview: "Interview",
+  offer: "Offer made",
   placed: "Placement",
 };

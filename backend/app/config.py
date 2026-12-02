@@ -54,6 +54,7 @@ class Settings(BaseSettings):
     maintenance_after_minutes: int = 120
     demand_tuning_enabled: bool = True  # Agent 4 PR 4: weekly tuning report (ready after 28 recorded days; never applied by itself)
     forecast_enabled: bool = True  # Agent 5 v1: weekly forecast (Mondays); shown only once it beats the plain guess
+    offer_target_monthly: int = 50  # Agent 5 pipeline gap: offers wanted per month (plan section 12, the 50-offer target)
     job_index_enabled: bool = True  # open / closed dates of every job of the full-list sources (app/ingest/job_index.py)
     job_index_keep_days: int = 90  # index rows not listed for N days are deleted
     events_keep_days: int = 14  # job_events (discovered / changed / sync completed) older than N days are deleted

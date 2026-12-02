@@ -551,6 +551,7 @@ export type RelationshipLevel =
   | "submitted"
   | "requirement"
   | "interview"
+  | "offer"
   | "placed";
 
 export type OpportunityList = { items: Opportunity[]; total: number; page: number; page_size: number; pages: number };
@@ -677,6 +678,45 @@ export type CommandCenter = {
   queue: Opportunity[];
   facets: { countries: string[]; sources: string[] };
 };
+/** Agent 5: offers this month vs the target, and the open buyer-confirmed pipeline (p x q per requirement). */
+export type PipelineItem = {
+  requirement_id: number;
+  company: string;
+  title: string;
+  role_family: string | null;
+  status: string;
+  stage: "confirmed" | "submitted" | "interview";
+  q: number; // positions still open (1 = planning estimate when positions_estimated)
+  positions_estimated: boolean;
+  offers_made: number;
+  p: number;
+  expected: number;
+  stale: boolean;
+  last_activity: string;
+  days_since_confirmed: number;
+};
+export type PipelineGap = {
+  month: string;
+  today: string;
+  days_left: number;
+  target: number;
+  achieved: number;
+  expected_from_pipeline: number;
+  range: [number, number];
+  forecast: number;
+  gap: number;
+  openings_needed: number;
+  p_new_opening: number;
+  calibration: { resolved_requirements: number; state: "assumptions" | "learning"; note: string };
+  probabilities: Record<"confirmed" | "submitted" | "interview", { p: number; prior: number; resolved: number; offered: number }>;
+  pipeline: PipelineItem[];
+  positions_open: number;
+  positions_estimated: number;
+  recommendations: { kind: string; count: number; title: string; detail: string; link: string }[];
+  timing_note: string;
+};
+export const fetchPipelineGap = () => request<PipelineGap>("/v1/forecast/pipeline-gap");
+
 export type CommandCenterFilters = { days: number; roleFamily?: string; country?: string; source?: string; offshore?: string };
 export function fetchCommandCenter(f: CommandCenterFilters): Promise<CommandCenter> {
   const p = new URLSearchParams({ days: String(f.days) });
@@ -698,7 +738,7 @@ export const fetchDemandStats = () => request<DemandStats>("/v1/demand/stats");
 
 // ---------------------------------------------------------------- sales outcomes (steps on an opportunity)
 
-export type SalesStage = "contacted" | "reply" | "meeting" | "submitted" | "interview" | "placed" | "lost";
+export type SalesStage = "contacted" | "reply" | "meeting" | "submitted" | "interview" | "offer" | "placed" | "lost";
 export type SalesChannel = "email" | "linkedin" | "phone" | "vendor_portal" | "referral" | "other";
 export type LostReason =
   | "no_reply"

@@ -47,3 +47,28 @@ The admins get a bell when it turns live, and a warning if it falls back. `GET /
 while live), `GET /v1/outlook/accuracy` (admins: past forecasts vs what happened). FORECAST_ENABLED=false stops it.
 Tests: `tests/test_forecast_v1.py`.
 
+
+## Offers forecast and pipeline gap (`offers.py`, 2 Dec; plan 5.3, 5.4, 12)
+
+On top of the **Command Center** page: offers this month against the target (`OFFER_TARGET_MONTHLY`, default 50),
+what the open buyer-confirmed requirements are expected to give, the gap, how many more confirmed openings that
+takes, and what to do now. `GET /v1/forecast/pipeline-gap` (the month) and `GET /v1/forecast/offers` (the pipeline),
+every signed-in user, read only.
+
+- **Pipeline** = open buyer-confirmed requirements only (confirmed, sourcing, submitted, on hold): never job
+  postings or Agent 4 hypotheses, and one requirement counts once.
+- `E[offers] = sum of p x q`. q = positions still open (the buyer's number minus offers already made; no number =
+  1, shown as "not given"). p = chance per position by the furthest linked sales step: confirmed (no profiles) 20%,
+  submitted 30%, interview 50% to start, then `(offers + 10 x start) / (finished + 10)` over finished requirements
+  (an offer was made, or filled / cancelled). Idle 45+ days: half. Range of about 8 in 10: +-1.28 standard deviations.
+- **Offers so far** = sales steps "offer" this month, plus "placed" steps with no offer step before them on the same
+  requirement (or company). The sales steps got an **Offer** stage (between interview and placed) for this; it also
+  counts 95 in R and as past demand for Trigger E.
+- **Openings needed** = gap / the chance of a new confirmed opening (plan 12: "50 offers at 30% needs ~167").
+- **What to do now** (our records only, never invented demand): past clients hiring again, prioritized opportunities
+  nobody contacted, confirmed requirements with no profiles after 7 days (candidate supply), requirements idle 45+
+  days (re-qualify), requirements waiting for review, the skill areas with the most offshore fits, and areas with
+  30+ openings but under 10% fits.
+- The pipeline number has no timing yet (time-to-offer needs finished requirements first).
+
+Tests: `tests/test_forecast_offers.py`.

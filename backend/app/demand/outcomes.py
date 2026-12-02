@@ -30,7 +30,7 @@ from datetime import date, datetime, timezone
 from app.intel.dedup import normalize_company
 
 COLLECTION = "opportunity_outcomes"
-STAGES = ("contacted", "reply", "meeting", "submitted", "interview", "placed", "lost")
+STAGES = ("contacted", "reply", "meeting", "submitted", "interview", "offer", "placed", "lost")  # offer: 2 Dec (Agent 5)
 CLOSING = ("placed", "lost")
 CHANNELS = ("email", "linkedin", "phone", "vendor_portal", "referral", "other")
 LOST_REASONS = ("no_reply", "no_offshore", "rate", "filled_elsewhere", "on_hold", "not_a_fit", "no_candidate", "other")
