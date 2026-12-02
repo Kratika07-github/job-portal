@@ -99,16 +99,24 @@ def coverage_pct(live_jobs: int, with_intel: int) -> float:
     return round(100.0 * with_intel / live_jobs, 1) if live_jobs else 0.0
 
 
-def group_openings(postings, today: date) -> dict[str, Opening]:
-    """Live postings -> unique openings. Postings without a cluster key, role family or company name are skipped."""
+def group_openings(postings, today: date, key_of=None) -> dict[str, Opening]:
+    """Live postings -> unique openings. Postings without a cluster key, role family or company name are skipped.
+    key_of(company name) -> company key: the entity key (app/companies/entities.py; store.py passes company_key with
+    the aliases) or, by default, its alias-free form (pure). The opening's key is "<company key>|<Agent 2 cluster key
+    without its company part>", so one job posted under two names of one company is one opening (2 Dec)."""
+    from app.companies.entities import raw_key
+
+    key_of = key_of or raw_key
     groups: dict[str, list[Posting]] = {}
     keys: dict[str, str] = {}
     for p in postings:
-        company_key = normalize_company(p.company)
+        company_key = key_of(p.company)
         if not p.cluster_key or not p.role_family or not company_key:
             continue
-        groups.setdefault(p.cluster_key, []).append(p)
-        keys.setdefault(p.cluster_key, company_key)
+        key = (f"{company_key}|{p.cluster_key.split('|', 1)[1]}"[:300] if "|" in p.cluster_key
+               else p.cluster_key)
+        groups.setdefault(key, []).append(p)
+        keys.setdefault(key, company_key)
     lo = window_start(today)
     out: dict[str, Opening] = {}
     for cluster_key, items in groups.items():

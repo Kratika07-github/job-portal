@@ -22,6 +22,9 @@ const ACTION_LABELS: Record<string, string> = {
   "source.board_added": "Board added",
   "fetch.started": "Fetch started",
   "reports.started": "Reports started",
+  "company.merged": "Company names joined",
+  "company.separated": "Company names kept apart",
+  "company.scan": "Company check run",
 };
 const GROUPS = [
   { value: "", label: "All actions" },
@@ -32,6 +35,7 @@ const GROUPS = [
   { value: "source", label: "Sources" },
   { value: "user", label: "Sign-ins and accounts" },
   { value: "fetch", label: "Fetches" },
+  { value: "company", label: "Company names" },
 ];
 
 const show = (v: unknown) =>

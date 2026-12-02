@@ -15,6 +15,7 @@ Actions written (who did it is the signed-in user; for sign-in actions the email
     opportunity.status  sales_step.added
     eligibility.answer          (company told us about India delivery: set / removed, with the scope)
     source.updated  source.board_added  fetch.started  reports.started
+    company.merged  company.separated  company.scan   (app/routes/companies.py)
 """
 
 from __future__ import annotations

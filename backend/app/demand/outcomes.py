@@ -27,7 +27,7 @@ from __future__ import annotations
 import re
 from datetime import date, datetime, timezone
 
-from app.intel.dedup import normalize_company
+from app.companies.entities import company_key as company_key_of
 
 COLLECTION = "opportunity_outcomes"
 STAGES = ("contacted", "reply", "meeting", "submitted", "interview", "offer", "placed", "lost")  # offer: 2 Dec (Agent 5)
@@ -165,7 +165,7 @@ def _D(day: date) -> datetime:
 
 def _company_from_jobs(job_ids: list[int]) -> tuple[str | None, str | None]:
     for j in _mdb()["jobs"].find({"_id": {"$in": job_ids}}, {"company": 1}):
-        key = normalize_company(j.get("company"))
+        key = company_key_of(j.get("company"))
         if key:
             return key, j.get("company")
     return None, None
@@ -185,7 +185,7 @@ def add(values: dict, user_id: int | None, today: date | None = None) -> dict:
         trigger = mdb["demand_triggers"].find_one({"_id": values["trigger_id"]})
         if trigger is None:
             raise OutcomeError("trigger_id: no such opportunity")
-    company_key = normalize_company(values.get("company_key")) if values.get("company_key") else None
+    company_key = company_key_of(values.get("company_key")) if values.get("company_key") else None
     company = values.get("company")
     if trigger is not None:
         if company_key and company_key != trigger["company_key"]:
@@ -258,7 +258,7 @@ def for_requirement(requirement_id: int) -> list[dict]:
 
 
 def for_company(company_key: str) -> list[dict]:
-    return [_out(r) for r in _find({"company_key": normalize_company(company_key)})]
+    return [_out(r) for r in _find({"company_key": company_key_of(company_key)})]
 
 
 def summary() -> dict:

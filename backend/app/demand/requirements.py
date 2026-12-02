@@ -35,7 +35,7 @@ from __future__ import annotations
 import re
 from datetime import date, datetime, timezone
 
-from app.intel.dedup import normalize_company
+from app.companies.entities import company_key as company_key_of
 
 COLLECTION = "requirements"
 EVENT_TYPE = "requirement.confirmed"
@@ -264,7 +264,7 @@ def _hist(action: str, user_id, at: datetime, **extra) -> dict:
 def _company_from_jobs(mdb, job_ids: list[int]) -> tuple[str | None, str | None]:
     for j in mdb["jobs"].find({"_id": {"$in": job_ids}}, {"company": 1}):
         if j.get("company"):
-            return normalize_company(j["company"]) or None, j["company"]
+            return company_key_of(j["company"]) or None, j["company"]
     return None, None
 
 
@@ -288,7 +288,7 @@ def create(values: dict, user, today: date | None = None) -> dict:
         if trigger is None:
             raise RequirementError("trigger_id: no such opportunity")
     company = (values.get("company") or "").strip() or None
-    company_key = normalize_company(values.get("company_key") or company or "") or None
+    company_key = company_key_of(values.get("company_key") or company or "") or None
     if trigger is not None:
         if company_key and company_key != trigger["company_key"]:
             raise RequirementError("the company does not match the opportunity's company")

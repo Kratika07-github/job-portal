@@ -9,9 +9,9 @@ Agent 4 velocity (Trigger C) and the trigger score: pure functions, no database 
 from __future__ import annotations
 
 from app.demand import projects, settings
-from app.intel.dedup import normalize_company
+from app.companies.entities import raw_key
 
-_EXCLUDED_KEYS = {normalize_company(name) for name in settings.EXCLUDED_COMPANIES}
+_EXCLUDED_KEYS = {raw_key(name) for name in settings.EXCLUDED_COMPANIES}
 
 
 def excluded_from_triggers(company_key: str, family: str | None) -> bool:

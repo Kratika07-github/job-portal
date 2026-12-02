@@ -752,6 +752,38 @@ export function fetchAudit(f: { action?: string; entityType?: string; entityId?:
   return request<AuditPage>(`/v1/admin/audit?${p.toString()}`);
 }
 
+/** Company entity resolution (admins): one company under different names. */
+export type CompanySuggestion = {
+  id: string;
+  a: string;
+  b: string;
+  a_name: string;
+  b_name: string;
+  a_jobs: number;
+  b_jobs: number;
+  why: string;
+  evidence: { domains?: string[]; boards?: string[] };
+};
+export type CompanyAlias = {
+  key: string;
+  to: string;
+  to_name: string;
+  how: "admin" | "auto:domain" | "auto:board" | string;
+  evidence: { domains?: string[]; boards?: string[] };
+  by_user: number | null;
+  at: string | null;
+};
+export const fetchCompanySuggestions = () => request<CompanySuggestion[]>("/v1/admin/companies/suggestions");
+export const fetchCompanyAliases = () => request<CompanyAlias[]>("/v1/admin/companies/aliases");
+export const searchCompanies = (q: string) =>
+  request<{ key: string; name: string }[]>(`/v1/admin/companies/search?q=${encodeURIComponent(q)}`);
+export const mergeCompanies = (fromKey: string, toKey: string) =>
+  request<{ merged: boolean; from: string; to: string }>("/v1/admin/companies/merge", postJson({ from_key: fromKey, to_key: toKey }));
+export const separateCompanies = (key: string, other: string | null) =>
+  request<{ separated: boolean }>("/v1/admin/companies/separate", postJson({ key, other }));
+export const scanCompanies = () =>
+  request<{ scan: { companies: number; auto_merged: number; suggestions: number } }>("/v1/admin/companies/scan", { method: "POST" });
+
 export const fetchPipelineGap = () => request<PipelineGap>("/v1/forecast/pipeline-gap");
 
 /** Demand Opportunity Matrix (plan 5.1): per segment openings, fits and (skill area / client type only) sales. */

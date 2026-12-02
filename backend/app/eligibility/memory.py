@@ -2,7 +2,7 @@
 Agent 3 eligibility memory: what a company told us about delivery from India, kept at the scope it was said for
 (Kratika, 1 Dec; scopes and expiry 2 Dec, plan 3.4 "eligibility memory").
 
-    company_eligibility    one document per company (_id = normalize_company(name)), live collection:
+    company_eligibility    one document per company (_id = its entity key, app/companies/entities.py), live:
         company            the name as last given
         answers            list, each: id, answer ("yes" / "no"), scope, role_family, job_ids, requirement_id,
                            source ("manual" / "requirement"), note, by_user, at, expires_on
@@ -44,9 +44,9 @@ LIFTS = ("Likely", "Unconfirmed", "Location limited")
 
 
 def key_of(company: str | None) -> str | None:
-    from app.intel.dedup import normalize_company
+    from app.companies.entities import company_key  # the entity: one company under its different names (2 Dec)
 
-    key = normalize_company(company) if company else ""
+    key = company_key(company) if company else ""
     return key or None
 
 

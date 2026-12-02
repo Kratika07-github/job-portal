@@ -3,8 +3,8 @@ from fastapi.middleware.cors import CORSMiddleware
 
 from app import auth
 from app.config import get_settings
-from app.routes import (admin, agents, ats, command_center, contacts, events, forecast_offers, intel, intel_reports,
-                        jobs, notifications, opportunities, outlook, requirements, sources, stats, targets)
+from app.routes import (admin, agents, ats, command_center, companies, contacts, events, forecast_offers, intel,
+                        intel_reports, jobs, notifications, opportunities, outlook, requirements, sources, stats, targets)
 
 settings = get_settings()
 
@@ -36,6 +36,7 @@ app.include_router(forecast_offers.router, dependencies=signed_in)  # Agent 5: o
 app.include_router(requirements.router, dependencies=signed_in)  # buyer-confirmed requirements (confirm: admins)
 app.include_router(admin.router)  # admins only (require_admin)
 app.include_router(agents.router)  # admins only: agents health (plan section 8)
+app.include_router(companies.router)  # admins only: one company under different names
 app.include_router(notifications.router)  # admins only: the bell
 app.include_router(intel_reports.router)  # admins only: Agent 2 weekly reports page
 

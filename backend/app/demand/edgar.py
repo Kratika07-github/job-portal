@@ -44,7 +44,9 @@ from dataclasses import asdict, dataclass, field
 from datetime import date, datetime, timedelta, timezone
 from typing import Callable, Iterable
 
-from app.intel.dedup import normalize_company
+from app.companies.entities import company_key as company_key_of
+
+normalize_company = company_key_of  # the name callers and tests know: the entity key (2 Dec)
 
 BASE = "https://www.sec.gov/Archives/"
 FORMS = ("8-K", "8-K/A")
@@ -256,7 +258,7 @@ def scan(client: Client, days: list[date], companies: dict[str, str], all_items:
         rows = parse_index(text)
         matched = []
         for f in rows:
-            f.company_key = normalize_company(f.company)
+            f.company_key = company_key_of(f.company)
             if f.company_key in keys:
                 matched.append(f)
         log(f"[edgar] {day}: {len(rows)} 8-K filings, {len(matched)} from tracked companies")
@@ -393,7 +395,7 @@ def main(argv: list[str] | None = None) -> int:
     except EdgarError as exc:
         print(exc, file=sys.stderr)
         return 2
-    companies = ({normalize_company(c): c for c in args.company} if args.company else tracked_companies())
+    companies = ({company_key_of(c): c for c in args.company} if args.company else tracked_companies())
     print(f"[edgar] {len(companies)} companies to match" + (", saving to demand_signals" if args.store
                                                               else ", read only, nothing is saved"))
     try:

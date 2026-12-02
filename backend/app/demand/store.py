@@ -252,7 +252,9 @@ def record_openings(db=None, today: date | None = None, force: bool = False, log
         log(f"[demand] skipped: Agent 2 coverage {pct}% is under {settings.MIN_COVERAGE_PCT}% "
             f"(start after K1 / K2); nothing written")
         return {**counts, "skipped": True, "reason": "low_coverage"}
-    openings = ledger.group_openings(read_postings(db), today)
+    from app.companies.entities import company_key as entity_key
+
+    openings = ledger.group_openings(read_postings(db), today, key_of=entity_key)
     new, updated = _upsert_ledger(db, openings, today, now)
     companies_new = _upsert_companies(db, openings, today, now)
     snapshot_rows = _rebuild_snapshots(db, today, pct, now)

@@ -651,6 +651,12 @@ def _after_steps(started: datetime, targets_before: dict, log) -> None:
             job_index.prune(settings.job_index_keep_days, datetime.now(timezone.utc))
     except Exception as exc:
         log(f"[job-index] not run: {exc}")
+    try:  # company entities, once a day: merges with evidence, then stored data moved to the entity keys
+        from app.companies.rekey import daily as companies_daily
+
+        companies_daily(log)
+    except Exception as exc:
+        log(f"[companies] not run: {exc}")
     try:  # Agent 4, once a day: ledger + snapshots + velocity triggers (before the cleanup deletes jobs)
         from app.ingest.demand_daily import after_fetch as demand_after_fetch
 

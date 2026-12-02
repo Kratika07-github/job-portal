@@ -418,6 +418,26 @@ changes, boards added, fetches and reports started by hand. Read-only requests a
 never are. Writing the log never blocks the change itself. `GET /v1/admin/audit?action=requirement&entity_id=12`
 (admins; `action` matches a prefix). Tests: `tests/test_audit.py`.
 
+## Companies: one company under different names (`backend/app/companies/`, admins: sidebar "Companies")
+
+Entity resolution (plan 1.3). Every Agent 4 / sales record (openings, companies, snapshots, signals, opportunities,
+requirements, sales steps, eligibility answers) stores the company's **entity key**, so "Wipro Ltd", "WIPRO Limited",
+"Wipro Technologies" and (with proof) "Wipro Digital" are one company: one demand count, one R score, one Trigger E.
+
+| Level | When | How |
+| --- | --- | --- |
+| 1. Always | only the writing differs: Inc / Ltd / Limited / LLP / Pvt / AG / SA / N.A. ..., ".com", "&" or "and", "The", accents (Nestlé = Nestle), J.P. = JP | automatic, no proof needed |
+| 2. With proof | the names differ only by trailing words like Digital, Solutions, Services, Consulting, Global AND share the company's own website domain or an ATS board (job boards and shared platforms never count) | automatic, saved with the proof (`auto:domain` / `auto:board`) |
+| 3. A person | same name apart from such a word but no proof ("Apex Systems" / "Apex Solutions" are different companies), acronyms (TCS / Tata Consultancy Services), one name starting the other (Accenture / Accenture Federal Services) | suggestion on the Companies page: Same company / Different |
+
+A join moves the history at once (`app/companies/rekey.py`): the same opening under two names becomes one ledger row
+with its earliest first-seen day (so it never counts as new again), snapshots are added up, two opportunities of one
+company and skill area become one (the one a person moved wins; history, requirements and sales steps follow it), and
+both names' eligibility answers are kept. "Different" is remembered and never suggested or joined automatically again;
+"Separate" stops a join from now on (records already joined stay joined). Every day after a fetch the check runs
+(before Agent 4's daily step) and data written under an older key moves too; "Scan now" runs it at once. Joins and
+separations are in the audit log. Tests: `tests/test_companies.py`.
+
 ## API
 
 | Method | Path | Purpose |

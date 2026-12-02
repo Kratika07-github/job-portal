@@ -83,6 +83,12 @@ export default function Sidebar({ user, onSignOut }: { user: User; onSignOut: ()
             </svg>
             Users
           </NavLink>
+          <NavLink to="/admin/companies" className={linkClass}>
+            <svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+              <rect x="3" y="7" width="7" height="14" rx="1" /><rect x="14" y="3" width="7" height="18" rx="1" /><path d="M10 12h4" />
+            </svg>
+            Companies
+          </NavLink>
           <NavLink to="/admin/agents" className={linkClass}>
             <svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
               <path d="M3 12h4l3-8 4 16 3-8h4" />
