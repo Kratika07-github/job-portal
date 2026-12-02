@@ -53,8 +53,18 @@ class Classify(unittest.TestCase):
         self.assertEqual(out["headline"], "Blackbaud Announces Repurchase of 8 Million Shares Directly from Its Founder")
         self.assertIsNone(out["kind"])
 
+    def test_headline_start_on_its_own_line(self):
+        for first, rest, want in (("CrowdStrike to", "Acquire Zscaler, Bringing Network Security to Falcon",
+                                   "CrowdStrike to Acquire Zscaler, Bringing Network Security to Falcon"),
+                                  ("Research Solutions", "to Join KnowledgeWorks Global in All-Cash Acquisition",
+                                   "Research Solutions to Join KnowledgeWorks Global in All-Cash Acquisition"),
+                                  ("NEWS", "Acme Opens New Delivery Center in Pune", "Acme Opens New Delivery Center in Pune")):
+            out = release.classify(f"<p>{first}</p><p>{rest}</p><p>AUSTIN, Texas, Dec. 1, 2026 -- text</p>")
+            self.assertEqual(out["headline"], want)
+
     def test_never_news_for_sales(self):
-        for head in ("Legence Announces Amendment and Upsizing of Revolving Credit Facility to $550 Million",
+        for head in ("Welgemda Receives Traditional Approval as the First Treatment for LGMD2I",
+                     "Vaxcyte Announces Positive Topline Results from Phase 2 Study", "Legence Announces Amendment and Upsizing of Revolving Credit Facility to $550 Million",
                      "Blackbaud Announces Repurchase of 8 Million Shares", "Acme Reports Third Quarter 2026 Financial Results", "Acme Declares Quarterly Dividend",
                      "Acme Announces Pricing of $500 Million Senior Notes Offering",
                      "Acme to Host Investor Day and Launch New Strategy", "Acme Raises Full-Year Guidance",

@@ -34,7 +34,10 @@ NOT_NEWS = re.compile(
     r"|earnings|results of operations|dividend|share repurchase|buyback|stock split|(?:senior )?notes? offering"
     r"|offering of|pricing of|priced|public offering|conference call|webcast|annual (?:general )?meeting"
     r"|shareholder meeting|investor day|guidance|outlook|repurchas\w*|credit (?:facility|agreement)|revolving"
-    r"|term loan|loan agreement|indenture|refinanc\w*|debt)\b", re.I)
+    r"|term loan|loan agreement|indenture|refinanc\w*|debt"
+    # medicine: approvals and trials are not IT work
+    r"|fda|(?:regulatory|traditional|accelerated|marketing) approval|clinical|phase (?:1|2|3|i{1,3})|topline|pivotal)\b",
+    re.I)
 
 KINDS = [(kind, re.compile(p, re.I)) for kind, p in (
     ("funding", r"\b(?:raises?|raised|closes?|secures?|secured)\b[^.]{0,60}\b(?:funding|financing round|series [a-f]"
@@ -99,6 +102,11 @@ def headline_and_lead(raw: str) -> tuple[str | None, str]:
         if BOILERPLATE.search(ln) or len(ln.split()) < 4 or len(ln) < 20:
             continue
         head, at = ln, i
+        # a headline whose start sits on its own short line ("CrowdStrike to" / "Acquire Zscaler, ...")
+        prev = lines[i - 1] if i else ""
+        if (prev and len(prev.split()) < 4 and not BOILERPLATE.search(prev) and not DATELINE.search(prev)
+                and (prev.split()[-1].islower() or head[:1].islower())):
+            head = f"{prev} {head}"
         # a headline broken over two lines ("... Repurchase of 8 Million Shares Directly from" / "Its Founder")
         while at + 1 < len(lines) and len(head) < HEADLINE_MAX:
             nxt = lines[at + 1]
