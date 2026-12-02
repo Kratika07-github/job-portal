@@ -110,10 +110,16 @@ class Filing:
     family: str | None = None  # skill area the release is about, else None (company-wide)
 
     def signals(self) -> list[tuple[str, str | None]]:
-        """(signal type, skill area) to save: the release's kind replaces 1.01 / 2.01 (more specific); 5.02 stays."""
-        kinds = [(t, None) for t in self.signal_types]
+        """(signal type, skill area) to save. A 1.01 agreement filed with 2.03 (a direct financial obligation) is a
+        loan or credit facility, not a business deal: no signal; nor when its press release was read and is about
+        nothing for sales (a buyback, a refinancing). The release's kind replaces 1.01 / 2.01 (more specific); 5.02
+        stays."""
+        types = list(self.signal_types)
+        if "material_agreement" in types and ("2.03" in self.items or (self.headline and not self.release_kind)):
+            types.remove("material_agreement")
+        kinds = [(t, None) for t in types]
         if self.release_kind:
-            kinds = [(t, None) for t in self.signal_types
+            kinds = [(t, None) for t in types
                      if t not in ("material_agreement", "acquisition") and t != self.release_kind]
             kinds.append((self.release_kind, self.family))
         return kinds
@@ -336,7 +342,8 @@ def scan(client: Client, days: list[date], companies: dict[str, str], all_items:
             if text:
                 news = release.classify(text)
                 f.headline, f.release_kind, f.family = news["headline"], news["kind"], news["family"]
-            if all_items or f.signals():
+            # filings with a signal item stay even with no signal now, so store() can drop what was saved before
+            if all_items or f.signal_types or f.headline:
                 out.append(f)
     return out
 
@@ -378,22 +385,24 @@ def store(filings: list[Filing], today: date | None = None, log: Callable[[str],
     today = today or datetime.now(timezone.utc).date()
     col = _mdb()["demand_signals"]
     counts = {"new": 0, "updated": 0, "unchanged": 0}
+    removed = 0
     for f in filings:
         acc = f.accession
         if not f.company_key or not acc:
             continue
         filed = date.fromisoformat(f.filed)
-        for kind, family in f.signals():
-            if kind == f.release_kind and kind not in f.signal_types:
-                # saved before 2 Dec under its item (1.01 / 2.01) without the release: add the headline there, do not
-                # count the same filing twice
-                old = col.find_one({"evidence.accessions": acc, "company_key": f.company_key,
-                                    "signal_type": {"$in": ["material_agreement", "acquisition"]}}, {"_id": 1})
-                if old is not None:
-                    if f.headline:
-                        col.update_one({"_id": old["_id"]}, {"$addToSet": {"metrics.headlines": f.headline}})
-                    counts["unchanged"] += 1
-                    continue
+        wanted = f.signals()
+        # saved earlier under another reading (before 2 Dec: by item only): take this filing out of that row
+        for old in list(col.find({"evidence.accessions": acc, "company_key": f.company_key, "source": SIGNAL_SOURCE},
+                                 {"signal_type": 1, "role_family": 1, "evidence": 1})):
+            if (old["signal_type"], old.get("role_family")) in wanted:
+                continue
+            if len((old.get("evidence") or {}).get("accessions") or []) <= 1:
+                col.delete_one({"_id": old["_id"]})
+            else:
+                col.update_one({"_id": old["_id"]}, {"$pull": {"evidence.accessions": acc, "evidence.urls": f.url}})
+            removed += 1
+        for kind, family in wanted:
             key = {"signal_type": kind, "company_key": f.company_key, "role_family": family, "observed_on": D(filed)}
             row = col.find_one(key, {"evidence.accessions": 1})
             if row is None:
@@ -415,7 +424,7 @@ def store(filings: list[Filing], today: date | None = None, log: Callable[[str],
                 col.update_one({"_id": row["_id"]}, {"$addToSet": add})
                 counts["updated"] += 1
     log(f"[edgar] saved: {counts['new']} new signals, {counts['updated']} with another filing, "
-        f"{counts['unchanged']} already saved")
+        f"{counts['unchanged']} already saved" + (f", {removed} taken back (not news for sales)" if removed else ""))
     return counts
 
 

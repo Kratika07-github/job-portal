@@ -47,8 +47,15 @@ class Classify(unittest.TestCase):
         for head, want in cases.items():
             self.assertEqual(kind(head)["kind"], want, head)
 
+    def test_two_line_headline_is_joined(self):
+        out = release.classify("<p>Exhibit 99.1</p><p>Blackbaud Announces Repurchase of 8 Million Shares Directly from"
+                               "</p><p>Its Founder</p><p>CHARLESTON, S.C., Dec. 1, 2026 -- text</p>")
+        self.assertEqual(out["headline"], "Blackbaud Announces Repurchase of 8 Million Shares Directly from Its Founder")
+        self.assertIsNone(out["kind"])
+
     def test_never_news_for_sales(self):
-        for head in ("Acme Reports Third Quarter 2026 Financial Results", "Acme Declares Quarterly Dividend",
+        for head in ("Legence Announces Amendment and Upsizing of Revolving Credit Facility to $550 Million",
+                     "Blackbaud Announces Repurchase of 8 Million Shares", "Acme Reports Third Quarter 2026 Financial Results", "Acme Declares Quarterly Dividend",
                      "Acme Announces Pricing of $500 Million Senior Notes Offering",
                      "Acme to Host Investor Day and Launch New Strategy", "Acme Raises Full-Year Guidance",
                      "Acme Awarded Best Place to Work"):
@@ -142,14 +149,21 @@ class Saving(MongoTestCase):
         self.assertEqual(p["p"], 90.0)
         self.assertIn('contract award: "Acme Federal Wins $40M ServiceNow Contract"', project.describe(p))
 
-    def test_filing_saved_before_the_release_reader_is_not_counted_twice(self):
-        old = self.filing(items=("1.01",))
-        self.run_store([old])  # as on 1 Dec: material_agreement, no headline
-        new = self.filing(items=("1.01",), headline="Acme Signs Deal", release_kind="contract_award")
-        self.assertEqual(self.run_store([new]), {"new": 0, "updated": 0, "unchanged": 1})
-        [row] = list(self.c1["demand_signals"].find())
-        self.assertEqual((row["signal_type"], row["metrics"]["headlines"]), ("material_agreement", ["Acme Signs Deal"]))
+    def test_filing_saved_before_is_read_again(self):
+        self.run_store([self.filing(items=("1.01",))])  # as on 1 Dec: material_agreement, no headline
+        new = self.filing(items=("1.01",), headline="Acme Wins Navy Contract", release_kind="contract_award")
+        self.assertEqual(self.run_store([new]), {"new": 1, "updated": 0, "unchanged": 0})
+        [row] = list(self.c1["demand_signals"].find())  # the old reading is gone: one filing, one signal
+        self.assertEqual((row["signal_type"], row["metrics"]["headlines"]), ("contract_award", ["Acme Wins Navy Contract"]))
 
+    def test_credit_facility_or_buyback_taken_back(self):
+        self.run_store([self.filing(items=("1.01", "2.03", "9.01"))])
+        self.assertEqual(list(self.c1["demand_signals"].find()), [])  # a loan agreement: never saved
+        self.run_store([self.filing(items=("1.01",), acc="0000000001-26-000002")])
+        buyback = self.filing(items=("1.01",), acc="0000000001-26-000002",
+                              headline="Acme Announces Repurchase of 8 Million Shares")
+        self.run_store([buyback])
+        self.assertEqual(list(self.c1["demand_signals"].find()), [])
 
 if __name__ == "__main__":
     unittest.main()

@@ -33,7 +33,8 @@ NOT_NEWS = re.compile(
     r"\b(?:financial results|(?:first|second|third|fourth|1st|2nd|3rd|4th)[- ]quarter|q[1-4]\b|fiscal (?:year|20\d\d)"
     r"|earnings|results of operations|dividend|share repurchase|buyback|stock split|(?:senior )?notes? offering"
     r"|offering of|pricing of|priced|public offering|conference call|webcast|annual (?:general )?meeting"
-    r"|shareholder meeting|investor day|guidance|outlook)\b", re.I)
+    r"|shareholder meeting|investor day|guidance|outlook|repurchas\w*|credit (?:facility|agreement)|revolving"
+    r"|term loan|loan agreement|indenture|refinanc\w*|debt)\b", re.I)
 
 KINDS = [(kind, re.compile(p, re.I)) for kind, p in (
     ("funding", r"\b(?:raises?|raised|closes?|secures?|secured)\b[^.]{0,60}\b(?:funding|financing round|series [a-f]"
@@ -97,7 +98,15 @@ def headline_and_lead(raw: str) -> tuple[str | None, str]:
             break
         if BOILERPLATE.search(ln) or len(ln.split()) < 4 or len(ln) < 20:
             continue
-        head, at = ln[:HEADLINE_MAX], i
+        head, at = ln, i
+        # a headline broken over two lines ("... Repurchase of 8 Million Shares Directly from" / "Its Founder")
+        while at + 1 < len(lines) and len(head) < HEADLINE_MAX:
+            nxt = lines[at + 1]
+            last = head.split()[-1]
+            if DATELINE.search(nxt) or BOILERPLATE.search(nxt) or not (last.islower() or nxt[:1].islower()):
+                break
+            head, at = f"{head} {nxt}", at + 1
+        head = head[:HEADLINE_MAX]
         break
     lead = " ".join(lines[at + 1:at + 30])[:LEAD_CHARS] if head else " ".join(lines[:30])[:LEAD_CHARS]
     # the lead starts after the dateline ("NEW YORK, Dec. 1, 2026 -- (BUSINESS WIRE) --")

@@ -335,5 +335,9 @@ area, else company-wide. The release's kind replaces the vaguer 1.01 / 2.01 kind
 (`metrics.headlines`) and shown in `why` and on the opportunity ('news: contract award: "..." (SEC 8-K, date)'). A
 filing saved before 2 Dec under its item only gets the headline added, never a second row.
 
+Not news (checked on real filings, 2 Dec): a 1.01 agreement filed with 2.03 is a loan or credit facility, and a 1.01
+whose release is about nothing for sales (buyback, credit facility, refinancing) gives no signal. A filing saved
+earlier under another reading is taken out of that row on the next run (a row left with no filing goes).
+
 Same flag as EDGAR (EDGAR_STORE_ENABLED). Read-only check: `python -m app.demand.edgar --days 5` prints each
 filing's kinds and `release: <headline>`. Tests: `tests/test_edgar_release.py`.
