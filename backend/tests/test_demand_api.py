@@ -96,7 +96,7 @@ class DemandApi(MongoTestCase):
         out = self.listing()
         self.assertEqual([i["company"] for i in out["items"]], ["Acme"])
         self.assertEqual((out["total"], out["items"][0]["score"], out["items"][0]["status"]), (1, 36.2, "prioritized"))
-        self.assertEqual(out["items"][0]["score_max_now"], 50.0)
+        self.assertEqual(out["items"][0]["score_max_now"], 70.0)  # P = 0; R counts since demand-3
         self.assertEqual((out["items"][0]["signal_kind"], out["items"][0]["signal_note"]), ("acceleration", None))
         self.assertIsNone(self.trigger("smallco"))  # steady hiring (V under 2) makes no trigger
 

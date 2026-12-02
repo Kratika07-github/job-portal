@@ -15,7 +15,7 @@ from __future__ import annotations
 
 from datetime import date, datetime, timedelta, timezone
 
-from app.demand import ledger, projects, score, settings
+from app.demand import ledger, projects, relationship, score, settings
 from app.intel.rules import RULES_VERSION
 
 CHUNK = 1000
@@ -299,8 +299,9 @@ def _windows(today: date) -> tuple[date, date]:
 
 
 def compute_signals(db, today: date, write: bool = True) -> list[dict]:
-    """Trigger C for every company x role family with MIN_RECENT+ new openings in the last 14 days; writes the fired
-    ones to demand_signals (one row per key and day, replaced on a re-run). write=False: compute only (dry run)."""
+    """Trigger C for every company x role family with MIN_RECENT+ new openings in the last 14 days, and Trigger E
+    (relationship.py) for companies with past demand and a new opening; writes the fired ones to demand_signals (one
+    row per type, key and day, replaced on a re-run). write=False: compute only (dry run)."""
     mdb = _mdb()
     recent_lo, base_lo = _windows(today)
     sums: dict[tuple, list[int]] = {}
@@ -313,25 +314,33 @@ def compute_signals(db, today: date, write: bool = True) -> list[dict]:
                 acc[i] += r.get(f) or 0
         else:
             acc[1] += r.get("new_openings") or 0
-    candidates = [(k, v) for k, v in sums.items() if v[0] >= settings.MIN_RECENT]
+    # Trigger C: MIN_RECENT+ new openings; Trigger E: any new opening of a company with past demand (relationship.py)
+    past = relationship.past_demand_companies(today)
+    recur_keys = {k for k, v in sums.items() if v[0] >= settings.RECURRENCE_MIN_RECENT and k[0] in past}
+    candidates = sorted((k, v) for k, v in sums.items() if v[0] >= settings.MIN_RECENT or k in recur_keys)
     starts = {c["_id"]: day_of(c["history_start"]) for c in mdb["demand_companies"].find(
         {"_id": {"$in": sorted({k[0] for k, _ in candidates})}}, {"history_start": 1})}
+    rels = relationship.load({k[0] for k, _ in candidates}, today)
     # days that were really recorded in the baseline window (the fetch can stop for days, e.g. 28-30 Nov 2026)
     run_days = sorted(day_of(r["day"]) for r in mdb["demand_runs"].find(
         {"day": {"$gte": D(base_lo), "$lt": D(recent_lo)}}, {"day": 1}))
     signals = mdb["demand_signals"]
     if write:
-        signals.delete_many({"signal_type": "hiring_velocity", "observed_on": D(today)})
+        signals.delete_many({"signal_type": {"$in": list(settings.SIGNAL_TYPES)}, "observed_on": D(today)})
     out, new_docs = [], []
-    for (key, family), (r, b, *by_column) in sorted(candidates):
+    for (key, family), (r, b, *by_column) in candidates:
         if score.excluded_from_triggers(key, family):  # aggregators, tech_other: kept in the ledger, no trigger
             continue
         start = starts.get(key)
         history = (today - start).days + 1 if start else 0
         baseline_days = sum(1 for d in run_days if start is None or d >= start)
         ev = score.evaluate(r, b, history, baseline_days)
-        if not ev["fires"]:
+        rel_rec = rels.get(key) or {"items": [], "said_no_on": None, "owner": None}
+        recur = relationship.recurrence(rel_rec["items"], family, today) if (key, family) in recur_keys else []
+        types = [t for t, fired in (("hiring_velocity", ev["fires"]), ("demand_recurrence", bool(recur))) if fired]
+        if not types:
             continue
+        rel = relationship.score(rel_rec["items"], today, rel_rec["said_no_on"])
         ledger_rows = [_doc(x, "opening_ledger") for x in mdb["opening_ledger"].find(
             {"company_key": key, "role_family": family, "first_seen_on": {"$gte": D(recent_lo)}},
             {"cluster_key": 1, "first_seen_on": 1, "sources": 1, "job_ids": 1}).sort("first_seen_on", -1)]
@@ -341,14 +350,17 @@ def compute_signals(db, today: date, write: bool = True) -> list[dict]:
         classes = dict(zip(ledger.CLASSES, by_column))  # {"Eligible": n, "Likely": n, ...}
         metrics = {"recent": r, "baseline": b, "velocity": ev["velocity"], "low_history": ev["low_history"],
                    "history_days": history, "baseline_days": baseline_days, "classes": classes, "newest_on": newest.isoformat(),
-                   "sources": sorted(sources)}
+                   "sources": sorted(sources), "relationship": rel, "account_owner": rel_rec["owner"],
+                   "recurrence": [{"kind": it["kind"], "on": it["on"].isoformat(), "role_family": it.get("role_family")}
+                                  for it in recur[:5]]}
         evidence = {"cluster_keys": [row["cluster_key"] for row in ledger_rows][:50],
                     "job_ids": sorted({j for row in ledger_rows for j in (row.get("job_ids") or [])})[:50]}
-        new_docs.append({"signal_type": "hiring_velocity", "company_key": key, "role_family": family,
-                         "observed_on": D(today), "metrics": metrics, "evidence": evidence, "credibility": cred,
-                         "freshness": fresh, "created_at": utcnow()})
+        for t in types:
+            new_docs.append({"signal_type": t, "company_key": key, "role_family": family,
+                             "observed_on": D(today), "metrics": metrics, "evidence": evidence, "credibility": cred,
+                             "freshness": fresh, "created_at": utcnow()})
         out.append({"company_key": key, "role_family": family, "metrics": metrics, "credibility": cred,
-                    "freshness": fresh})
+                    "freshness": fresh, "signal_types": types})
     if write and new_docs:
         first = _next_ids("demand_signals", len(new_docs))
         signals.insert_many([{"_id": first + i, "id": first + i, **d} for i, d in enumerate(new_docs)])
@@ -379,11 +391,17 @@ def _scored(s: dict, comp) -> dict:
     h = score.h_score(m["velocity"], m["recent"], m["low_history"])
     f = score.f_score(m["recent"], m["classes"])
     c = score.c_score(s["credibility"], s["freshness"])
+    rel = m.get("relationship") or {}
+    r = float(rel.get("r") or 0.0)
+    types = s.get("signal_types") or ["hiring_velocity"]
+    recurring = "demand_recurrence" in types
     return {"company": name, "target_id": comp.get("target_id") if comp is not None else None, "demand_kind": kind,
-            "signal_types": ["hiring_velocity"], "signal_active": True, "h": h, "f": f, "c": c, "p": 0.0, "r": 0.0,
-            "score": score.total(h, f, c), "f_provisional": True, "metrics": m,
-            "why": score.why(family, m["recent"], m["baseline"], m, m["classes"], kind),
-            "next_action": score.next_action(name, family, kind), "skills": projects.for_family(family),
+            "signal_types": types, "signal_active": True, "h": h, "f": f, "c": c, "p": 0.0, "r": r,
+            "score": score.total(h, f, c, r=r), "f_provisional": True, "metrics": m,
+            "why": score.why(family, m["recent"], m["baseline"], m, m["classes"], kind,
+                             recurrence=m.get("recurrence") if recurring else None, relationship=rel),
+            "next_action": score.next_action(name, family, kind, recurring=recurring),
+            "skills": projects.for_family(family),
             "excluded_reason": score.excluded_reason(m["recent"], m["classes"].get("Restricted", 0)),
             "version": settings.VERSION}
 
@@ -406,19 +424,28 @@ def update_triggers(db, today: date, signals: list[dict], now: datetime) -> dict
             trig = {"_id": tid, "id": tid, "company_key": key, "role_family": family, "status": "detected",
                     "first_detected_at": now, "status_changed_at": None, "status_changed_by": None}
             col.insert_one({**trig, **values, "last_scored_at": now})
-            _history(tid, None, "detected", None, now, "auto: hiring velocity signal")
+            _history(tid, None, "detected", None, now,
+                     "auto: hiring velocity signal" if "hiring_velocity" in values["signal_types"]
+                     else "auto: past client hiring again (Trigger E)")
             counts["triggers_new"] += 1
         else:
             counts["triggers_updated"] += 1
         change = {**values, "last_scored_at": now}
         if values["excluded_reason"]:
             counts["excluded"] += 1
-        if trig["status"] == "detected" and not values["excluded_reason"] and values["score"] >= settings.PRIORITIZED_SCORE:
+        recurring = "demand_recurrence" in values["signal_types"]
+        if recurring and "demand_recurrence" not in (trig.get("signal_types") or []):
+            _recurrence_bell(trig, values)  # new for this trigger: past client hiring again
+            counts["recurrence"] = counts.get("recurrence", 0) + 1
+        due = values["score"] >= settings.PRIORITIZED_SCORE or recurring  # Trigger E: tell the owner early
+        if trig["status"] == "detected" and not values["excluded_reason"] and due:
             # only while still "detected": a person may have moved it since it was read above
             res = col.update_one({"_id": trig["_id"], "status": "detected"},
                                  {"$set": {**change, "status": "prioritized", "status_changed_at": now}})
             if res.modified_count == 1:
-                _history(trig["_id"], "detected", "prioritized", None, now, f"auto: score {values['score']}")
+                _history(trig["_id"], "detected", "prioritized", None, now,
+                         "auto: past client hiring again (Trigger E)" if recurring and values["score"] < settings.PRIORITIZED_SCORE
+                         else f"auto: score {values['score']}")
                 _prioritized_event(db, {**trig, **values}, today)
                 counts["prioritized"] += 1
                 continue
@@ -435,6 +462,18 @@ def update_triggers(db, today: date, signals: list[dict], now: datetime) -> dict
     return counts
 
 
+def _recurrence_bell(trig: dict, values: dict) -> None:
+    from app import notify
+
+    name = projects.label(trig["role_family"])
+    past = (values["metrics"].get("recurrence") or [{}])[0]
+    had = f"{relationship.LABELS.get(past['kind'], past['kind'])} on {past['on']}" if past.get("kind") else "past demand"
+    notify.notify("opportunity.recurrence", f"Past client hiring again: {values['company']}",
+                  f"New {name} openings. Earlier with us: {had}. Ask the account owner to request current requirements.",
+                  link=f"/opportunities?company={values['company']}", key=f"recurrence:{trig['_id']}",
+                  dedupe_hours=settings.RECENT_DAYS * 24)
+
+
 def _prioritized_event(db, trig: dict, today: date) -> None:
     from app.mongo import radar
 
@@ -444,7 +483,7 @@ def _prioritized_event(db, trig: dict, today: date) -> None:
         "payload": {"trigger_id": trig["_id"], "company_key": trig["company_key"], "role_family": trig["role_family"],
                     "score": trig["score"], "h": trig["h"], "f": trig["f"], "c": trig["c"],
                     "demand_kind": trig["demand_kind"], "target_id": trig["target_id"], "why": trig["why"],
-                    "f_provisional": True},
+                    "r": trig.get("r"), "signal_types": trig.get("signal_types"), "f_provisional": True},
         "run_id": None, "idempotency_key": f"agent4:opportunity.prioritized:{trig['_id']}:{today.isoformat()}",
         "producer_version": settings.VERSION}])
 
@@ -454,7 +493,7 @@ def score_day(db=None, today: date | None = None, log=print) -> dict:
     today = today or _today()
     signals = compute_signals(db, today)
     counts = {"signals": len(signals), **update_triggers(db, today, signals, utcnow())}
-    log(f"[demand] {today}: {counts['signals']} velocity signals, {counts['triggers_new']} new triggers, "
+    log(f"[demand] {today}: {counts['signals']} signals (velocity / past client), {counts['triggers_new']} new triggers, "
         f"{counts['prioritized']} prioritized, {counts['excluded']} excluded")
     return counts
 

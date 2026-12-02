@@ -21,7 +21,7 @@ import SalesSteps, { SALES_LABELS, SALES_STAGES } from "../components/SalesSteps
 import { RequirementStatusBadge } from "./Requirements";
 import { Card, Chip, ErrorBox, Loading, PageHeader, SourceBadge } from "../components/ui";
 import { formatDate, formatDateTime } from "../lib/format";
-import { FAMILY_LABELS, familyLabel } from "../lib/labels";
+import { FAMILY_LABELS, familyLabel, RELATIONSHIP_LABELS } from "../lib/labels";
 
 // Agent 4 (Project Trigger Detective): companies whose hiring in one of our skill areas is high or speeding up.
 
@@ -94,11 +94,11 @@ function MiniStat({ label, value, hint }: { label: string; value: string | numbe
   );
 }
 
-/** Score out of what is possible today (50: project and relationship signals are not built yet). */
+/** Score out of what is possible today (70: project signals (news) are not on yet). */
 function ScoreCell({ o }: { o: Opportunity }) {
-  const max = o.score_max_now || 50;
+  const max = o.score_max_now || 70;
   const pct = Math.max(0, Math.min(100, ((o.score ?? 0) / max) * 100));
-  const parts = `Hiring ${fmt(o.h)} · Offshore fit ${fmt(o.f)}${o.f_provisional ? " (provisional)" : ""} · Source ${fmt(o.c)}`;
+  const parts = `Hiring ${fmt(o.h)} · Relationship ${fmt(o.r)} · Offshore fit ${fmt(o.f)}${o.f_provisional ? " (provisional)" : ""} · Source ${fmt(o.c)}`;
   return (
     <div className="flex flex-col gap-1 min-w-[90px]" title={parts}>
       <span className="tabular-nums font-semibold">
@@ -127,6 +127,7 @@ export default function Opportunities({ user }: { user: User }) {
   const minScore = Number(params.get("min") ?? "0") || 0;
   const includeExcluded = params.get("excluded") === "1";
   const salesStage = params.get("sales") ?? "";
+  const relationship = params.get("rel") ?? "";
   const page = Math.max(1, Number(params.get("page") ?? "1") || 1);
   const [companyInput, setCompanyInput] = useState(company);
   const [open, setOpen] = useState<number | null>(null);
@@ -153,9 +154,19 @@ export default function Opportunities({ user }: { user: User }) {
   const sales = useQuery({ queryKey: ["outcome-summary"], queryFn: fetchOutcomeSummary });
   const sd = sales.data;
   const list = useQuery({
-    queryKey: ["opportunities", { status, roleFamily, company, minScore, includeExcluded, salesStage, page }],
+    queryKey: ["opportunities", { status, roleFamily, company, minScore, includeExcluded, salesStage, relationship, page }],
     queryFn: () =>
-      fetchOpportunities({ status, roleFamily, company, minScore, includeExcluded, salesStage, page, pageSize: PAGE_SIZE }),
+      fetchOpportunities({
+        status,
+        roleFamily,
+        company,
+        minScore,
+        includeExcluded,
+        salesStage,
+        relationship,
+        page,
+        pageSize: PAGE_SIZE,
+      }),
     placeholderData: keepPreviousData,
   });
   const s = stats.data;
@@ -300,6 +311,19 @@ export default function Opportunities({ user }: { user: User }) {
             <option value="lost">Lost</option>
           </select>
         </div>
+        <div className="flex-[1_1_150px] flex flex-col gap-1.5">
+          <label htmlFor="orel" className="text-[13px] font-medium text-body">Relationship</label>
+          <select
+            id="orel"
+            value={relationship}
+            onChange={(e) => update({ rel: e.target.value })}
+            className="min-h-11 box-border px-3 border border-[#D0D5DD] rounded-lg text-sm bg-white"
+          >
+            <option value="">Any</option>
+            <option value="any">We know them</option>
+            <option value="past_client">Past clients hiring again</option>
+          </select>
+        </div>
         <label className="min-h-11 flex items-center gap-2 text-sm font-medium text-body cursor-pointer">
           <input
             type="checkbox"
@@ -351,6 +375,10 @@ export default function Opportunities({ user }: { user: User }) {
                           {o.company ?? o.company_key} {open === o.id ? "▴" : "▾"}
                         </button>
                         <div className="flex flex-wrap gap-1 mt-1">
+                          {o.past_client ? <Chip tone="brand">Past client</Chip> : null}
+                          {!o.past_client && o.relationship?.level && o.relationship.level !== "contact" ? (
+                            <Chip>{RELATIONSHIP_LABELS[o.relationship.level]}</Chip>
+                          ) : null}
                           {o.demand_kind === "client_demand" ? <Chip>Staffing · client demand</Chip> : null}
                           {o.target_id ? <Chip tone="brand">Target list</Chip> : null}
                           {o.excluded_reason ? <Chip>Excluded</Chip> : null}
@@ -513,8 +541,22 @@ function OpportunityPanel({ id, user }: { id: number; user: User }) {
         <dl className="m-0 grid grid-cols-[auto_1fr] gap-x-3 gap-y-1.5 text-sm">
           <dt className="text-muted">Score</dt>
           <dd className="m-0">
-            {fmt(d.score)} / {d.score_max_now} (hiring {fmt(d.h)}, offshore fit {fmt(d.f)}
+            {fmt(d.score)} / {d.score_max_now} (hiring {fmt(d.h)}, relationship {fmt(d.r)}, offshore fit {fmt(d.f)}
             {d.f_provisional ? " provisional" : ""}, source {fmt(d.c)})
+          </dd>
+          <dt className="text-muted">Relationship</dt>
+          <dd className="m-0">
+            {d.relationship?.level ? (
+              <>
+                {RELATIONSHIP_LABELS[d.relationship.level]}
+                {d.relationship.basis_on ? ` (${formatDate(d.relationship.basis_on)})` : ""}
+                {d.relationship.said_no_on ? (
+                  <span className="text-[#B42318]"> · said no to offshore on {formatDate(d.relationship.said_no_on)}</span>
+                ) : null}
+              </>
+            ) : (
+              <span className="text-muted">none in our records yet</span>
+            )}
           </dd>
           <dt className="text-muted">Company type</dt>
           <dd className="m-0">{d.company_type ?? "—"}</dd>

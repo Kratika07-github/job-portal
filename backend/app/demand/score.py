@@ -2,7 +2,8 @@
 Agent 4 velocity (Trigger C) and the trigger score: pure functions, no database (store.py applies them).
 
     V = (R/14 + k) / (B/56 + k)                      R = new openings in 14 days, B = in the 56 days before, k = 0.05
-    T = 0.30P + 0.25H + 0.20R + 0.15F + 0.10C        v1: P = 0, R = 0 (max 50); F provisional
+    T = 0.30P + 0.25H + 0.20R + 0.15F + 0.10C        P = 0 (max 70); R from our own records (relationship.py,
+                                                      2 Dec); F provisional
 """
 
 from __future__ import annotations
@@ -88,10 +89,17 @@ def excluded_reason(recent: int, restricted: int) -> str | None:
     return None
 
 
-def why(family: str, recent: int, baseline: int, metrics: dict, classes: dict, demand_kind: str) -> str:
-    """One plain line for the card."""
+def why(family: str, recent: int, baseline: int, metrics: dict, classes: dict, demand_kind: str,
+        recurrence: list | None = None, relationship: dict | None = None) -> str:
+    """One plain line for the card. recurrence: Trigger E's past demand items (newest first)."""
+    from app.demand import relationship as rel_mod
+
     name = projects.label(family)
-    if metrics.get("low_history"):  # Kratika, 27 Nov: say plainly that this is volume, not acceleration
+    if recurrence:
+        past = recurrence[0]
+        head = (f"Past client: {rel_mod.LABELS.get(past['kind'], past['kind'])} on {past['on']}; now {recent} new "
+                f"{name} opening{'s' if recent != 1 else ''} in {settings.RECENT_DAYS} days")
+    elif metrics.get("low_history"):  # Kratika, 27 Nov: say plainly that this is volume, not acceleration
         head = (f"{recent} new {name} openings in {settings.RECENT_DAYS} days. Hiring volume, not acceleration: "
                 f"the first ~4 weeks have no history to compare with")
     else:
@@ -100,11 +108,16 @@ def why(family: str, recent: int, baseline: int, metrics: dict, classes: dict, d
     parts = [f"{classes.get(c, 0)} {c}" for c in settings.F_POINTS if classes.get(c)]
     tail = f"; {', '.join(parts)}" if parts else ""
     note = "; staffing firm: demand of its clients" if demand_kind == "client_demand" else ""
-    return head + tail + note
+    line = rel_mod.describe(relationship or {}) if not recurrence else None
+    if recurrence and (relationship or {}).get("said_no_on"):
+        line = f"but they said no to offshore on {relationship['said_no_on']}"
+    return head + tail + note + (f"; {line[0].lower() + line[1:]}" if line else "")
 
 
-def next_action(company: str, family: str, demand_kind: str) -> str:
+def next_action(company: str, family: str, demand_kind: str, recurring: bool = False) -> str:
     name = projects.label(family)
+    if recurring:  # Trigger E (plan 4.1): the account owner asks the known buyer first
+        return f"Account owner: ask your contact at {company} for current {name} requirements"
     if demand_kind == "client_demand":
         return f"Ask {company} which client needs {name} capacity and whether offshore delivery is accepted"
     return f"Qualify whether {company} is open to offshore subcontract capacity for {name}"

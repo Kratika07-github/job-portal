@@ -1,4 +1,4 @@
-import type { BuyerAnswer, EngagementModel, RequirementChannel, RequirementStatus } from "../api";
+import type { BuyerAnswer, EngagementModel, RelationshipLevel, RequirementChannel, RequirementStatus } from "../api";
 
 // Labels shared by the Opportunities and Requirements pages.
 
@@ -70,4 +70,16 @@ export const REQUIREMENT_CHANNEL_LABELS: Record<RequirementChannel, string> = {
   meeting: "Meeting",
   referral: "Referral",
   other: "Other",
+};
+
+/** What we already have with a company (R in the opportunity score). */
+export const RELATIONSHIP_LABELS: Record<RelationshipLevel, string> = {
+  contact: "Contact in our sheet",
+  contacted: "We contacted them",
+  reply: "They replied",
+  meeting: "Meeting held",
+  submitted: "Profiles submitted",
+  requirement: "Buyer-confirmed requirement",
+  interview: "Interview",
+  placed: "Placement",
 };

@@ -213,3 +213,32 @@ need and accepted. Only a person enters one; no agent ever makes one.
 
 Page: **Requirements** (sidebar, `frontend/src/pages/Requirements.tsx`), plus "Buyer requirements" on each opportunity
 and "Buyer-confirmed openings" on the admin dashboard. Tests: `tests/test_requirements.py`.
+
+## R (relationship) and Trigger E: past client hiring again (`relationship.py`, 2 Dec, `demand-3`)
+
+R in the score now counts, from **our own records only**; the score's maximum is 70 (P is still 0).
+
+| What we have with the company | R |
+| --- | --- |
+| a contact in the contact sheet (`vendor_contacts`) | 15 |
+| sales step contacted / reply / meeting | 20 / 40 / 55 |
+| sales step submitted / interview / placed | 70 / 85 / 100 |
+| a buyer-confirmed requirement | 75 |
+
+The strongest item counts: in full for 180 days, x0.75 up to a year, x0.5 after (a contact does not age). If the
+company said no to offshore (latest closed sales step lost for `no_offshore`, or the Agent 3 eligibility memory "no"),
+R is at most 15; contacting them again or a placement after that lifts it.
+
+**Trigger E** (plan 4.1, "existing partner demand recurrence"): a company with past demand in the last 365 days (a
+confirmed requirement, or a submitted / interview / placed step) in a skill area (an item without one counts for every
+area) gets a trigger for that area as soon as it has **one** new opening in 14 days; no acceleration needed. It is
+prioritized whatever its score, the admins get a bell (kind `opportunity.recurrence`, once per 14 days per trigger),
+`why` starts with "Past client: ...", and the next step is "Account owner: ask your contact at ... for current ...
+requirements". `demand_signals` rows: `signal_type` = `demand_recurrence`; the trigger's `signal_types` lists both
+kinds when velocity fired too. `metrics.relationship`, `metrics.account_owner` (who logged the newest step or
+requirement) and `metrics.recurrence` are stored on the trigger.
+
+`GET /v1/opportunities?relationship=any` (R > 0) or `=past_client` (Trigger E); every item carries `r`,
+`relationship`, `past_client`, `recurrence`. R is recomputed by the daily scoring, so a new sales step or requirement
+shows in the score the next day. Settings: `R_*`, `RECURRENCE_*`, `SCORE_MAX_NOW` in `settings.py`.
+Tests: `tests/test_demand_relationship.py`.

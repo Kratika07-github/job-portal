@@ -27,6 +27,7 @@ KINDS = {
     "user.password_reset": "Password changes",
     "offshore.eligible": "New Eligible jobs (Agent 3)",
     "opportunity": "New prioritized opportunities (Agent 4)",
+    "opportunity.recurrence": "Past clients hiring again (Agent 4, Trigger E)",
     "target.hiring": "Target companies hiring again",
     "source": "Source problems",
     "archive": "S3 archive",

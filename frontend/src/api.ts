@@ -479,7 +479,7 @@ export type OpportunityStatus =
   | "rejected"
   | "nurture";
 
-/** One company x skill area in the queue (GET /v1/opportunities). Score is out of 50 for now (P = R = 0). */
+/** One company x skill area in the queue (GET /v1/opportunities). Score is out of 70 for now (P = 0). */
 export type Opportunity = {
   id: number;
   company: string | null;
@@ -510,7 +510,22 @@ export type Opportunity = {
   status_changed_at: string | null;
   outcome_stage: SalesStage | null; // furthest sales step of the current track (sales outcomes)
   outcome_at: string | null;
+  // relationship (R, from our own records) and Trigger E "past client hiring again"
+  signal_types: ("hiring_velocity" | "demand_recurrence")[];
+  past_client: boolean;
+  relationship: { r: number; level: RelationshipLevel | null; basis_on: string | null; said_no_on: string | null } | null;
+  account_owner: number | null; // user who logged the newest sales step / requirement
+  recurrence: { kind: RelationshipLevel; on: string; role_family: string | null }[];
 };
+export type RelationshipLevel =
+  | "contact"
+  | "contacted"
+  | "reply"
+  | "meeting"
+  | "submitted"
+  | "requirement"
+  | "interview"
+  | "placed";
 
 export type OpportunityList = { items: Opportunity[]; total: number; page: number; page_size: number; pages: number };
 
@@ -577,6 +592,7 @@ export type OpportunityFilters = {
   minScore?: number;
   includeExcluded?: boolean;
   salesStage?: string; // "" | none | in_progress | placed | lost
+  relationship?: string; // "" | any | past_client
   page: number;
   pageSize: number;
 };
@@ -589,6 +605,7 @@ export function fetchOpportunities(f: OpportunityFilters): Promise<OpportunityLi
   if (f.minScore) p.set("min_score", String(f.minScore));
   if (f.includeExcluded) p.set("include_excluded", "true");
   if (f.salesStage) p.set("sales_stage", f.salesStage);
+  if (f.relationship) p.set("relationship", f.relationship);
   p.set("page", String(f.page));
   p.set("page_size", String(f.pageSize));
   return request<OpportunityList>(`/v1/opportunities?${p.toString()}`);

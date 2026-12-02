@@ -3,7 +3,8 @@ Agent 4 API (Project Trigger Detective). Every route needs sign-in (router depen
 tables; only POST .../status writes (the trigger's status and one demand_trigger_history row).
 
     GET  /v1/opportunities                    ranked queue (filters: status, role_family, company, min_score,
-                                              include_excluded; paged, at most 100 a page)
+                                              include_excluded, sales_stage, relationship = any | past_client;
+                                              paged, at most 100 a page)
     GET  /v1/opportunities/{id}               one trigger: metrics, skills, signals (30 days), status history
     GET  /v1/opportunities/{id}/evidence      the openings behind it (job link while the job still exists, else the
                                               original posting url stored in the ledger)
@@ -73,7 +74,7 @@ def _summary(t: dict) -> dict:
     return {
         "id": t["_id"], "company": t.get("company"), "company_key": t.get("company_key"),
         "role_family": t.get("role_family"), "target_id": t.get("target_id"), "demand_kind": t.get("demand_kind"),
-        "status": t.get("status"), "score": t.get("score"), "score_max_now": 50.0, "h": t.get("h"), "f": t.get("f"),
+        "status": t.get("status"), "score": t.get("score"), "score_max_now": settings.SCORE_MAX_NOW, "h": t.get("h"), "f": t.get("f"),
         "c": t.get("c"), "p": t.get("p"), "r": t.get("r"), "f_provisional": t.get("f_provisional"),
         "signal_active": t.get("signal_active"), "low_history": bool(metrics.get("low_history")),
         # for the page (Kratika, 27 Nov): the first ~4 weeks show hiring volume, not acceleration
@@ -81,6 +82,11 @@ def _summary(t: dict) -> dict:
         "signal_note": ("Hiring volume, not acceleration: the first ~4 weeks have no history to compare with"
                         if metrics.get("low_history") else None),
         "recent_openings": metrics.get("recent"), "velocity": metrics.get("velocity"),
+        # relationship (R) and Trigger E (app/demand/relationship.py, 2 Dec)
+        "signal_types": t.get("signal_types") or ["hiring_velocity"],
+        "past_client": "demand_recurrence" in (t.get("signal_types") or []),
+        "relationship": metrics.get("relationship"), "account_owner": metrics.get("account_owner"),
+        "recurrence": metrics.get("recurrence") or [],
         "excluded_reason": t.get("excluded_reason"), "why": t.get("why"), "next_action": t.get("next_action"),
         "first_detected_at": _iso(t.get("first_detected_at")), "last_scored_at": _iso(t.get("last_scored_at")),
         "status_changed_at": _iso(t.get("status_changed_at")),
@@ -108,8 +114,13 @@ def list_opportunities(
         default=None, description="none = not contacted yet; in_progress = contacted, not placed or lost"),
     page: int = Query(default=1, ge=1),
     page_size: int = Query(default=25, ge=1, le=100),
+    relationship: Literal["any", "past_client"] | None = None,  # any = R > 0; past_client = Trigger E
 ) -> dict:
     flt: dict = {"status": status} if status else {"status": {"$in": list(settings.OPEN_STATUSES)}}
+    if relationship == "any":
+        flt["r"] = {"$gt": 0}
+    elif relationship == "past_client":
+        flt["signal_types"] = "demand_recurrence"
     if role_family:
         flt["role_family"] = role_family
     if company:

@@ -3,7 +3,7 @@ Agent 4 (Project Trigger Detective) numbers, in one place so they can be tuned w
 Design: "Agent 4 (Project Trigger Detective): v1 design" (27 Nov 2026), with Kratika's decisions of the same day.
 """
 
-VERSION = "demand-2"  # demand-2 (1 Dec): F points for Agent 3 3.2 labels (Likely, Location limited)  # stored on what Agent 4 writes; change it when the logic changes
+VERSION = "demand-3"  # demand-3 (2 Dec): R (relationship) and Trigger E; demand-2 (1 Dec): F points for Agent 3 3.2 labels  # stored on what Agent 4 writes; change it when the logic changes
 
 # Retention (Kratika, 27 Nov): velocity needs 70 days (14 recent + 56 baseline), so the ledger keeps 90.
 LEDGER_KEEP_DAYS = 90  # an opening not seen for this long is deleted from opening_ledger
@@ -45,9 +45,22 @@ CREDIBILITY_BOARD = 60.0  # a job board or aggregator
 BOARD_SOURCES = {"remoteok", "himalayas", "jobicy", "weworkremotely", "workingnomads", "hnhiring", "workable"}
 FRESHNESS = ((2, 100.0), (7, 80.0), (14, 60.0))  # newest opening at most N days old -> points; older: 30
 FRESHNESS_OLD = 30.0
-PRIORITIZED_SCORE = 30.0  # v1 maximum is 50 (P = R = 0); tuned after the first review (PR 4)
+PRIORITIZED_SCORE = 30.0  # maximum is 70 since demand-3 (P = 0; R from our own records); tuned after the first review
+SCORE_MAX_NOW = 70.0  # 100 minus the P weight (project evidence: news signals are off)
 EXCLUDE_RESTRICTED_SHARE = 0.9  # 90%+ of the recent openings Restricted (written restriction only, not Location
 # limited) -> excluded (kept, hidden by default)
+
+# ---- R: relationship strength from our own records (relationship.py, 2 Dec) ------------------------------------
+R_RECENT_DAYS = 180  # a step / requirement this recent counts in full
+R_OLD_DAYS = 365  # up to a year: R_AGED_FACTOR, older: R_OLD_FACTOR
+R_AGED_FACTOR = 0.75
+R_OLD_FACTOR = 0.5
+R_NO_OFFSHORE_CAP = 15.0  # the company said no to offshore (lost: no_offshore, or eligibility memory "no")
+
+# ---- Trigger E: existing partner demand recurrence (relationship.py) --------------------------------------------
+RECURRENCE_DAYS = 365  # past demand (confirmed requirement, submitted / interview / placed) this recent counts
+RECURRENCE_MIN_RECENT = 1  # new openings in the skill area in the last RECENT_DAYS: one is enough
+SIGNAL_TYPES = ("hiring_velocity", "demand_recurrence")
 
 # lifecycle: Agent 4 itself only creates (detected) and prioritizes; every later step is a person's (PR 3 API)
 STATUSES = ("detected", "corroborated", "prioritized", "buyer_qualification", "confirmed", "rejected", "nurture")
