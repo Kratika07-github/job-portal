@@ -508,7 +508,7 @@ function OpportunityPanel({ id, user }: { id: number; user: User }) {
 
         <SalesSteps id={d.id} jobs={stepJobs} />
 
-        <RequirementsBox id={d.id} roleFamily={d.role_family} jobs={stepJobs} />
+        <RequirementsBox id={d.id} roleFamily={d.role_family} jobs={stepJobs} user={user} />
 
         <dl className="m-0 grid grid-cols-[auto_1fr] gap-x-3 gap-y-1.5 text-sm">
           <dt className="text-muted">Score</dt>
@@ -579,7 +579,17 @@ function OpportunityPanel({ id, user }: { id: number; user: User }) {
 }
 
 /** Requirements a buyer gave for this opportunity, and the form to add one (an admin confirms it later). */
-function RequirementsBox({ id, roleFamily, jobs }: { id: number; roleFamily: string; jobs: { id: number; title: string | null }[] }) {
+function RequirementsBox({
+  id,
+  roleFamily,
+  jobs,
+  user,
+}: {
+  id: number;
+  roleFamily: string;
+  jobs: { id: number; title: string | null }[];
+  user: User;
+}) {
   const [adding, setAdding] = useState(false);
   const [saved, setSaved] = useState(false);
   const reqs = useQuery({
@@ -620,7 +630,11 @@ function RequirementsBox({ id, roleFamily, jobs }: { id: number; roleFamily: str
           ))}
         </ul>
       ) : null}
-      {saved ? <p role="status" className="m-0 text-xs text-[#11692F]">Saved. It is waiting for an admin to review it.</p> : null}
+      {saved ? (
+        <p role="status" className="m-0 text-xs text-[#11692F]">
+          {user.is_admin ? "Saved. Open it above to check the facts and confirm it." : "Saved. It is waiting for an admin to review it."}
+        </p>
+      ) : null}
       {adding ? (
         <div className="pt-2 border-t border-line-soft">
           <RequirementForm

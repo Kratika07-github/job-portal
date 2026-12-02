@@ -12,6 +12,7 @@ import {
   type RequirementChannel,
   type RequirementFacts,
   type RequirementIn,
+  type User,
 } from "../api";
 import { ANSWER_LABELS, ENGAGEMENT_LABELS, FAMILY_LABELS, REQUIREMENT_CHANNEL_LABELS } from "../lib/labels";
 
@@ -38,6 +39,7 @@ type Props = {
 export default function RequirementForm({ initial, triggerId, defaultRoleFamily, jobs = [], onDone, onCancel }: Props) {
   const qc = useQueryClient();
   const editing = !!initial;
+  const isAdmin = !!qc.getQueryData<User | null>(["me"])?.is_admin; // an admin reviews it next, not "sends" it
   const contactsFor = initial?.trigger_id ?? triggerId;
   const contacts = useQuery({
     queryKey: ["opportunity-contacts", contactsFor],
@@ -340,7 +342,7 @@ export default function RequirementForm({ initial, triggerId, defaultRoleFamily,
           disabled={save.isPending || !!missing}
           className="min-h-10 px-3.5 rounded-lg text-sm font-semibold bg-brand text-white border border-brand disabled:opacity-50"
         >
-          {editing ? "Save changes" : "Send for admin review"}
+          {editing ? "Save changes" : isAdmin ? "Save requirement" : "Send for admin review"}
         </button>
         {onCancel ? (
           <button type="button" onClick={onCancel} className="min-h-10 px-3.5 rounded-lg text-sm font-semibold bg-white border border-[#D0D5DD]">

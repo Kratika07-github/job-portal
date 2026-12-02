@@ -145,6 +145,7 @@ export default function Requirements({ user }: { user: User }) {
             onDone={(r) => {
               setAdding(false);
               setAdded(r);
+              if (user.is_admin) setOpen(r.id); // an admin reviews it right away
             }}
             onCancel={() => setAdding(false)}
           />
@@ -152,7 +153,8 @@ export default function Requirements({ user }: { user: User }) {
       ) : null}
       {added ? (
         <p role="status" className="m-0 p-4 rounded-lg bg-[#E7F6EC] border border-[#ABEFC6] text-[#11692F] text-sm">
-          Saved: {added.title} at {added.company}. It is waiting for an admin to review it.
+          Saved: {added.title} at {added.company}.{" "}
+          {user.is_admin ? "It is open below: check the facts and confirm it." : "It is waiting for an admin to review it."}
         </p>
       ) : null}
 
