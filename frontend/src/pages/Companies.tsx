@@ -5,6 +5,7 @@ import {
   fetchCompanyAliases,
   fetchCompanySuggestions,
   mergeCompanies,
+  previewCompanyMerge,
   scanCompanies,
   searchCompanies,
   separateCompanies,
@@ -12,6 +13,7 @@ import {
 } from "../api";
 import { Card, ErrorBox, Loading, PageHeader, SectionTitle } from "../components/ui";
 import { formatDate } from "../lib/format";
+import { familyLabel } from "../lib/labels";
 
 // One company under different names (plan 1.3, entity resolution). Writing differences (Ltd, .com, &, accents) are
 // joined by themselves; descriptor words (Digital, Solutions ...) only with proof (same website or ATS board);
@@ -45,7 +47,15 @@ export default function Companies() {
     qc.invalidateQueries({ queryKey: ["command-center"] });
   };
   const scan = useMutation({ mutationFn: scanCompanies, onSuccess: refresh });
-  const merge = useMutation({ mutationFn: ({ from, to }: { from: string; to: string }) => mergeCompanies(from, to), onSuccess: refresh });
+  // "Same company" / "Join" first shows what would move; the join happens only after "Yes, join them"
+  const [pending, setPending] = useState<{ from: string; to: string } | null>(null);
+  const merge = useMutation({
+    mutationFn: ({ from, to }: { from: string; to: string }) => mergeCompanies(from, to),
+    onSuccess: () => {
+      setPending(null);
+      refresh();
+    },
+  });
   const sep = useMutation({ mutationFn: ({ key, other }: { key: string; other: string | null }) => separateCompanies(key, other), onSuccess: refresh });
   const err = merge.error ?? sep.error ?? scan.error;
 
@@ -84,6 +94,15 @@ export default function Companies() {
         ) : null}
       </Card>
 
+      {pending ? (
+        <ConfirmMerge
+          pending={pending}
+          busy={merge.isPending}
+          onYes={() => merge.mutate(pending)}
+          onNo={() => setPending(null)}
+        />
+      ) : null}
+
       <Card className="flex flex-col gap-3">
         <SectionTitle>Might be the same company</SectionTitle>
         {sug.isLoading ? <Loading /> : null}
@@ -119,7 +138,7 @@ export default function Companies() {
                           <button
                             type="button"
                             disabled={merge.isPending}
-                            onClick={() => merge.mutate(m)}
+                            onClick={() => setPending(m)}
                             className={`${btn} bg-brand text-white border-brand`}
                             title={`Keep the history under ${m.to === s.a ? s.a_name : s.b_name}`}
                           >
@@ -144,7 +163,7 @@ export default function Companies() {
         ) : null}
       </Card>
 
-      <ManualMerge onDone={refresh} />
+      <ManualMerge onAsk={setPending} />
 
       <Card className="flex flex-col gap-3">
         <SectionTitle>Joined names</SectionTitle>
@@ -193,23 +212,20 @@ export default function Companies() {
   );
 }
 
-function ManualMerge({ onDone }: { onDone: () => void }) {
+function ManualMerge({ onAsk }: { onAsk: (p: { from: string; to: string }) => void }) {
   const [qa, setQa] = useState("");
   const [qb, setQb] = useState("");
   const [a, setA] = useState<{ key: string; name: string } | null>(null);
   const [b, setB] = useState<{ key: string; name: string } | null>(null);
   const ra = useQuery({ queryKey: ["company-search", qa], queryFn: () => searchCompanies(qa), enabled: qa.trim().length >= 2 && !a });
   const rb = useQuery({ queryKey: ["company-search", qb], queryFn: () => searchCompanies(qb), enabled: qb.trim().length >= 2 && !b });
-  const m = useMutation({
-    mutationFn: () => mergeCompanies(a!.key, b!.key),
-    onSuccess: () => {
-      setA(null);
-      setB(null);
-      setQa("");
-      setQb("");
-      onDone();
-    },
-  });
+  const ask = () => {
+    onAsk({ from: a!.key, to: b!.key });
+    setA(null);
+    setB(null);
+    setQa("");
+    setQb("");
+  };
   const pick = (
     label: string,
     q: string,
@@ -260,18 +276,104 @@ function ManualMerge({ onDone }: { onDone: () => void }) {
         {pick("…is the same company as", qb, setQb, b, setB, rb.data)}
         <button
           type="button"
-          disabled={!a || !b || a.key === b.key || m.isPending}
-          onClick={() => m.mutate()}
+          disabled={!a || !b || a.key === b.key}
+          onClick={ask}
           className={`${btn} min-h-10 bg-brand text-white border-brand`}
         >
           Join
         </button>
       </div>
-      {m.isError ? (
-        <p role="alert" className="m-0 text-xs text-[#B42318]">
-          {m.error instanceof Error ? m.error.message : String(m.error)}
-        </p>
-      ) : null}
     </Card>
+  );
+}
+
+/** The confirm step: what joining two names moves, before anything changes. */
+function ConfirmMerge({
+  pending,
+  busy,
+  onYes,
+  onNo,
+}: {
+  pending: { from: string; to: string };
+  busy: boolean;
+  onYes: () => void;
+  onNo: () => void;
+}) {
+  const q = useQuery({
+    queryKey: ["company-merge-preview", pending],
+    queryFn: () => previewCompanyMerge(pending.from, pending.to),
+  });
+  const p = q.data;
+  const rows: [string, "openings" | "opportunities" | "requirements" | "sales_steps" | "answers"][] = [
+    ["Openings", "openings"],
+    ["Opportunities", "opportunities"],
+    ["Requirements", "requirements"],
+    ["Sales steps", "sales_steps"],
+    ["India answers", "answers"],
+  ];
+  return (
+    <section
+      role="dialog"
+      aria-labelledby="merge-title"
+      className="bg-white border-2 border-brand rounded-xl p-5 flex flex-col gap-3 shadow-sm"
+    >
+      <h2 id="merge-title" className="m-0 font-display text-lg font-semibold">
+        Join these two names as one company?
+      </h2>
+      {q.isLoading ? <Loading label="Counting what would move…" /> : null}
+      {q.isError ? <ErrorBox error={q.error} /> : null}
+      {p ? (
+        <>
+          {p.already_same ? <p className="m-0 text-sm text-[#7A4B00]">These names are already one company.</p> : null}
+          <table className="w-full max-w-[560px] border-collapse text-sm">
+            <thead>
+              <tr className="text-left text-muted text-xs uppercase tracking-wide">
+                <th scope="col" className="py-1.5 pr-2 font-semibold" />
+                <th scope="col" className="p-1.5 font-semibold text-right">{p.from.name}</th>
+                <th scope="col" className="py-1.5 pl-2 font-semibold text-right">{p.to.name} (kept)</th>
+              </tr>
+            </thead>
+            <tbody>
+              {rows.map(([label, k]) => (
+                <tr key={k} className="border-t border-line-soft">
+                  <th scope="row" className="py-1.5 pr-2 text-left font-medium text-body">{label}</th>
+                  <td className="p-1.5 text-right tabular-nums">{p.from[k]}</td>
+                  <td className="py-1.5 pl-2 text-right tabular-nums">{p.to[k]}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+          <ul className="m-0 pl-5 text-sm text-body flex flex-col gap-1">
+            <li>
+              Everything of <span className="font-semibold">{p.from.name}</span> moves to{" "}
+              <span className="font-semibold">{p.to.name}</span>.
+            </li>
+            {p.same_openings ? (
+              <li>{p.same_openings} opening{p.same_openings === 1 ? " was" : "s were"} posted under both names and will count once.</li>
+            ) : null}
+            {p.joined_opportunities.length ? (
+              <li>
+                Opportunities in the same skill area become one ({p.joined_opportunities.map((o) => familyLabel(o.role_family)).join(", ")}): the one a
+                person already moved is kept.
+              </li>
+            ) : null}
+            <li className="font-semibold text-[#B42318]">This cannot be undone: “Separate” later only keeps them apart from then on.</li>
+          </ul>
+          <div className="flex flex-wrap gap-2">
+            <button
+              type="button"
+              disabled={busy || p.already_same}
+              onClick={onYes}
+              className="min-h-10 px-3.5 rounded-lg text-sm font-semibold bg-brand text-white border border-brand disabled:opacity-50"
+            >
+              {busy ? "Joining…" : "Yes, join them"}
+            </button>
+            <button type="button" onClick={onNo} className="min-h-10 px-3.5 rounded-lg text-sm font-semibold bg-white border border-[#D0D5DD]">
+              Cancel
+            </button>
+          </div>
+        </>
+      ) : null}
+    </section>
   );
 }

@@ -5,6 +5,7 @@ Company entity resolution API (app/companies/entities.py, rekey.py). Admins only
                                              the other), most jobs first: a person decides
     GET  /v1/admin/companies/aliases         names merged into another, how (auto:domain / auto:board / admin), evidence
     GET  /v1/admin/companies/search?q=       companies by name (for a manual merge)
+    GET  /v1/admin/companies/preview         what a merge would move (openings, opportunities, requirements, ...)
     POST /v1/admin/companies/merge           {from_key, to_key}: same company; the stored data moves at once
     POST /v1/admin/companies/separate        {key, other}: different companies; never merged again automatically
     POST /v1/admin/companies/scan            find merges with evidence and rebuild the suggestions now
@@ -70,6 +71,14 @@ class MergeIn(BaseModel):
 class SeparateIn(BaseModel):
     key: str = Field(min_length=1, max_length=200)
     other: str | None = Field(default=None, max_length=200)
+
+
+@router.get("/preview")
+def preview(from_key: str = Query(min_length=1, max_length=200), to_key: str = Query(min_length=1, max_length=200)) -> dict:
+    """What "Same company" would move, before anything changes (the page asks to confirm with these numbers)."""
+    from app.companies import rekey
+
+    return rekey.preview(from_key, to_key)
 
 
 @router.post("/merge")

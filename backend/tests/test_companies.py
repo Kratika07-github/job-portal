@@ -180,6 +180,27 @@ class Store(MongoTestCase):
         self.assertIsNone(mdb["company_eligibility"].find_one({"_id": "wipro digital"}))
         self.assertEqual(rekey.rekey(log=lambda *_: None)["keys"], 0)  # a second run finds nothing
 
+    def test_preview_counts_without_changing_anything(self):
+        from app.companies import rekey
+        from app.routes import companies as api
+
+        self.c1["opening_ledger"].insert_many([
+            {"_id": 1, "cluster_key": "wipro|sap|remote", "company_key": "wipro"},
+            {"_id": 2, "cluster_key": "wipro digital|sap|remote", "company_key": "wipro digital"},
+            {"_id": 3, "cluster_key": "wipro digital|abap|remote", "company_key": "wipro digital"}])
+        self.c1["demand_triggers"].insert_many([
+            {"_id": 10, "company_key": "wipro", "role_family": "sap", "status": "prioritized"},
+            {"_id": 11, "company_key": "wipro digital", "role_family": "sap", "status": "buyer_qualification"}])
+        self.c1["requirements"].insert_one({"_id": 1, "company_key": "wipro digital"})
+        self.c1["demand_companies"].insert_one({"_id": "wipro digital", "company": "Wipro Digital"})
+        p = api.preview(from_key="wipro digital", to_key="wipro")
+        self.assertEqual((p["from"]["name"], p["from"]["openings"], p["from"]["opportunities"], p["from"]["requirements"]),
+                         ("Wipro Digital", 2, 1, 1))
+        self.assertEqual((p["same_openings"], p["joined_opportunities"], p["already_same"]),
+                         (1, [{"role_family": "sap", "status": "buyer_qualification"}], False))
+        self.assertEqual(rekey.plan(), {})  # nothing merged by a preview
+        self.assertEqual(self.c1["opening_ledger"].count_documents({"company_key": "wipro digital"}), 2)
+
     def test_level1_keys_written_before_are_moved_too(self):
         from app.companies import rekey
 

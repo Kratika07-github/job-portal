@@ -434,7 +434,9 @@ A join moves the history at once (`app/companies/rekey.py`): the same opening un
 with its earliest first-seen day (so it never counts as new again), snapshots are added up, two opportunities of one
 company and skill area become one (the one a person moved wins; history, requirements and sales steps follow it), and
 both names' eligibility answers are kept. "Different" is remembered and never suggested or joined automatically again;
-"Separate" stops a join from now on (records already joined stay joined). Every day after a fetch the check runs
+"Separate" stops a join from now on (records already joined stay joined). "Same company" and "Join" first show
+what would move (openings, opportunities, requirements, sales steps, answers of both names; openings posted under
+both; opportunities that become one) and join only after "Yes, join them". Every day after a fetch the check runs
 (before Agent 4's daily step) and data written under an older key moves too; "Scan now" runs it at once. Joins and
 separations are in the audit log. Tests: `tests/test_companies.py`.
 

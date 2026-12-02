@@ -179,6 +179,35 @@ def _merge_memory(mdb, old: str, new: str, counts: dict, now: datetime) -> None:
     counts["memory"] += 1
 
 
+def preview(from_key: str, to_key: str) -> dict:
+    """What a merge of from_key into to_key would move, without changing anything (the admin's confirm step)."""
+    from app.eligibility import memory
+    from app.mongo import router as storage
+
+    mdb = _mdb()
+    old, new = entities.base_key(from_key), entities.resolve(entities.base_key(to_key))
+
+    def side(key: str) -> dict:
+        comp = mdb["demand_companies"].find_one({"_id": key}, {"company": 1}) or {}
+        return {"key": key, "name": comp.get("company") or key,
+                "openings": mdb["opening_ledger"].count_documents({"company_key": key}),
+                "opportunities": mdb["demand_triggers"].count_documents({"company_key": key}),
+                "requirements": mdb["requirements"].count_documents({"company_key": key}),
+                "sales_steps": sum(c.count_documents({"company_key": key})
+                                   for c in storage.collections_for_read("opportunity_outcomes")),
+                "answers": len(memory.answers_of(mdb[memory.COLLECTION].find_one({"_id": key})))}
+
+    rests = {r["cluster_key"].split("|", 1)[-1] for r in mdb["opening_ledger"].find({"company_key": new}, {"cluster_key": 1})}
+    same_openings = sum(1 for r in mdb["opening_ledger"].find({"company_key": old}, {"cluster_key": 1})
+                        if r["cluster_key"].split("|", 1)[-1] in rests)
+    fams = set(mdb["demand_triggers"].distinct("role_family", {"company_key": new}))
+    joined_opps = [{"role_family": t["role_family"], "status": t.get("status")}
+                   for t in mdb["demand_triggers"].find({"company_key": old}, {"role_family": 1, "status": 1})
+                   if t["role_family"] in fams]
+    return {"from": side(old), "to": side(new), "same_openings": same_openings, "joined_opportunities": joined_opps,
+            "already_same": entities.resolve(old) == new}
+
+
 def rekey(dry_run: bool = False, only: set[str] | None = None, log=print) -> dict:
     from app.mongo import router as storage
 

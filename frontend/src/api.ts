@@ -777,6 +777,16 @@ export const fetchCompanySuggestions = () => request<CompanySuggestion[]>("/v1/a
 export const fetchCompanyAliases = () => request<CompanyAlias[]>("/v1/admin/companies/aliases");
 export const searchCompanies = (q: string) =>
   request<{ key: string; name: string }[]>(`/v1/admin/companies/search?q=${encodeURIComponent(q)}`);
+export type MergeSide = { key: string; name: string; openings: number; opportunities: number; requirements: number; sales_steps: number; answers: number };
+export type MergePreview = {
+  from: MergeSide;
+  to: MergeSide;
+  same_openings: number; // openings both names posted: they become one
+  joined_opportunities: { role_family: string; status: string }[]; // same skill area: the two become one
+  already_same: boolean;
+};
+export const previewCompanyMerge = (fromKey: string, toKey: string) =>
+  request<MergePreview>(`/v1/admin/companies/preview?from_key=${encodeURIComponent(fromKey)}&to_key=${encodeURIComponent(toKey)}`);
 export const mergeCompanies = (fromKey: string, toKey: string) =>
   request<{ merged: boolean; from: string; to: string }>("/v1/admin/companies/merge", postJson({ from_key: fromKey, to_key: toKey }));
 export const separateCompanies = (key: string, other: string | null) =>
