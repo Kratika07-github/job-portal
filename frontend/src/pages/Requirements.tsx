@@ -306,7 +306,10 @@ export function RequirementPanel({ id, user }: { id: number; user: User }) {
   const detail = useQuery({ queryKey: ["requirement", id], queryFn: () => fetchRequirement(id) });
   const skills = useQuery({ queryKey: ["skill-options"], queryFn: fetchSkillOptions, staleTime: Infinity });
   const [editing, setEditing] = useState(false);
-  const [note, setNote] = useState("");
+  // reject / cancel ask "sure?" and a reason first; the other steps take no note (2 Dec: a note typed for a cancel
+  // was saved on a confirm)
+  const [ending, setEnding] = useState<"rejected" | "cancelled" | null>(null);
+  const [reason, setReason] = useState("");
   const [suggest, setSuggest] = useState<OpportunityStatus | null>(null);
 
   const refresh = () => {
@@ -315,9 +318,10 @@ export function RequirementPanel({ id, user }: { id: number; user: User }) {
     qc.invalidateQueries({ queryKey: ["requirement-summary"] });
   };
   const step = useMutation({
-    mutationFn: (to: RequirementStatus) => changeRequirementStatus(id, to, note.trim()),
+    mutationFn: ({ to, note }: { to: RequirementStatus; note: string }) => changeRequirementStatus(id, to, note),
     onSuccess: (out) => {
-      setNote("");
+      setEnding(null);
+      setReason("");
       setSuggest(out.suggest_trigger_status);
       refresh();
     },
@@ -453,38 +457,59 @@ export function RequirementPanel({ id, user }: { id: number; user: User }) {
             <RequirementStatusBadge status={d.status} />
           </div>
           {d.confirm_blocker ? <p className="m-0 text-xs text-[#7A4B00]">Cannot be confirmed yet: {d.confirm_blocker}.</p> : null}
-          {d.allowed_steps.length > 0 ? (
-            <>
-              <label htmlFor={`rnote-${id}`} className="sr-only">Note</label>
+          {d.allowed_steps.length > 0 && ending ? (
+            <div role="group" aria-label={ending === "rejected" ? "Reject" : "Cancel"} className="flex flex-col gap-2 p-2 rounded-lg bg-[#FEF3F2]">
+              <label htmlFor={`rreason-${id}`} className="text-sm font-semibold text-[#B42318]">
+                {ending === "rejected" ? "Reject this requirement? Why?" : "Cancel this requirement? Why?"}
+              </label>
               <input
-                id={`rnote-${id}`}
+                id={`rreason-${id}`}
                 type="text"
-                value={note}
+                autoFocus
+                value={reason}
                 maxLength={2000}
-                onChange={(e) => setNote(e.target.value)}
-                placeholder="Note (needed to reject or cancel)"
-                className="min-h-10 box-border px-3 border border-[#D0D5DD] rounded-lg text-sm bg-white"
+                onChange={(e) => setReason(e.target.value)}
+                placeholder={ending === "rejected" ? "e.g. buyer uses W2 only" : "e.g. client put the project on hold"}
+                className="min-h-10 box-border px-3 border border-[#FECDCA] rounded-lg text-sm bg-white"
               />
+              <p className="m-0 text-xs text-[#B42318]">This cannot be undone.</p>
               <div className="flex flex-wrap gap-2">
-                {d.allowed_steps.map((to) => {
-                  const blocked = (to === "confirmed" && !!d.confirm_blocker) || (needsReason(to) && !note.trim());
-                  return (
-                    <button
-                      key={to}
-                      type="button"
-                      disabled={step.isPending || blocked}
-                      title={needsReason(to) && !note.trim() ? "Write why in the note first" : undefined}
-                      onClick={() => step.mutate(to)}
-                      className={`min-h-10 px-3.5 rounded-lg text-sm font-semibold border disabled:opacity-50 ${
-                        needsReason(to) ? "bg-white text-[#B42318] border-[#FECDCA] hover:bg-[#FEF3F2]" : "bg-brand text-white border-brand"
-                      }`}
-                    >
-                      {REQUIREMENT_ACTIONS[to]}
-                    </button>
-                  );
-                })}
+                <button
+                  type="button"
+                  disabled={step.isPending || !reason.trim()}
+                  onClick={() => step.mutate({ to: ending, note: reason.trim() })}
+                  className="min-h-10 px-3.5 rounded-lg text-sm font-semibold border bg-[#B42318] text-white border-[#B42318] disabled:opacity-50"
+                >
+                  {ending === "rejected" ? "Yes, reject it" : "Yes, cancel it"}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setEnding(null);
+                    setReason("");
+                  }}
+                  className="min-h-10 px-3.5 rounded-lg text-sm font-semibold bg-white border border-[#D0D5DD]"
+                >
+                  Go back
+                </button>
               </div>
-            </>
+            </div>
+          ) : d.allowed_steps.length > 0 ? (
+            <div className="flex flex-wrap gap-2">
+              {[...d.allowed_steps.filter((to) => !needsReason(to)), ...d.allowed_steps.filter(needsReason)].map((to) => (
+                <button
+                  key={to}
+                  type="button"
+                  disabled={step.isPending || (to === "confirmed" && !!d.confirm_blocker)}
+                  onClick={() => (needsReason(to) ? setEnding(to as "rejected" | "cancelled") : step.mutate({ to, note: "" }))}
+                  className={`min-h-10 px-3.5 rounded-lg text-sm font-semibold border disabled:opacity-50 ${
+                    needsReason(to) ? "bg-white text-[#B42318] border-[#FECDCA] hover:bg-[#FEF3F2]" : "bg-brand text-white border-brand"
+                  }`}
+                >
+                  {REQUIREMENT_ACTIONS[to]}
+                </button>
+              ))}
+            </div>
           ) : d.status === "pending_review" ? (
             <p className="m-0 text-xs text-muted">An admin reviews and confirms it.</p>
           ) : (
