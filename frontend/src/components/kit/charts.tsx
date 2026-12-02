@@ -96,10 +96,11 @@ export function Sparkline({ values, avg, okMask, width = 220, height = 48, label
 }
 
 /** One horizontal bar split into shares, with a legend. Items with 0 are skipped. */
-export function SegmentBar({ items, label, total }: {
+export function SegmentBar({ items, label, total, columns = 1 }: {
   items: { key: string; label: string; value: number; color: string; href?: string }[];
   label: string;
   total?: number;
+  columns?: 1 | 2;
 }) {
   const sum = total ?? items.reduce((a, b) => a + b.value, 0);
   const shown = items.filter((i) => i.value > 0);
@@ -111,7 +112,7 @@ export function SegmentBar({ items, label, total }: {
           <span key={s.key} title={`${s.label}: ${s.value.toLocaleString()}`} style={{ width: `${(s.value / sum) * 100}%`, background: s.color }} />
         ))}
       </div>
-      <ul className="m-0 p-0 list-none grid grid-cols-1 sm:grid-cols-2 gap-x-6 gap-y-2">
+      <ul className={`m-0 p-0 list-none grid grid-cols-1 ${columns === 2 ? "sm:grid-cols-2" : ""} gap-x-6 gap-y-2`}>
         {items.map((s) => (
           <li key={s.key} className="flex items-center gap-2 text-[13px] min-w-0">
             <span aria-hidden="true" className="w-2.5 h-2.5 rounded-[3px] shrink-0" style={{ background: s.color }} />

@@ -79,12 +79,12 @@ export function Card({ children, className = "", padded = true, as: Tag = "secti
 
 export function CardHeader({ title, subtitle, action, id }: { title: ReactNode; subtitle?: ReactNode; action?: ReactNode; id?: string }) {
   return (
-    <div className="flex flex-wrap items-start justify-between gap-3">
-      <div className="flex flex-col gap-0.5 min-w-0">
+    <div className="flex items-start justify-between gap-3">
+      <div className="flex-1 flex flex-col gap-0.5 min-w-0">
         <h2 id={id} className="m-0 text-base font-bold tracking-tight text-ink">{title}</h2>
         {subtitle ? <p className="m-0 text-[13px] text-muted">{subtitle}</p> : null}
       </div>
-      {action ? <div className="flex flex-wrap items-center gap-2">{action}</div> : null}
+      {action ? <div className="shrink-0 flex flex-wrap items-center justify-end gap-2">{action}</div> : null}
     </div>
   );
 }

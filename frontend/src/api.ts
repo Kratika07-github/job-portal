@@ -736,3 +736,42 @@ export const setCompanyEligibility = (jobId: number, answer: "yes" | "no" | null
     `/v1/jobs/${jobId}/company-eligibility`,
     postJson({ answer, note: note || null }),
   );
+
+// ---- Existing backend endpoints the redesign now uses (no backend change) ----
+
+export type EventCounts = {
+  counts: { "job.discovered": number; "job.changed": number; "source.sync.completed": number };
+  events: { id: number; event_type: string; source: string | null; job_id: number | null; company: string | null; created_at: string | null }[];
+};
+/** GET /v1/events: job and sync events in the last N hours (signed in). */
+export const fetchEvents = (sinceHours = 24, limit = 20) =>
+  request<EventCounts>(`/v1/events?since_hours=${sinceHours}&limit=${limit}`);
+
+export type IntelStats = {
+  rules_version: string;
+  total_jobs: number;
+  with_intel: number;
+  coverage_pct: number;
+  on_current_rules: number;
+  with_restriction: number;
+  postings_with_company_and_title: number;
+  unique_openings: number;
+  last_processed_at: string | null;
+};
+/** GET /v1/intel/stats: Agent 2 coverage (signed in). */
+export const fetchIntelStats = () => request<IntelStats>("/v1/intel/stats");
+
+/** GET /v1/outcomes?company_key=…: every sales step logged for one company (signed in). */
+export const fetchCompanyOutcomes = (companyKey: string) =>
+  request<{ company_key: string; items: Outcome[] }>(`/v1/outcomes?company_key=${encodeURIComponent(companyKey)}`);
+
+/** PATCH /v1/sources/{name}: change a source's priority or access (admins). */
+export const updateSource = (name: string, body: { priority?: Source["priority"]; access_status?: Source["access_status"] }) =>
+  request<Source>(`/v1/sources/${encodeURIComponent(name)}`, {
+    method: "PATCH",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(body),
+  });
+
+/** GET /v1/outlook/accuracy: past forecasts against what happened (admins). Shape kept loose on purpose. */
+export const fetchForecastAccuracy = () => request<unknown>("/v1/outlook/accuracy");
