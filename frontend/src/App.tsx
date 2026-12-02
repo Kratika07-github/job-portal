@@ -13,6 +13,7 @@ import LoginPage from "./pages/Login";
 import Opportunities from "./pages/Opportunities";
 import Outlook from "./pages/Outlook";
 import AdminUsers from "./pages/AdminUsers";
+import CompanyDetail from "./pages/CompanyDetail";
 import IntelReports from "./pages/IntelReports";
 import ResetPasswordPage from "./pages/ResetPassword";
 import SavedJobs from "./pages/SavedJobs";
@@ -89,6 +90,7 @@ export default function App() {
         <Route path="/jobs/:id" element={<JobDetailPage />} />
         <Route path="/saved" element={<SavedJobs />} />
         <Route path="/targets" element={<Targets />} />
+        <Route path="/companies/:id" element={<CompanyDetail />} />
         <Route path="/opportunities" element={<Opportunities user={user} />} />
         <Route path="/outlook" element={<Outlook />} />
         <Route path="/sources" element={<RequireAdmin user={user}><Sources /></RequireAdmin>} />
