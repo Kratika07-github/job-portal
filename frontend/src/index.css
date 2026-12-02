@@ -1,22 +1,75 @@
 @import "tailwindcss";
 
+/* Emerald Neo design tokens. Every colour in the app comes from here. */
 @theme {
-  --color-brand: #1d4ed8;
-  --color-brand-dark: #1e3a8a;
-  --color-brand-soft: #eff4ff;
-  --color-ink: #101828;
-  --color-body: #344054;
-  --color-muted: #475467;
-  --color-line: #e4e7ec;
-  --color-line-soft: #eef0f3;
-  --color-canvas: #f6f7f9;
-  --font-sans: "Inter", system-ui, sans-serif;
-  --font-display: "Space Grotesk", "Inter", sans-serif;
+  /* brand */
+  --color-brand: #0e7a55; /* emerald: primary actions, links, active states */
+  --color-brand-dark: #0a5c40;
+  --color-brand-soft: #e3f3ec;
+  --color-forest: #0b2a22; /* sidebar, dark bands */
+  --color-forest-2: #0f3529;
+  --color-forest-3: #1a4a3a;
+  --color-lime: #b8f36b; /* neon accent: only on dark surfaces or as a fill with dark text */
+  --color-on-forest: #d4eadf; /* body text on dark surfaces */
+  --color-on-forest-muted: #9fbfb1;
+
+  /* neutrals */
+  --color-ink: #0b2a22;
+  --color-body: #1c3a30;
+  --color-muted: #4c5f56;
+  --color-subtle: #5f7168;
+  --color-line: #dfe8e2;
+  --color-line-strong: #c9d6ce;
+  --color-line-soft: #e9f0eb;
+  --color-canvas: #f4f7f5;
+  --color-surface: #ffffff;
+  --color-hover: #eef4f0;
+
+  /* status */
+  --color-success: #1d6b42;
+  --color-success-soft: #e3f4ea;
+  --color-warning: #8a5a0b;
+  --color-warning-soft: #fbf1dd;
+  --color-danger: #b42318;
+  --color-danger-soft: #fdecea;
+  --color-danger-line: #f6c9c3;
+  --color-info: #1e5f8c;
+  --color-info-soft: #e5f0f8;
+  --color-orange: #a8481b;
+  --color-orange-soft: #fcede4;
+  --color-teal: #1e6e5f;
+  --color-teal-soft: #dff1ed;
+
+  /* charts */
+  --color-chart-1: #0e7a55;
+  --color-chart-2: #5dbb8a;
+  --color-chart-3: #b8f36b;
+  --color-chart-4: #1e5f8c;
+  --color-chart-5: #c9d6ce;
+
+  --font-sans: "Satoshi", "Figtree", system-ui, sans-serif;
+  --font-display: "Satoshi", "Figtree", system-ui, sans-serif;
+  --font-mono: "JetBrains Mono", ui-monospace, monospace;
+
+  --shadow-card: 0 1px 2px rgba(11, 42, 34, 0.04), 0 1px 3px rgba(11, 42, 34, 0.05);
+  --shadow-pop: 0 12px 32px rgba(11, 42, 34, 0.14);
 }
 
+html { -webkit-text-size-adjust: 100%; }
 body {
   margin: 0;
   background: var(--color-canvas);
   color: var(--color-ink);
   font-family: var(--font-sans);
+  font-feature-settings: "tnum" 0;
+  -webkit-font-smoothing: antialiased;
+}
+.tnum { font-variant-numeric: tabular-nums; }
+:focus-visible { outline: 2px solid var(--color-brand); outline-offset: 2px; }
+@media (prefers-reduced-motion: reduce) { * { animation: none !important; transition: none !important; } }
+@keyframes shimmer { 0% { background-position: -400px 0; } 100% { background-position: 400px 0; } }
+.skeleton {
+  background: linear-gradient(90deg, var(--color-line-soft) 0px, #f7faf8 160px, var(--color-line-soft) 320px);
+  background-size: 800px 100%;
+  animation: shimmer 1.4s linear infinite;
 }
