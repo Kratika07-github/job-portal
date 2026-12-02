@@ -324,6 +324,18 @@ def _fetch_ats(provider: str, opts: FetchOptions, log,
     return jobs, too_old, seen_again, unchanged, all_boards
 
 
+FILL_FIELDS = ("title", "company", "location_raw", "description", "job_url", "posted_at")
+
+
+def field_fill(rows) -> dict[str, float]:
+    """Share of this run's jobs with each main field filled (0-1). A source that changes its format shows here first:
+    the jobs still come, but e.g. the location or the description is suddenly empty."""
+    rows = list(rows)
+    if not rows:
+        return {}
+    return {f: round(sum(1 for r in rows if r.get(f)) / len(rows), 3) for f in FILL_FIELDS}
+
+
 def _normalise_ats(provider: str):
     def normalise(job: dict) -> dict:
         board = job.get("_board") or {}
@@ -472,11 +484,14 @@ def _sync_one(name: str, opts: FetchOptions, log):
         now = datetime.now(timezone.utc)
 
         rows: dict[str, dict] = {}
+        bad_rows = 0
         for job in jobs:
             try:
                 row = normalise(job)
             except Exception as exc:  # one bad job must not stop the run
-                log(f"[{name}] skipped one job: {exc}")
+                bad_rows += 1
+                if bad_rows <= 3:
+                    log(f"[{name}] skipped one job: {exc}")
                 continue
             if row.get("posted_at") and row["posted_at"] > now:
                 row["posted_at"] = now  # a source sent a future date: never show a job as newer than our fetch
@@ -505,6 +520,8 @@ def _sync_one(name: str, opts: FetchOptions, log):
 
         for row in rows.values():  # 30 Nov: the original JSON is not stored in MongoDB (raw files keep it a few days)
             row.pop("raw", None)
+        run.field_fill = field_fill(rows.values())  # format-change check (app/ingest/health.py)
+        run.normalise_errors = bad_rows
         new, updated, changed = _upsert_jobs(name, list(rows.values()), now, run_id=run.id, log=log)
         if is_ats and seen_again:  # stored jobs still listed: mark them as still open
             radar.mark_seen(name, seen_again, now)
@@ -612,6 +629,15 @@ def run_sync(source_names: list[str] | None = None, log=print, overrides: dict |
                 {"source": name, "status": run.status, "jobs_fetched": run.jobs_fetched,
                  "jobs_new": run.jobs_new, "jobs_updated": run.jobs_updated, "error": run.error}
             )
+        if results:  # Agent Run trace: one record per fetch (app/agent_runs.py)
+            from app.agent_runs import record
+
+            bad = sum(r["status"] != "ok" for r in results)
+            record("1", "fetch", "ok" if not bad else "failed" if bad == len(results) else "partial", started,
+                   summary={"sources": len(results), "failed": bad,
+                            "jobs_fetched": sum(r["jobs_fetched"] or 0 for r in results),
+                            "jobs_new": sum(r["jobs_new"] or 0 for r in results)},
+                   error=", ".join(r["source"] for r in results if r["status"] != "ok")[:300] or None)
         with _post_lock:
             _after_steps(started, targets_before, log)
             _post_state["at"] = datetime.now(timezone.utc)
@@ -630,17 +656,19 @@ def _after_steps(started: datetime, targets_before: dict, log) -> None:
     memory expiry, job index,
     Agent 4 daily record, cleanup (+ S3 archive), skipped jobs, old events, target counts, admin notifications.
     """
+    from app.agent_runs import traced
+
     settings = get_settings()
     try:  # K1: Agent 2 + Agent 3 on new / changed jobs (MongoDB, never raises)
         from app.ingest.auto_intel import after_fetch
 
-        after_fetch(log)
+        traced("2", "intel + offshore labels (K1)", after_fetch, log)
     except Exception as exc:
         log(f"[auto-intel] not run: {exc}")
     try:  # Agent 3 eligibility memory: expired company answers fall back to the rules; reminders (once a day)
         from app.eligibility.memory import expiry_daily
 
-        expiry_daily(log)
+        traced("3", "company answers expiry", expiry_daily, log)
     except Exception as exc:
         log(f"[memory] expiry check not run: {exc}")
     try:  # job index: tech / non-tech from Agent 2, and rows not listed for JOB_INDEX_KEEP_DAYS removed
@@ -654,23 +682,23 @@ def _after_steps(started: datetime, targets_before: dict, log) -> None:
     try:  # company entities, once a day: merges with evidence, then stored data moved to the entity keys
         from app.companies.rekey import daily as companies_daily
 
-        companies_daily(log)
+        traced("1", "company names (entities)", companies_daily, log)
     except Exception as exc:
         log(f"[companies] not run: {exc}")
     try:  # Agent 4, once a day: ledger + snapshots + velocity triggers (before the cleanup deletes jobs)
         from app.ingest.demand_daily import after_fetch as demand_after_fetch
 
-        demand_after_fetch(log)
+        traced("4", "daily record + triggers", demand_after_fetch, log)
     except Exception as exc:
         log(f"[demand] not run: {exc}")
     try:  # Agent 4 news (SEC EDGAR): once a day, only while EDGAR_STORE_ENABLED is on (off until sir approves)
-        _edgar_daily(log)
+        traced("4", "news: SEC EDGAR", _edgar_daily, log)
     except Exception as exc:
         log(f"[edgar] not run: {exc}")
     try:  # Agent 4 news (USAspending.gov contract awards): once a day, only while USASPENDING_ENABLED is on
         from app.demand.usaspending import run_daily as usaspending_daily
 
-        usaspending_daily(log)
+        traced("4", "news: USAspending", usaspending_daily, log)
     except Exception as exc:
         log(f"[usaspending] not run: {exc}")
     now = datetime.now(timezone.utc)

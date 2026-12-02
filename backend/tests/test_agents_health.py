@@ -63,7 +63,8 @@ class Report(MongoTestCase):
             a = self.agents()
         self.assertEqual({k: v["status"] for k, v in a.items() if k in "1234"},
                          {"1": "ok", "2": "ok", "3": "ok", "4": "ok"})
-        self.assertEqual(a["4"]["checks"][-1]["level"], "off")  # EDGAR off: shown, not a problem
+        edgar = next(c for c in a["4"]["checks"] if c["label"] == "News signals (SEC EDGAR)")
+        self.assertEqual(edgar["level"], "off")  # EDGAR off: shown, not a problem
         self.assertEqual(a["2"]["summary"], "All checks OK")
 
     def test_problems_are_named(self):

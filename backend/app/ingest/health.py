@@ -7,6 +7,11 @@ Checks for every source in the registry:
   stale     warning   scheduled, but no successful run for 3x its interval (at least 6 hours); or never run
   quiet     warning   0 new jobs in the last 24 hours, while the 7 days before brought QUIET_MIN_PER_DAY (5)
                       or more a day (sources that post in bursts, like the monthly HN thread, are not checked)
+  format    critical  the newest run could not read most of the jobs (FORMAT_BAD_SHARE of them failed to parse)
+            warning   a main field (title, company, location, description, link, date) is suddenly empty: under
+                      FIELD_LOW in the newest run, while the runs of the last week had it in FIELD_USUAL or more
+                      (2 Dec: the site probably changed its format; the jobs still come, so "quiet" does not see it)
+            warning   a job board (not an ATS) answered 0 jobs, while it usually gives EMPTY_USUAL or more
   paused / blocked    info      switched off in the Source Registry (access_status)
 A source that is switched off (enabled = false) is not checked.
 
@@ -25,6 +30,47 @@ STALE_MIN_HOURS = 6
 QUIET_MIN_PER_DAY = 5
 QUIET_EXEMPT = {"hnhiring"}  # a monthly thread: most days bring nothing by design
 LEVELS = {"critical": 0, "warning": 1, "info": 2}
+FORMAT_MIN_RUNS = 3  # earlier good runs needed to know what is usual
+FORMAT_MIN_JOBS = 10  # a run with fewer jobs says little about the fields
+FIELD_USUAL, FIELD_LOW = 0.8, 0.3
+FORMAT_BAD_SHARE, FORMAT_BAD_MIN = 0.5, 5
+EMPTY_USUAL = 20
+FIELD_NAMES = {"title": "title", "company": "company", "location_raw": "location", "description": "description",
+               "job_url": "link", "posted_at": "date posted"}
+
+
+def _median(values):
+    v = sorted(values)
+    return v[len(v) // 2] if v else 0
+
+
+def format_problems(runs: list[dict], is_ats: bool) -> list[tuple[str, str]]:
+    """runs: this source's good runs of the last week, newest first ({jobs_fetched, field_fill, normalise_errors}).
+    [(level, message)]. Pure."""
+    if not runs:
+        return []
+    last, before = runs[0], runs[1:]
+    out = []
+    fetched, errors = last.get("jobs_fetched") or 0, last.get("normalise_errors") or 0
+    if errors >= FORMAT_BAD_MIN and errors >= FORMAT_BAD_SHARE * (errors + fetched):
+        out.append(("critical", f"{errors} of {errors + fetched} jobs could not be read in the last run: the site's "
+                                f"format has probably changed"))
+    if not is_ats and fetched == 0 and len(before) >= FORMAT_MIN_RUNS:
+        usual = _median([r.get("jobs_fetched") or 0 for r in before])
+        if usual >= EMPTY_USUAL:
+            out.append(("warning", f"the last run got 0 jobs (usually ~{usual}): the site may have changed its format"))
+    full = [r for r in runs if (r.get("jobs_fetched") or 0) >= FORMAT_MIN_JOBS and r.get("field_fill")]
+    if full and full[0] is last and len(full) > FORMAT_MIN_RUNS:
+        dropped = []
+        for f, label in FIELD_NAMES.items():
+            usual = _median([r["field_fill"].get(f, 0) for r in full[1:]])
+            now = last["field_fill"].get(f, 0)
+            if usual >= FIELD_USUAL and now < FIELD_LOW:
+                dropped.append(f"{label} {round(now * 100)}% (usually {round(usual * 100)}%)")
+        if dropped:
+            out.append(("warning", "fields suddenly empty in the last run: " + ", ".join(dropped)
+                        + ". The site has probably changed its format"))
+    return out
 
 
 def _hours(delta: timedelta) -> int:
@@ -59,6 +105,15 @@ def check(db, schedule: dict[str, float], now: datetime | None = None) -> list[d
             if at is not None and (r["_id"] not in last_ok or at > last_ok[r["_id"]]):
                 last_ok[r["_id"]] = at
     sources = [Doc(d) for d in main_db()["sources"].find().sort("id", 1)]
+    recent_runs: dict[str, list[dict]] = {}
+    for col in storage.collections_for_read("sync_runs"):
+        for r in col.find({"status": "ok", "started_at": {"$gte": week_ago}},
+                          {"source": 1, "started_at": 1, "jobs_fetched": 1, "field_fill": 1, "normalise_errors": 1}):
+            recent_runs.setdefault(r["source"], []).append(r)
+    try:
+        from app.ingest.service import ALL_ATS
+    except Exception:
+        ALL_ATS = ()
 
     out: list[dict] = []
 
@@ -89,6 +144,9 @@ def check(db, schedule: dict[str, float], now: datetime | None = None) -> list[d
             elif now - ok_at > limit and fails < FAILS_CRITICAL:
                 add(src, "warning", "stale",
                     f"no successful fetch for {_hours(now - ok_at)} hours (scheduled every {every:g} h)", ok_at)
+        runs = sorted(recent_runs.get(src.name, []), key=lambda r: _aware(r["started_at"]), reverse=True)
+        for level, message in format_problems(runs, src.name in ALL_ATS):
+            add(src, level, "format", message, _aware(runs[0]["started_at"]))
         if src.name not in QUIET_EXEMPT and ok_runs_24h.get(src.name):
             recent, before = new_by_day.get(src.name, (0, 0))
             per_day = before / 7

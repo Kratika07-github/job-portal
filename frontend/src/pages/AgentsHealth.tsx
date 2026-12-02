@@ -1,6 +1,6 @@
 import { useQuery } from "@tanstack/react-query";
 
-import { fetchAgentsHealth, type HealthLevel } from "../api";
+import { fetchAgentsHealth, type AgentRun, type HealthLevel } from "../api";
 import { Card, ErrorBox, Loading, PageHeader } from "../components/ui";
 import { formatDateTime } from "../lib/format";
 
@@ -21,6 +21,61 @@ function Badge({ level }: { level: HealthLevel }) {
       <span aria-hidden="true">{l.icon}</span>
       {l.label}
     </span>
+  );
+}
+
+const RUN_STATUS: Record<AgentRun["status"], HealthLevel> = { ok: "ok", partial: "warning", failed: "critical" };
+
+function duration(s: number) {
+  return s < 60 ? `${Math.round(s)} s` : `${Math.round(s / 60)} min`;
+}
+
+function summaryText(r: AgentRun) {
+  return Object.entries(r.summary)
+    .filter(([k]) => k !== "result")
+    .slice(0, 8)
+    .map(([k, v]) => `${k.replace(/_/g, " ")}: ${typeof v === "number" ? v.toLocaleString() : String(v)}`)
+    .join(" · ");
+}
+
+/** The agent's newest runs (Agent Run trace), folded away by default. */
+function Runs({ runs }: { runs: AgentRun[] }) {
+  if (!runs.length) {
+    return <p className="m-0 text-xs text-muted">No runs recorded yet (they are recorded from the next fetch on).</p>;
+  }
+  return (
+    <details>
+      <summary className="cursor-pointer text-sm font-semibold text-brand">Recent runs ({runs.length})</summary>
+      <div className="overflow-x-auto mt-2">
+        <table className="w-full border-collapse text-sm">
+          <thead>
+            <tr className="text-left text-xs text-muted">
+              <th className="py-1.5 pr-3 font-medium">When</th>
+              <th className="py-1.5 px-3 font-medium">Step</th>
+              <th className="py-1.5 px-3 font-medium">Result</th>
+              <th className="py-1.5 px-3 font-medium">Took</th>
+              <th className="py-1.5 pl-3 font-medium">What it did</th>
+            </tr>
+          </thead>
+          <tbody>
+            {runs.map((r) => (
+              <tr key={`${r.step}-${r.started_at}`} className="border-t border-line-soft align-top">
+                <td className="py-1.5 pr-3 whitespace-nowrap">{formatDateTime(r.started_at)}</td>
+                <td className="py-1.5 px-3">{r.step}</td>
+                <td className="py-1.5 px-3">
+                  <Badge level={RUN_STATUS[r.status]} />
+                </td>
+                <td className="py-1.5 px-3 tabular-nums whitespace-nowrap">{duration(r.seconds)}</td>
+                <td className="py-1.5 pl-3 text-xs text-muted">
+                  {r.error ? <span className="text-[#B42318]">{r.error} </span> : null}
+                  {summaryText(r)}
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+    </details>
   );
 }
 
@@ -86,6 +141,7 @@ export default function AgentsHealth() {
                     ))}
                   </tbody>
                 </table>
+                <Runs runs={a.runs ?? []} />
               </Card>
             ))}
           </div>

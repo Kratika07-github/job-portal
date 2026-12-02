@@ -37,6 +37,7 @@ INDEXES: dict[str, list[tuple[list, bool]]] = {
                              (["requirement_id", "happened_on"], False)],
     "requirements": [(["status", "created_at"], False), (["company_key"], False), (["trigger_id"], False),
                      (["role_family", "status"], False)],
+    "agent_runs": [(["agent", ("started_at", -1)], False), ([("started_at", -1)], False)],
     "audit_log": [([("at", -1)], False), (["entity_type", "entity_id", "at"], False), (["user_id", "at"], False),
                   (["action", "at"], False)],
     "company_aliases": [(["to"], False)],

@@ -409,6 +409,19 @@ agent that stops quietly is seen:
 After every fetch the admins get a bell (kind `agents`) for an agent at Warning or Problem, once a day per agent and
 level. Tests: `tests/test_agents_health.py`.
 
+**Agent Run trace** (`backend/app/agent_runs.py`, 2 Dec): every real run of an agent's step is recorded in
+`agent_runs` (history collection, kept 30 days): agent, step, ok / partial / failed, start, seconds, what it did (the
+step's counts) and the error. Agent 1: one record per fetch (sources, failed, jobs fetched / new); Agent 2+3: K1;
+Agent 3: company answers expiry; Agent 1: company names; Agent 4: daily record, SEC EDGAR, USAspending, tuning; Agent 5:
+weekly forecast. Quiet runs (not due today, switched off) are not recorded. Each agent's card shows "Runs (7 days)"
+(warning while the newest run of one of its steps failed) and "Recent runs" (fold-out table).
+
+**Source format changes** (`backend/app/ingest/health.py`, 2 Dec): each fetch run saves how many of its jobs had the
+main fields (title, company, location, description, link, date posted) and how many could not be read. A source whose
+newest run suddenly lacks a field it had in 80%+ of last week's runs (under 30% now), could not read most jobs, or (a job
+board) answered 0 jobs while it usually gives 20+, is shown as "format" on the Sources page, under Agent 1 "Source
+format changes", and rings its own bell (once a day per source). Tests: `tests/test_agent_runs.py`.
+
 ## Audit log (`backend/app/audit.py`, admins: sidebar "Audit log")
 
 Who changed what, and when (plan section 8). Every change is one row in `audit_log` (history collection, append-only):

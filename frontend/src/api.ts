@@ -732,7 +732,19 @@ export type AgentsHealth = {
     status: HealthLevel;
     summary: string;
     checks: { label: string; value: string; level: HealthLevel; note: string | null }[];
+    runs?: AgentRun[];
   }[];
+};
+/** One real run of an agent's step (Agent Run trace; quiet "not due" runs are not recorded). */
+export type AgentRun = {
+  agent: string;
+  step: string;
+  status: "ok" | "failed" | "partial";
+  started_at: string;
+  finished_at: string | null;
+  seconds: number;
+  summary: Record<string, number | string | boolean>;
+  error: string | null;
 };
 export const fetchAgentsHealth = () => request<AgentsHealth>("/v1/agents/health");
 

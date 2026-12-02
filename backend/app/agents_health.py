@@ -13,6 +13,10 @@ check (info and off do not count). After every fetch the admins get a bell for a
     Agent 3  Offshore            share of processed jobs with a label, last assessed, memory answers expiring
     Agent 4  Trigger Detective   last recorded day (daily), why it may be waiting, signals, open triggers, news (EDGAR)
     Agent 5  Forecast            weekly forecast state and age, tuning report, offers pipeline calibration
+
+Every agent also gets "Runs (7 days)" and its newest runs (app/agent_runs.py, 2 Dec): warning while the newest run
+of one of its steps failed. Agent 1 also shows "Source format changes" (app/ingest/health.py), and each such source
+gets its own bell.
 """
 
 from __future__ import annotations
@@ -23,6 +27,7 @@ ORDER = {"critical": 0, "warning": 1, "ok": 2, "info": 3, "off": 4}
 FETCH_WARN_HOURS, FETCH_CRIT_HOURS = 3, 12  # the scheduler fetches every 1-2 hours
 COVERAGE_WARN, COVERAGE_CRIT = 90.0, 70.0  # Agent 4 records only at 90%+ (demand settings.MIN_COVERAGE_PCT)
 ASSESSED_WARN = 90.0
+RUNS_SHOWN = 15
 
 
 def _aware(dt):
@@ -93,6 +98,10 @@ def agent1(now: datetime) -> list[dict]:
     checks.append(_c("Source problems", f"{crit} failing, {warn} warnings",
                      "critical" if crit >= 3 else "warning" if crit or warn else "ok",
                      ", ".join(p["display_name"] for p in problems if p["level"] == "critical")[:200] or None))
+    fmt = [p for p in problems if p.get("kind") == "format"]
+    checks.append(_c("Source format changes", str(len(fmt)),
+                     "critical" if any(p["level"] == "critical" for p in fmt) else "warning" if fmt else "ok",
+                     "; ".join(f"{p['display_name']}: {p['message']}" for p in fmt)[:300] or None))
     checks.append(_c("New jobs (24 h)", f"{new_24h:,}", "info"))
     return checks
 
@@ -208,10 +217,21 @@ def check(now: datetime | None = None) -> dict:
             checks = globals()[fn_name](now)  # looked up at call time (tests replace one agent's check)
         except Exception as exc:  # one agent's check failing never hides the others
             checks = [_c("Health check", "failed", "critical", f"{exc.__class__.__name__}: {str(exc)[:160]}")]
+        runs = []
+        try:  # Agent Run trace (app/agent_runs.py): the last week, and the newest runs for the page
+            from app import agent_runs
+
+            st = agent_runs.stats(num, now)
+            checks.append(_c("Runs (7 days)", f"{st['runs']} runs, {st['failed']} failed",
+                             "warning" if st["failing_steps"] else "info",
+                             "; ".join(f"last '{s}' failed: {e}" for s, e in st["errors"].items())[:300] or None))
+            runs = agent_runs.recent(num, RUNS_SHOWN)
+        except Exception as exc:
+            checks.append(_c("Runs (7 days)", "not readable", "info", str(exc)[:120]))
         status = worst(checks)
         bad = [c for c in checks if c["level"] == status and status in ("warning", "critical")]
         summary = "; ".join(f"{c['label']}: {c['value']}" for c in bad) or "All checks OK"
-        out.append({"agent": num, "name": name, "status": status, "summary": summary, "checks": checks})
+        out.append({"agent": num, "name": name, "status": status, "summary": summary, "checks": checks, "runs": runs})
     overall = worst([{"level": a["status"]} for a in out])
     return {"status": overall, "agents": out, "checked_at": now.isoformat()}
 
@@ -222,6 +242,17 @@ def notify_problems(now: datetime | None = None, log=print) -> int:
 
     report = check(now)
     sent = 0
+    try:  # a source whose format changed: its own bell (the agent's summary only counts problems)
+        from app.ingest.health import check as source_check
+        from app.scheduler import get_schedule
+
+        for p in source_check(None, get_schedule(), now):
+            if p.get("kind") == "format" and notify.notify(
+                    "agents", f"Source format changed? {p['display_name']}", p["message"], level=p["level"],
+                    link="/admin/agents", key=f"source-format:{p['source']}", dedupe_hours=24, now=now, log=log):
+                sent += 1
+    except Exception as exc:
+        log(f"[agents] source format check not run: {exc}")
     for a in report["agents"]:
         if a["status"] in ("warning", "critical"):
             if notify.notify("agents", f"Agent {a['agent']} ({a['name']}): {a['status']}", a["summary"],

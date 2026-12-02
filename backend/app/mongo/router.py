@@ -12,7 +12,7 @@ from app.config import get_settings
 
 # Append-only collections that may spread over clusters. Everything else is "live" and stays in cluster 1.
 HISTORY = {"audit_log", "quality_reports", "job_events", "sync_runs", "skipped_jobs", "ats_company_checks", "demand_trigger_history", "opportunity_outcomes", "forecasts", "demand_tuning", "jobs_archive",
-           "archive_runs"}
+           "archive_runs", "agent_runs"}
 CHECK_EVERY_SECONDS = 600
 
 # Fixed home in the LAST cluster (cluster 2 when it exists): big, read by id only (30 Nov decision).
