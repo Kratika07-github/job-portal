@@ -794,6 +794,22 @@ export const separateCompanies = (key: string, other: string | null) =>
 export const scanCompanies = () =>
   request<{ scan: { companies: number; auto_merged: number; suggestions: number } }>("/v1/admin/companies/scan", { method: "POST" });
 
+/** Quality gates (admins; plan section 10): the automatic ones measured, the labelled ones waiting. */
+export type QualityGate = {
+  key: string;
+  title: string;
+  value: number | null;
+  target: number | null;
+  unit: string;
+  status: "pass" | "fail" | "info" | "needs_labels";
+  detail: Record<string, unknown>;
+  sample: number | null;
+  how: string | null;
+};
+export type QualityReport = { id: number; at: string; sample: number; gates: QualityGate[]; passed: number; failed: number; needs_labels: number };
+export const fetchQuality = () => request<{ report: QualityReport | null }>("/v1/admin/quality");
+export const runQuality = () => request<{ report: QualityReport }>("/v1/admin/quality/run", { method: "POST" });
+
 export const fetchPipelineGap = () => request<PipelineGap>("/v1/forecast/pipeline-gap");
 
 /** Demand Opportunity Matrix (plan 5.1): per segment openings, fits and (skill area / client type only) sales. */

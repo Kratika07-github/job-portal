@@ -11,7 +11,7 @@ import time
 from app.config import get_settings
 
 # Append-only collections that may spread over clusters. Everything else is "live" and stays in cluster 1.
-HISTORY = {"audit_log", "job_events", "sync_runs", "skipped_jobs", "ats_company_checks", "demand_trigger_history", "opportunity_outcomes", "forecasts", "demand_tuning", "jobs_archive",
+HISTORY = {"audit_log", "quality_reports", "job_events", "sync_runs", "skipped_jobs", "ats_company_checks", "demand_trigger_history", "opportunity_outcomes", "forecasts", "demand_tuning", "jobs_archive",
            "archive_runs"}
 CHECK_EVERY_SECONDS = 600
 

@@ -440,6 +440,23 @@ both; opportunities that become one) and join only after "Yes, join them". Every
 (before Agent 4's daily step) and data written under an older key moves too; "Scan now" runs it at once. Joins and
 separations are in the audit log. Tests: `tests/test_companies.py`.
 
+## Quality gates (`backend/app/quality.py`, admins: sidebar "Quality gates")
+
+Plan section 10: the thresholds "must be measured, not assumed". Measured every week after a fetch, or with "Measure
+now", on the newest 2,000 Agent 2 / Agent 3 records:
+
+| Gate | Target | How |
+| --- | --- | --- |
+| Structured output validity | >= 99% | Agent 2 facts are {value, source, evidence} with known sources; Agent 3 labels and dimension states are known values |
+| Critical facts with traceable evidence | 100% | restrictions, countries, work model, engagement, rate, positions, mandatory skills, and every Restricted / Eligible label carry the line they come from |
+| Unauthorized external actions | 0 | the code is scanned for HTTP write methods, email and uploads; allowed: password-reset email, our own S3 archive, and job APIs that search with POST (reads). Anything new fails |
+| Source connector recovery | >= 90% | failed fetch runs of the last 14 days with a good run of the same source within 24 h |
+| Forecast accuracy | tracked | Agent 5's past forecasts vs what happened |
+
+Duplicate detection (>= 95%), confirmed-offshore precision (>= 98%), restricted recall (>= 95%) and the 500-record
+golden dataset need a team-labelled sample: shown as "Needs team labels" until the team decides. Reports are kept in
+`quality_reports` (history). `GET /v1/admin/quality`, `POST /v1/admin/quality/run`. Tests: `tests/test_quality.py`.
+
 ## API
 
 | Method | Path | Purpose |

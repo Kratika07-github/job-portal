@@ -18,6 +18,7 @@ import AdminUsers from "./pages/AdminUsers";
 import AgentsHealth from "./pages/AgentsHealth";
 import AuditLog from "./pages/AuditLog";
 import Companies from "./pages/Companies";
+import QualityGates from "./pages/QualityGates";
 import IntelReports from "./pages/IntelReports";
 import ResetPasswordPage from "./pages/ResetPassword";
 import Sources from "./pages/Sources";
@@ -104,6 +105,7 @@ export default function App() {
               path="/admin/users"
               element={me.data.is_admin ? <AdminUsers me={me.data} /> : <AdminOnly />}
             />
+            <Route path="/admin/quality" element={me.data.is_admin ? <QualityGates /> : <AdminOnly />} />
             <Route path="/admin/companies" element={me.data.is_admin ? <Companies /> : <AdminOnly />} />
             <Route path="/admin/audit" element={me.data.is_admin ? <AuditLog /> : <AdminOnly />} />
             <Route path="/admin/agents" element={me.data.is_admin ? <AgentsHealth /> : <AdminOnly />} />

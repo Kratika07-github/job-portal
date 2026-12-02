@@ -694,6 +694,12 @@ def _after_steps(started: datetime, targets_before: dict, log) -> None:
         refresh_targets(None, log)
     except Exception as exc:
         log(f"[targets] not refreshed: {exc}")
+    try:  # quality gates (plan section 10): the automatic ones, once an ISO week
+        from app.quality import weekly_if_due
+
+        weekly_if_due(log)
+    except Exception as exc:
+        log(f"[quality] not run: {exc}")
     try:  # admin bell: Eligible jobs, opportunities, targets hiring, problems, storage (app/notify.py)
         from app.notify import after_fetch as notify_after_fetch
 

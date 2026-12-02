@@ -3,6 +3,7 @@ Admin pages (admins only: users.is_admin; others get 403).
 
   GET /v1/admin/users  -> every user: name, email, admin or not, joined, last sign-in, last active.
                           Never a password or its hash.
+  GET /v1/admin/quality, POST /v1/admin/quality/run -> quality gates (plan section 10, app/quality.py)
   GET /v1/admin/audit  -> the audit log (app/audit.py): who changed what, when; filters action, entity, user
 """
 
@@ -58,3 +59,25 @@ def audit_log(action: str | None = Query(default=None, max_length=60, pattern=r"
         u = users.get(i.get("user_id"))
         i["user_name"] = (u.get("name") or u.get("email")) if u else None
     return out
+
+
+@router.get("/quality")
+def quality_report() -> dict:
+    """Admins: the latest quality-gates report (app/quality.py; plan section 10), or {"report": None}."""
+    from app import quality
+
+    doc = quality.latest()
+    if doc is None:
+        return {"report": None}
+    return {"report": {**{k: v for k, v in doc.items() if k != "_id"}, "id": doc["_id"], "at": doc["at"].isoformat()}}
+
+
+@router.post("/quality/run")
+def quality_run(user=Depends(require_admin)) -> dict:
+    """Admins: measure the automatic gates now (about a few seconds) and save the report."""
+    from app import audit, quality
+
+    rep = quality.run(log=lambda *_: None)
+    audit.record("quality.run", user, "quality_report", rep.get("id"),
+                 note=f"{rep['passed']} pass, {rep['failed']} fail, {rep['needs_labels']} need labels")
+    return {"report": {**rep, "at": rep["at"].isoformat()}}

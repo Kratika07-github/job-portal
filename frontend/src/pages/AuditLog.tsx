@@ -25,6 +25,7 @@ const ACTION_LABELS: Record<string, string> = {
   "company.merged": "Company names joined",
   "company.separated": "Company names kept apart",
   "company.scan": "Company check run",
+  "quality.run": "Quality gates measured",
 };
 const GROUPS = [
   { value: "", label: "All actions" },
