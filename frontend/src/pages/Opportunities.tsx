@@ -9,7 +9,9 @@ import {
   fetchOutcomeSummary,
   fetchOpportunities,
   fetchOpportunity,
+  fetchCommandCenter,
   fetchOpportunityEvidence,
+  fetchOpportunityOwners,
   fetchRequirements,
   outcomesCsvUrl,
   type Opportunity,
@@ -84,6 +86,36 @@ function StatusBadge({ status }: { status: OpportunityStatus }) {
   );
 }
 
+/** One labelled select of the "More filters" row. */
+function MoreSelect({
+  id,
+  label,
+  value,
+  onChange,
+  options,
+}: {
+  id: string;
+  label: string;
+  value: string;
+  onChange: (v: string) => void;
+  options: [string, string][];
+}) {
+  return (
+    <div className="flex-[1_1_170px] flex flex-col gap-1.5">
+      <label htmlFor={id} className="text-[13px] font-medium text-body">
+        {label}
+      </label>
+      <select id={id} value={value} onChange={(e) => onChange(e.target.value)} className="min-h-11 box-border px-3 border border-[#D0D5DD] rounded-lg text-sm bg-white">
+        {options.map(([v, l]) => (
+          <option key={v || "any"} value={v}>
+            {l}
+          </option>
+        ))}
+      </select>
+    </div>
+  );
+}
+
 function MiniStat({ label, value, hint }: { label: string; value: string | number; hint?: string }) {
   return (
     <div className="flex flex-col gap-1">
@@ -128,6 +160,24 @@ export default function Opportunities({ user }: { user: User }) {
   const includeExcluded = params.get("excluded") === "1";
   const salesStage = params.get("sales") ?? "";
   const relationship = params.get("rel") ?? "";
+  // Command Center filters (plan section 9), under "More filters"
+  const clientType = params.get("client") ?? "";
+  const trigger = params.get("trigger") ?? "";
+  const source = params.get("source") ?? "";
+  const freshDays = Number(params.get("fresh") ?? "0") || 0;
+  const offshore = params.get("offshore") ?? "";
+  const minOpenings = Number(params.get("minopen") ?? "0") || 0;
+  const owner = params.get("owner") ? Number(params.get("owner")) : undefined;
+  const country = params.get("country") ?? "";
+  const moreCount = [clientType, trigger, source, freshDays, offshore, minOpenings, owner, country].filter(Boolean).length;
+  const [more, setMore] = useState(moreCount > 0);
+  const owners = useQuery({ queryKey: ["opportunity-owners"], queryFn: fetchOpportunityOwners, enabled: more, staleTime: 60_000 });
+  const cc = useQuery({
+    queryKey: ["command-center", { days: 90 }],
+    queryFn: () => fetchCommandCenter({ days: 90 }),
+    enabled: more,
+    staleTime: 5 * 60_000,
+  });
   const page = Math.max(1, Number(params.get("page") ?? "1") || 1);
   const [companyInput, setCompanyInput] = useState(company);
   const [open, setOpen] = useState<number | null>(null);
@@ -154,7 +204,10 @@ export default function Opportunities({ user }: { user: User }) {
   const sales = useQuery({ queryKey: ["outcome-summary"], queryFn: fetchOutcomeSummary });
   const sd = sales.data;
   const list = useQuery({
-    queryKey: ["opportunities", { status, roleFamily, company, minScore, includeExcluded, salesStage, relationship, page }],
+    queryKey: [
+      "opportunities",
+      { status, roleFamily, company, minScore, includeExcluded, salesStage, relationship, clientType, trigger, source, freshDays, offshore, minOpenings, owner, country, page },
+    ],
     queryFn: () =>
       fetchOpportunities({
         status,
@@ -164,6 +217,14 @@ export default function Opportunities({ user }: { user: User }) {
         includeExcluded,
         salesStage,
         relationship,
+        clientType,
+        trigger,
+        source,
+        freshDays,
+        offshore,
+        minOpenings,
+        owner,
+        country,
         page,
         pageSize: PAGE_SIZE,
       }),
@@ -311,7 +372,7 @@ export default function Opportunities({ user }: { user: User }) {
             <option value="lost">Lost</option>
           </select>
         </div>
-        <div className="flex-[1_1_150px] flex flex-col gap-1.5">
+        <div className="flex-[0_1_220px] min-w-0 flex flex-col gap-1.5">
           <label htmlFor="orel" className="text-[13px] font-medium text-body">Relationship</label>
           <select
             id="orel"
@@ -333,6 +394,34 @@ export default function Opportunities({ user }: { user: User }) {
           />
           Show excluded
         </label>
+        <button
+          type="button"
+          aria-expanded={more}
+          onClick={() => setMore(!more)}
+          className="min-h-11 px-1 text-sm font-semibold text-brand bg-transparent border-0 cursor-pointer"
+        >
+          {more ? "Fewer filters" : `More filters${moreCount ? ` (${moreCount})` : ""}`}
+        </button>
+        {more ? (
+          <div className="basis-full flex flex-wrap items-end gap-4 pt-3 border-t border-line-soft">
+            <MoreSelect id="oclient" label="Client type" value={clientType} onChange={(v) => update({ client: v })}
+              options={[["", "Any"], ["own", "End client / own demand"], ["client_demand", "Staffing firm (client demand)"]]} />
+            <MoreSelect id="otrigger" label="Trigger" value={trigger} onChange={(v) => update({ trigger: v })}
+              options={[["", "Any"], ["hiring_velocity", "Hiring speeding up"], ["demand_recurrence", "Past client hiring again"]]} />
+            <MoreSelect id="ooff" label="India eligibility" value={offshore} onChange={(v) => update({ offshore: v })}
+              options={[["", "Any"], ["fits", "Has Eligible or Likely openings"], ["eligible", "Has Eligible openings"]]} />
+            <MoreSelect id="ofresh" label="Newest opening" value={freshDays ? String(freshDays) : ""} onChange={(v) => update({ fresh: v })}
+              options={[["", "Any age"], ["2", "Last 2 days"], ["7", "Last 7 days"], ["14", "Last 14 days"]]} />
+            <MoreSelect id="ominopen" label="New openings (14 days)" value={minOpenings ? String(minOpenings) : ""} onChange={(v) => update({ minopen: v })}
+              options={[["", "Any"], ["3", "3 or more"], ["5", "5 or more"], ["10", "10 or more"]]} />
+            <MoreSelect id="osource" label="Source" value={source} onChange={(v) => update({ source: v })}
+              options={[["", "Any"], ...(cc.data?.facets.sources ?? (source ? [source] : [])).map((x): [string, string] => [x, x])]} />
+            <MoreSelect id="ocountry" label="Hires in country" value={country} onChange={(v) => update({ country: v })}
+              options={[["", "Any"], ...(cc.data?.facets.countries ?? (country ? [country] : [])).map((x): [string, string] => [x, x])]} />
+            <MoreSelect id="oowner" label="Account owner" value={owner != null ? String(owner) : ""} onChange={(v) => update({ owner: v })}
+              options={[["", "Anyone"], ...(owners.data ?? []).map((u): [string, string] => [String(u.id), `${u.name} (${u.opportunities})`])]} />
+          </div>
+        ) : null}
       </section>
 
       {list.isError ? <ErrorBox error={list.error} /> : null}

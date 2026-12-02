@@ -41,6 +41,7 @@ class Posting:
     assessed_at: datetime | None = None
     url: str | None = None  # the job's page on its board (job_url, else apply_url)
     title: str | None = None
+    country: str | None = None  # jobs.country (2 Dec: the Command Center's country filter)
 
 
 @dataclass
@@ -60,6 +61,7 @@ class Opening:
     offshore_class: str | None = None
     url: str | None = None  # original posting, kept after the job is cleaned up (4 days): the page links to it
     title: str | None = None
+    country: str | None = None  # the most common country of its postings (None when no posting gives one)
 
 
 def day_of(value) -> date | None:
@@ -128,6 +130,8 @@ def group_openings(postings, today: date) -> dict[str, Opening]:
             offshore_class=latest.offshore_class if latest else None,
             url=next((p.url for p in items if p.url), None),  # oldest posting first (sorted by job_id)
             title=next((p.title.strip() for p in items if p.title and p.title.strip()), None),
+            country=(Counter(p.country.strip() for p in items if p.country and p.country.strip()).most_common(1)
+                     or [(None, 0)])[0][0],
         )
     return out
 
@@ -146,6 +150,7 @@ def merge(existing: dict | None, opening: Opening, today: date) -> dict:
         "job_ids": list(opening.job_ids),
         "url": opening.url,
         "title": opening.title,
+        "country": opening.country,
     }
     if existing is None:
         values["first_seen_on"] = opening.first_seen_on
@@ -160,6 +165,7 @@ def merge(existing: dict | None, opening: Opening, today: date) -> dict:
     values["offshore_class"] = opening.offshore_class or existing.get("offshore_class")
     values["url"] = existing.get("url") or opening.url  # the first link stays: it is the one people saw
     values["title"] = existing.get("title") or opening.title
+    values["country"] = existing.get("country") or opening.country  # rows from before 2 Dec get one when seen again
     return values
 
 

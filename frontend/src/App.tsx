@@ -6,6 +6,7 @@ import { ApiError, fetchMe, logout, SIGNED_OUT_EVENT, type User } from "./api";
 
 import NotificationBell from "./components/NotificationBell";
 import Sidebar from "./components/Sidebar";
+import CommandCenter from "./pages/CommandCenter";
 import Dashboard from "./pages/Dashboard";
 import JobDetailPage from "./pages/JobDetail";
 import Jobs from "./pages/Jobs";
@@ -88,6 +89,7 @@ export default function App() {
           ) : null}
           <Routes>
             <Route path="/" element={<Dashboard user={me.data} />} />
+            <Route path="/command-center" element={<CommandCenter />} />
             <Route path="/jobs" element={<Jobs />} />
             <Route path="/jobs/:id" element={<JobDetailPage />} />
             <Route path="/targets" element={<Targets />} />

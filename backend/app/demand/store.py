@@ -101,7 +101,7 @@ def read_postings(db=None) -> list[ledger.Posting]:
     for chunk in _chunks(ids):
         jobs.update({d["_id"]: d for d in mdb["jobs"].find({"_id": {"$in": chunk}},
                                                             {"company": 1, "source": 1, "posted_at": 1, "first_seen_at": 1,
-                                                             "title": 1, "job_url": 1, "apply_url": 1})})
+                                                             "title": 1, "job_url": 1, "apply_url": 1, "country": 1})})
         assessed.update({d["_id"]: d for d in mdb["job_assessments"].find({"_id": {"$in": chunk}},
                                                                           {"classification": 1, "assessed_at": 1})})
     out = []
@@ -114,7 +114,8 @@ def read_postings(db=None) -> list[ledger.Posting]:
                                   first_seen_at=j.get("first_seen_at"), cluster_key=i["cluster_key"],
                                   role_family=i.get("role_family"), positions_explicit=i.get("positions_explicit"),
                                   offshore_class=a.get("classification"), assessed_at=a.get("assessed_at"),
-                                  url=j.get("job_url") or j.get("apply_url"), title=j.get("title")))
+                                  url=j.get("job_url") or j.get("apply_url"), title=j.get("title"),
+                                  country=j.get("country")))
     return out
 
 
@@ -138,7 +139,7 @@ def _upsert_ledger(db, openings: dict, today: date, now: datetime) -> tuple[int,
                              **_stored(ledger.merge(None, opening, today))})
             continue
         known = {k: row.get(k) for k in ("first_seen_on", "last_seen_on", "posting_count", "positions_explicit",
-                                         "sources", "offshore_class", "url", "title")}
+                                         "sources", "offshore_class", "url", "title", "country")}
         ops.append(UpdateOne({"_id": row["_id"]}, {"$set": {**_stored(ledger.merge(known, opening, today)),
                                                             "updated_at": now}}))
     if new_rows:

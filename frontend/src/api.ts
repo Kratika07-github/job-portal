@@ -619,6 +619,14 @@ export type OpportunityFilters = {
   includeExcluded?: boolean;
   salesStage?: string; // "" | none | in_progress | placed | lost
   relationship?: string; // "" | any | past_client
+  clientType?: string; // "" | own | client_demand
+  trigger?: string; // "" | hiring_velocity | demand_recurrence
+  source?: string;
+  freshDays?: number;
+  offshore?: string; // "" | fits | eligible
+  minOpenings?: number;
+  owner?: number;
+  country?: string;
   page: number;
   pageSize: number;
 };
@@ -632,11 +640,52 @@ export function fetchOpportunities(f: OpportunityFilters): Promise<OpportunityLi
   if (f.includeExcluded) p.set("include_excluded", "true");
   if (f.salesStage) p.set("sales_stage", f.salesStage);
   if (f.relationship) p.set("relationship", f.relationship);
+  if (f.clientType) p.set("client_type", f.clientType);
+  if (f.trigger) p.set("trigger", f.trigger);
+  if (f.source) p.set("source", f.source);
+  if (f.freshDays) p.set("fresh_days", String(f.freshDays));
+  if (f.offshore) p.set("offshore", f.offshore);
+  if (f.minOpenings) p.set("min_openings", String(f.minOpenings));
+  if (f.owner != null) p.set("owner", String(f.owner));
+  if (f.country) p.set("country", f.country);
   p.set("page", String(f.page));
   p.set("page_size", String(f.pageSize));
   return request<OpportunityList>(`/v1/opportunities?${p.toString()}`);
 }
 export const fetchOpportunity = (id: number) => request<OpportunityDetail>(`/v1/opportunities/${id}`);
+export const fetchOpportunityOwners = () =>
+  request<{ id: number; name: string; opportunities: number }[]>("/v1/opportunities/owners");
+
+// ---------------------------------------------------------------- Command Center (plan section 9)
+
+export type CommandCenter = {
+  days: number;
+  since: string;
+  today: string;
+  filters: { role_family: string | null; country: string | null; source: string | null; offshore: string | null };
+  market_signals: number; // postings behind the openings (every board / repost)
+  unique_openings: number;
+  offshore_fits: number; // Agent 3 Eligible + Likely
+  offshore_eligible: number;
+  offshore_classes: Record<string, number>;
+  fit_rate_pct: number | null;
+  country_known_pct: number | null; // country is stored since 2 Dec
+  by_role_family: { role_family: string; openings: number; offshore_fits: number; eligible: number; confirmed_positions: number }[];
+  by_country: { country: string; openings: number; offshore_fits: number }[];
+  buyer_confirmed: { requirements: number; positions_known: number; positions_unknown: number };
+  opportunities: { open: number; prioritized: number; past_clients: number };
+  queue: Opportunity[];
+  facets: { countries: string[]; sources: string[] };
+};
+export type CommandCenterFilters = { days: number; roleFamily?: string; country?: string; source?: string; offshore?: string };
+export function fetchCommandCenter(f: CommandCenterFilters): Promise<CommandCenter> {
+  const p = new URLSearchParams({ days: String(f.days) });
+  if (f.roleFamily) p.set("role_family", f.roleFamily);
+  if (f.country) p.set("country", f.country);
+  if (f.source) p.set("source", f.source);
+  if (f.offshore) p.set("offshore", f.offshore);
+  return request<CommandCenter>(`/v1/command-center?${p.toString()}`);
+}
 export const fetchOpportunityEvidence = (id: number) =>
   request<OpportunityEvidence>(`/v1/opportunities/${id}/evidence`);
 export const changeOpportunityStatus = (id: number, status: OpportunityStatus, note: string) =>

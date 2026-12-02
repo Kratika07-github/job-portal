@@ -28,7 +28,7 @@ INDEXES: dict[str, list[tuple[list, bool]]] = {
                   (["work_model"], False), (["engagement"], False), (["seniority"], False),
                   (["rules_version"], False)],
     "job_assessments": [(["classification"], False)],
-    "opening_ledger": [(["cluster_key"], True)],
+    "opening_ledger": [(["cluster_key"], True), (["first_seen_on"], False)],
     "demand_signals": [(["signal_type", "company_key", "role_family", "observed_on"], True)],
     "demand_triggers": [(["company_key", "role_family"], True)],
     "demand_trigger_history": [(["trigger_id"], False)],

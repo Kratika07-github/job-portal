@@ -242,3 +242,28 @@ requirement) and `metrics.recurrence` are stored on the trigger.
 `relationship`, `past_client`, `recurrence`. R is recomputed by the daily scoring, so a new sales step or requirement
 shows in the score the next day. Settings: `R_*`, `RECURRENCE_*`, `SCORE_MAX_NOW` in `settings.py`.
 Tests: `tests/test_demand_relationship.py`.
+
+## Command Center (`command_center.py`, plan section 9, 2 Dec)
+
+Page **Command Center** (top of the sidebar, every signed-in user) and `GET /v1/command-center?days=30` (1-90; filters
+`role_family`, `country` ("unknown" = not known), `source`, `offshore` = fits | an Agent 3 label | unassessed). Read
+only. For unique tech openings first seen in the period:
+
+| Number | From |
+| --- | --- |
+| Market signals | postings behind the openings (`posting_count`: every board and repost) |
+| Unique openings | `opening_ledger` rows |
+| Potential offshore fits | of those, Agent 3 Eligible or Likely |
+| Buyer-confirmed openings | open requirements (confirmed, sourcing, submitted, on hold) and their positions |
+
+Also unique openings and fits per skill area (with confirmed positions) and per country, open / prioritized / past-client
+opportunities and the top 10 of the queue. Country, source and eligibility narrow the ledger numbers; buyer-confirmed
+and the queue follow the skill area only. **Country is stored on the ledger since 2 Dec** (`jobs.country`, the most
+common one of an opening's postings; a row from before gets one when its opening is seen again), so older openings
+show as "Not known" (`country_known_pct`).
+
+`GET /v1/opportunities` filters added for the page: `client_type` (own | client_demand), `trigger` (hiring_velocity |
+demand_recurrence), `source`, `fresh_days` (newest opening), `offshore` (fits | eligible), `min_openings` (in 14
+days), `owner` (account owner), `country` (the company has an opening there in the ledger); `GET
+/v1/opportunities/owners` lists the owners. On the Opportunities page they are under "More filters".
+Tests: `tests/test_command_center.py`.

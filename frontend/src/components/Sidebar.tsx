@@ -22,6 +22,12 @@ export default function Sidebar({ user, onSignOut }: { user: User; onSignOut: ()
       </div>
 
       <div className="flex flex-col gap-1">
+        <NavLink to="/command-center" className={linkClass}>
+          <svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+            <circle cx="12" cy="12" r="9" /><path d="M12 12l4-4" /><path d="M12 3v2M21 12h-2M12 21v-2M3 12h2" />
+          </svg>
+          Command Center
+        </NavLink>
         <NavLink to="/" end className={linkClass}>
           <svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
             <rect x="3" y="3" width="7" height="9" rx="1" /><rect x="14" y="3" width="7" height="5" rx="1" />

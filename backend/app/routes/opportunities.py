@@ -4,7 +4,9 @@ tables; only POST .../status writes (the trigger's status and one demand_trigger
 
     GET  /v1/opportunities                    ranked queue (filters: status, role_family, company, min_score,
                                               include_excluded, sales_stage, relationship = any | past_client;
-                                              paged, at most 100 a page)
+                                              Command Center: client_type, trigger, source, fresh_days, offshore,
+                                              min_openings, owner, country; paged, at most 100 a page)
+    GET  /v1/opportunities/owners             account owners of open opportunities (id, name) for the filter
     GET  /v1/opportunities/{id}               one trigger: metrics, skills, signals (30 days), status history
     GET  /v1/opportunities/{id}/evidence      the openings behind it (job link while the job still exists, else the
                                               original posting url stored in the ledger)
@@ -115,8 +117,19 @@ def list_opportunities(
     page: int = Query(default=1, ge=1),
     page_size: int = Query(default=25, ge=1, le=100),
     relationship: Literal["any", "past_client"] | None = None,  # any = R > 0; past_client = Trigger E
+    # Command Center filters (plan section 9, 2 Dec); plain defaults so the function can be called directly
+    client_type: Literal["own", "client_demand"] | None = None,  # client_demand = a staffing firm's clients
+    trigger: Literal["hiring_velocity", "demand_recurrence"] | None = None,
+    source: str | None = Query(default=None, max_length=40, pattern=r"^[a-z0-9_]+$"),
+    fresh_days: int | None = Query(default=None, ge=1, le=90, description="newest opening at most N days old"),
+    offshore: Literal["fits", "eligible"] | None = None,  # fits = an Eligible or Likely recent opening
+    min_openings: int | None = Query(default=None, ge=1, le=500, description="new openings in 14 days"),
+    owner: int | None = None,  # account owner: who logged the newest sales step / requirement
+    country: str | None = Query(default=None, max_length=80, description="the company hires in this country"),
 ) -> dict:
     flt: dict = {"status": status} if status else {"status": {"$in": list(settings.OPEN_STATUSES)}}
+    flt.update(_command_filters(client_type, trigger, source, fresh_days, offshore, min_openings, owner, country,
+                                role_family))
     if relationship == "any":
         flt["r"] = {"$gt": 0}
     elif relationship == "past_client":
@@ -140,6 +153,56 @@ def list_opportunities(
     rows = col.find(flt).sort([("score", -1), ("_id", 1)]).skip((page - 1) * page_size).limit(page_size)
     return {"items": [_summary(t) for t in rows], "total": total, "page": page, "page_size": page_size,
             "pages": (total + page_size - 1) // page_size}
+
+
+def _command_filters(client_type, trigger, source, fresh_days, offshore, min_openings, owner, country,
+                     role_family) -> dict:
+    """Mongo conditions for the Command Center filters (None / unset = no condition)."""
+    def given(v):  # called directly (tests) a FastAPI Query default is an object, not a value
+        return None if v is None or type(v).__name__ in ("Query", "FieldInfo") else v
+
+    client_type, trigger, source, fresh_days = map(given, (client_type, trigger, source, fresh_days))
+    offshore, min_openings, owner, country = map(given, (offshore, min_openings, owner, country))
+    flt: dict = {}
+    if client_type:
+        flt["demand_kind"] = client_type
+    if trigger:
+        flt["signal_types"] = trigger
+    if source:
+        flt["metrics.sources"] = source
+    if fresh_days:
+        since = datetime.now(timezone.utc).date() - timedelta(days=fresh_days - 1)
+        flt["metrics.newest_on"] = {"$gte": since.isoformat()}  # stored as YYYY-MM-DD: text order is date order
+    if offshore == "fits":
+        flt["$or"] = [{"metrics.classes.Eligible": {"$gt": 0}}, {"metrics.classes.Likely": {"$gt": 0}}]
+    elif offshore == "eligible":
+        flt["metrics.classes.Eligible"] = {"$gt": 0}
+    if min_openings:
+        flt["metrics.recent"] = {"$gte": min_openings}
+    if owner is not None:
+        flt["metrics.account_owner"] = owner
+    if country:  # companies with an opening in that country (in the skill area when one is chosen), 90 days
+        lf: dict = {"country": country}
+        if given(role_family):
+            lf["role_family"] = role_family
+        flt["company_key"] = {"$in": sorted(_db()["opening_ledger"].distinct("company_key", lf))}
+    return flt
+
+
+@router.get("/v1/opportunities/owners")
+def opportunity_owners() -> list[dict]:
+    """Account owners of open opportunities (for the filter): id and name, most opportunities first."""
+    col = _db()["demand_triggers"]
+    counts: dict[int, int] = {}
+    for t in col.find({"status": {"$in": list(settings.OPEN_STATUSES)}, "metrics.account_owner": {"$ne": None}},
+                      {"metrics.account_owner": 1}):
+        uid = (t.get("metrics") or {}).get("account_owner")
+        if uid is not None:
+            counts[uid] = counts.get(uid, 0) + 1
+    users = {u["_id"]: u for u in _db()["users"].find({"_id": {"$in": list(counts)}}, {"name": 1, "email": 1})}
+    return [{"id": uid, "name": (users.get(uid) or {}).get("name") or ((users.get(uid) or {}).get("email") or
+                                                                        f"user {uid}").split("@")[0],
+             "opportunities": n} for uid, n in sorted(counts.items(), key=lambda kv: -kv[1])]
 
 
 @router.get("/v1/opportunities/{trigger_id}")
