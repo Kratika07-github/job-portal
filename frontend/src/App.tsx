@@ -15,6 +15,7 @@ import Opportunities from "./pages/Opportunities";
 import Outlook from "./pages/Outlook";
 import Requirements from "./pages/Requirements";
 import AdminUsers from "./pages/AdminUsers";
+import AgentsHealth from "./pages/AgentsHealth";
 import IntelReports from "./pages/IntelReports";
 import ResetPasswordPage from "./pages/ResetPassword";
 import Sources from "./pages/Sources";
@@ -101,6 +102,7 @@ export default function App() {
               path="/admin/users"
               element={me.data.is_admin ? <AdminUsers me={me.data} /> : <AdminOnly />}
             />
+            <Route path="/admin/agents" element={me.data.is_admin ? <AgentsHealth /> : <AdminOnly />} />
             <Route path="/admin/intel-reports" element={me.data.is_admin ? <IntelReports /> : <AdminOnly />} />
             <Route path="*" element={<p className="text-muted">Page not found.</p>} />
           </Routes>

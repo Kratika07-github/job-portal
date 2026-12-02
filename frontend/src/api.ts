@@ -715,6 +715,21 @@ export type PipelineGap = {
   recommendations: { kind: string; count: number; title: string; detail: string; link: string }[];
   timing_note: string;
 };
+/** Agents health (admins): the five agents' checks; status = the worst check (info / off do not count). */
+export type HealthLevel = "ok" | "warning" | "critical" | "info" | "off";
+export type AgentsHealth = {
+  status: HealthLevel;
+  checked_at: string;
+  agents: {
+    agent: string;
+    name: string;
+    status: HealthLevel;
+    summary: string;
+    checks: { label: string; value: string; level: HealthLevel; note: string | null }[];
+  }[];
+};
+export const fetchAgentsHealth = () => request<AgentsHealth>("/v1/agents/health");
+
 export const fetchPipelineGap = () => request<PipelineGap>("/v1/forecast/pipeline-gap");
 
 export type CommandCenterFilters = { days: number; roleFamily?: string; country?: string; source?: string; offshore?: string };

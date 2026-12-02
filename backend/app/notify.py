@@ -37,6 +37,7 @@ KINDS = {
     "agent5.forecast": "Agent 5 demand forecast (live / held back)",
     "agent4.tuning": "Agent 4 tuning report (ready / suggested thresholds)",
     "requirement": "New buyer requirements to review",
+    "agents": "Agents health: an agent is behind or stopped",
     "eligibility.expiring": "Company answers about India delivery expiring (ask again)",
 }
 
@@ -193,6 +194,12 @@ def _storage(now: datetime, log) -> None:
                key=f"storage:{i + 1}:{step}", dedupe_hours=24 * 7, now=now, log=log)
 
 
+def _agents(now: datetime, log) -> None:
+    from app.agents_health import notify_problems
+
+    notify_problems(now, log)
+
+
 def after_fetch(started: datetime, targets_before: dict | None = None, log=print) -> None:
     """Notifications for what changed in this fetch; each check on its own (one failing does not stop the rest)."""
     now = datetime.now(timezone.utc)
@@ -200,6 +207,7 @@ def after_fetch(started: datetime, targets_before: dict | None = None, log=print
                        ("opportunities", lambda: _opportunities(started, now, log)),
                        ("targets", lambda: _targets(targets_before or {}, now, log)),
                        ("health", lambda: _health(now, log)),
+                       ("agents", lambda: _agents(now, log)),
                        ("storage", lambda: _storage(now, log)),
                        ("prune", lambda: prune(now))):
         try:

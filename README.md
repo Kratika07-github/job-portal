@@ -393,6 +393,22 @@ expires. Answers saved before 2 Dec count as company-wide, from the day they wer
 `POST /v1/jobs/{id}/company-eligibility` takes `scope` = `company` | `skill_area` | `job`.
 Tests: `tests/test_eligibility_memory_scopes.py`.
 
+## Agents health (`backend/app/agents_health.py`, admins: sidebar "Agents health")
+
+One page (and `GET /v1/agents/health`, admins only) with the five agents' checks, OK / Warning / Problem each, so an
+agent that stops quietly is seen:
+
+| Agent | Checks |
+| --- | --- |
+| 1 Market Radar | last finished fetch (warning after 3 h, problem after 12 h), scheduler running, source problems, new jobs in 24 h |
+| 2 Job Intelligence | coverage on the current rules (warning under 90%, problem under 70%), rules version, last processed |
+| 3 Offshore Feasibility | share of processed jobs with a label (warning under 90%), last assessed, company answers expiring |
+| 4 Trigger Detective | last recorded day (warning after 1 day, problem after 3, with the reason: e.g. waiting for Agent 2 coverage), history, signals, open opportunities, SEC EDGAR on / off |
+| 5 Demand Forecast | weekly forecast state and age, tuning report, offers pipeline |
+
+After every fetch the admins get a bell (kind `agents`) for an agent at Warning or Problem, once a day per agent and
+level. Tests: `tests/test_agents_health.py`.
+
 ## API
 
 | Method | Path | Purpose |
