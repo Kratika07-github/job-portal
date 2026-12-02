@@ -16,7 +16,7 @@ import {
 
 const LEVEL_DOT: Record<NotificationLevel, string> = {
   info: "bg-brand",
-  warning: "bg-[#F79009]",
+  warning: "bg-warning",
   critical: "bg-danger",
 };
 const LEVEL_TEXT: Record<NotificationLevel, string> = { info: "Info", warning: "Warning", critical: "Critical" };
@@ -120,7 +120,7 @@ export default function NotificationBell() {
           role="dialog"
           aria-label="Notifications"
           style={{ top: pos.top, left: pos.left, width: Math.min(380, window.innerWidth - 16) }}
-          className="fixed z-50 max-h-[70vh] flex flex-col bg-white border border-line rounded-xl shadow-[0_12px_24px_-4px_rgba(16,24,40,0.12)]"
+          className="fixed z-50 max-h-[70vh] flex flex-col bg-white border border-line rounded-xl shadow-[var(--shadow-pop)]"
         >
           <div className="flex items-center justify-between gap-2 px-4 py-3 border-b border-line-soft">
             <h2 className="m-0 text-sm font-semibold text-ink">Notifications</h2>

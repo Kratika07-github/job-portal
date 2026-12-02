@@ -52,7 +52,7 @@ const UNITS = ["hour", "day", "week", "month", "year"] as const;
 const SUGGEST_LABEL: Partial<Record<OpportunityStatus, string>> = { buyer_qualification: "Qualifying" };
 
 const today = () => new Date().toISOString().slice(0, 10);
-const field = "min-h-10 box-border px-3 border border-[#D0D5DD] rounded-lg text-sm bg-white";
+const field = "min-h-10 box-border px-3 border border-line-strong rounded-lg text-sm bg-white";
 
 /** Openings that can be named on a submitted / interview / placed step (from the evidence list). */
 export type StepJob = { id: number; title: string | null };
@@ -170,11 +170,11 @@ export default function SalesSteps({ id, jobs }: { id: number; jobs: StepJob[] }
           >
             Move to {SUGGEST_LABEL[suggest] ?? suggest}
           </button>
-          <button type="button" onClick={() => setSuggest(null)} className="min-h-9 px-3 rounded-lg text-sm font-semibold bg-white border border-[#D0D5DD]">
+          <button type="button" onClick={() => setSuggest(null)} className="min-h-9 px-3 rounded-lg text-sm font-semibold bg-white border border-line-strong">
             Not now
           </button>
           {accept.isError ? (
-            <span role="alert" className="text-xs text-[#B42318]">
+            <span role="alert" className="text-xs text-danger">
               {accept.error instanceof Error ? accept.error.message : String(accept.error)}
             </span>
           ) : null}
@@ -304,7 +304,7 @@ export default function SalesSteps({ id, jobs }: { id: number; jobs: StepJob[] }
             placeholder="e.g. spoke to the delivery lead"
             className={field}
           />
-          <span className="font-semibold text-[#9A3412]">No personal data about candidates (no names, CVs or contact details).</span>
+          <span className="font-semibold text-orange">No personal data about candidates (no names, CVs or contact details).</span>
         </label>
 
         <div className="flex flex-wrap items-center gap-2">
@@ -319,7 +319,7 @@ export default function SalesSteps({ id, jobs }: { id: number; jobs: StepJob[] }
           <span className="text-xs text-muted">Steps cannot be edited: add a new step with a note to correct one.</span>
         </div>
         {add.isError ? (
-          <p role="alert" className="m-0 text-xs text-[#B42318]">
+          <p role="alert" className="m-0 text-xs text-danger">
             {add.error instanceof Error ? add.error.message : String(add.error)}
           </p>
         ) : null}

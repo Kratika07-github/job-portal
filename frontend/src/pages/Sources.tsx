@@ -1,238 +1,260 @@
-import { useQuery } from "@tanstack/react-query";
+import { useState, type FormEvent } from "react";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 
-import { fetchAtsBoards, fetchAtsSummary, fetchSourceHealth, type SourceProblem } from "../api";
-import FetchButton from "../components/FetchButton";
-import { Card, ErrorBox, Loading, PageHeader, SectionTitle, SourceBadge, StatusPill } from "../components/ui";
+import { addAtsBoard, fetchAtsBoards, fetchAtsSummary, fetchSourceHealth, fetchStats, updateSource, type AtsBoard, type Source } from "../api";
+import {
+  Badge, Banner, Button, Card, CardHeader, ErrorState, inputCls, labelCls, LoadingRows, MiniStat, PageHeader, Segmented, selectCls, StatCard, tdCls, thCls,
+} from "../components/kit";
+import { RankList } from "../components/kit/charts";
+import { sourceName, SourceBadge, StatusPill, SOURCE_NAMES } from "../components/ui";
 import { useSync } from "../hooks/useSync";
-import { formatDateTime } from "../lib/format";
+import { formatDateTime, timeAgo } from "../lib/format";
 
-function MiniStat({ label, value }: { label: string; value: string | number }) {
+type Tab = "sources" | "quality" | "boards";
+
+const FIELD_LABELS: Record<string, string> = {
+  company: "Company", location: "Location", countries: "Countries", employment: "Employment", salary: "Salary",
+  tags: "Tags", description: "Description", apply_url: "Apply URL", posted: "Posted",
+};
+const cellCls = (v: number) => (v >= 90 ? "bg-success-soft text-success" : v >= 50 ? "bg-[#EEF2EF] text-body" : "bg-orange-soft text-orange");
+const BOARD_PROVIDERS: AtsBoard["provider"][] = ["greenhouse", "lever", "ashby", "workday", "smartrecruiters", "workable_board", "recruitee", "personio", "teamtailor", "breezy", "bamboohr", "rippling"];
+
+function SourceRow({ src }: { src: Source }) {
+  const qc = useQueryClient();
+  const m = useMutation({
+    mutationFn: (body: { priority?: Source["priority"]; access_status?: Source["access_status"] }) => updateSource(src.name, body),
+    onSuccess: () => { qc.invalidateQueries({ queryKey: ["sources"] }); qc.invalidateQueries({ queryKey: ["source-health"] }); },
+  });
   return (
-    <div className="flex flex-col gap-1">
-      <span className="text-xs text-muted font-medium">{label}</span>
-      <span className="font-display text-2xl font-semibold">{value}</span>
-    </div>
+    <tr className="align-top hover:bg-hover">
+      <td className={tdCls}>
+        <div className="font-bold flex items-center gap-2 flex-wrap">{src.display_name}{src.access_status !== "approved" ? <Badge tone={src.access_status === "blocked" ? "danger" : "warning"}>{src.access_status}</Badge> : null}</div>
+        <div className="text-xs text-muted break-all max-w-[260px]">{src.base_url}</div>
+      </td>
+      <td className={`${tdCls} text-body`}>{src.access_method}</td>
+      <td className={tdCls}>
+        <div className="text-body">{timeAgo(src.last_sync_at)}</div>
+        <div className="text-xs text-muted">{src.schedule_hours ? `every ${src.schedule_hours}h · next ${formatDateTime(src.next_run_at)}` : "by hand"}</div>
+      </td>
+      <td className={`${tdCls} tnum`}>{src.last_new_jobs ?? "—"} <span className="text-muted">/ {src.last_job_count ?? "—"}</span></td>
+      <td className={`${tdCls} tnum`}>{src.failure_count}</td>
+      <td className={tdCls}>
+        <StatusPill status={src.status} />
+        {src.last_error ? <div className="mt-1.5 text-xs text-danger max-w-[240px] break-words">{src.last_error}</div> : null}
+      </td>
+      <td className={tdCls}>
+        <div className="flex flex-col gap-1.5 min-w-[140px]">
+          <label className="sr-only" htmlFor={`prio-${src.name}`}>Priority of {src.display_name}</label>
+          <select id={`prio-${src.name}`} value={src.priority} disabled={m.isPending} onChange={(e) => m.mutate({ priority: e.target.value as Source["priority"] })} className={`${selectCls} min-h-9 text-[13px]`}>
+            <option value="high">High priority</option><option value="normal">Normal priority</option><option value="low">Low priority</option>
+          </select>
+          <label className="sr-only" htmlFor={`acc-${src.name}`}>Access of {src.display_name}</label>
+          <select id={`acc-${src.name}`} value={src.access_status} disabled={m.isPending}
+            onChange={(e) => {
+              const v = e.target.value as Source["access_status"];
+              if (v !== "approved" && !window.confirm(`${v === "paused" ? "Pause" : "Block"} ${src.display_name}? It will not be fetched until approved again.`)) return;
+              m.mutate({ access_status: v });
+            }} className={`${selectCls} min-h-9 text-[13px]`}>
+            <option value="approved">Approved</option><option value="paused">Paused</option><option value="blocked">Blocked</option>
+          </select>
+          {m.isError ? <span role="alert" className="text-xs text-danger">{(m.error as Error).message}</span> : null}
+        </div>
+      </td>
+    </tr>
   );
 }
 
-const LEVEL_STYLE: Record<SourceProblem["level"], string> = {
-  critical: "bg-[#FEF3F2] text-[#B42318] border-[#FECDCA]",
-  warning: "bg-[#FFFAEB] text-[#B54708] border-[#FEDF89]",
-  info: "bg-[#F9FAFB] text-muted border-line-soft",
-};
-
-function HealthBanner({ problems }: { problems: SourceProblem[] }) {
-  const serious = problems.filter((p) => p.level !== "info");
-  if (!serious.length) return null;
-  const critical = serious.some((p) => p.level === "critical");
+function AddBoard() {
+  const qc = useQueryClient();
+  const [provider, setProvider] = useState<string>("greenhouse");
+  const [slug, setSlug] = useState("");
+  const [company, setCompany] = useState("");
+  const m = useMutation({
+    mutationFn: () => addAtsBoard(provider, slug.trim(), company.trim()),
+    onSuccess: () => { setSlug(""); setCompany(""); qc.invalidateQueries({ queryKey: ["ats-boards"] }); qc.invalidateQueries({ queryKey: ["ats-summary"] }); },
+  });
+  const submit = (e: FormEvent) => { e.preventDefault(); if (slug.trim()) m.mutate(); };
   return (
-    <div
-      role="alert"
-      className={`rounded-xl border px-5 py-4 flex flex-col gap-2 ${critical ? LEVEL_STYLE.critical : LEVEL_STYLE.warning}`}
-    >
-      <div className="font-semibold text-sm">
-        {serious.length} source{serious.length === 1 ? "" : "s"} need{serious.length === 1 ? "s" : ""} attention
+    <form onSubmit={submit} className="flex flex-wrap items-end gap-3 p-4 rounded-2xl bg-[#F7FAF8] border border-line">
+      <div className="flex flex-col gap-1.5 flex-[1_1_160px]">
+        <label htmlFor="b-prov" className={labelCls}>ATS</label>
+        <select id="b-prov" value={provider} onChange={(e) => setProvider(e.target.value)} className={selectCls}>
+          {BOARD_PROVIDERS.map((p) => <option key={p} value={p}>{sourceName(p)}</option>)}
+        </select>
       </div>
-      <ul className="m-0 pl-0 list-none flex flex-col gap-1 text-sm">
-        {serious.map((p) => (
-          <li key={`${p.source}-${p.kind}`} className="flex gap-2 items-baseline">
-            <span className="text-xs font-semibold uppercase tracking-wide shrink-0">{p.level === "critical" ? "Critical" : "Warning"}</span>
-            <span>
-              <span className="font-semibold">{p.display_name}</span> · {p.message}
-              {p.since ? <span className="opacity-75"> (last OK {formatDateTime(p.since)})</span> : null}
-            </span>
-          </li>
-        ))}
-      </ul>
-    </div>
+      <div className="flex flex-col gap-1.5 flex-[1_1_180px]">
+        <label htmlFor="b-slug" className={labelCls}>Board slug</label>
+        <input id="b-slug" value={slug} onChange={(e) => setSlug(e.target.value)} placeholder="e.g. stripe" required className={inputCls} />
+      </div>
+      <div className="flex flex-col gap-1.5 flex-[2_1_220px]">
+        <label htmlFor="b-co" className={labelCls}>Company name (optional)</label>
+        <input id="b-co" value={company} onChange={(e) => setCompany(e.target.value)} placeholder="e.g. Stripe" className={inputCls} />
+      </div>
+      <Button type="submit" variant="primary" icon="plus" disabled={m.isPending || !slug.trim()}>{m.isPending ? "Checking…" : "Add board"}</Button>
+      <p className="m-0 basis-full text-xs text-muted">The board is checked first and switched on only if it lists open jobs.</p>
+      {m.isError ? <div className="basis-full"><ErrorState error={m.error} compact /></div> : null}
+      {m.data ? <div className="basis-full"><Banner tone="success" icon="check">Added {m.data.provider}/{m.data.slug} · {m.data.open_jobs ?? 0} open jobs · {m.data.enabled ? "fetching on" : "not switched on"}</Banner></div> : null}
+    </form>
   );
 }
 
 export default function Sources() {
+  const [tab, setTab] = useState<Tab>("sources");
   const { sources, running, start, startError } = useSync();
-  const atsSummary = useQuery({ queryKey: ["ats-summary"], queryFn: fetchAtsSummary });
   const health = useQuery({ queryKey: ["source-health"], queryFn: fetchSourceHealth, refetchInterval: 60_000 });
-  const atsBoards = useQuery({ queryKey: ["ats-boards"], queryFn: fetchAtsBoards });
+  const stats = useQuery({ queryKey: ["stats"], queryFn: fetchStats });
+  const atsSummary = useQuery({ queryKey: ["ats-summary"], queryFn: fetchAtsSummary });
+  const atsBoards = useQuery({ queryKey: ["ats-boards"], queryFn: fetchAtsBoards, enabled: tab === "boards" });
+  const list = sources.data?.sources ?? [];
+  const ok = list.filter((s) => s.status === "ok").length;
   const s = atsSummary.data;
+  const fieldKeys = Object.keys(FIELD_LABELS);
 
   return (
     <>
       <PageHeader
+        eyebrow="Admin"
         title="Sources"
-        subtitle={
-          sources.data?.scheduler_on
-            ? "Public job APIs in the Source Registry · automatic fetch is on"
-            : "Public job APIs in the Source Registry · automatic fetch is off (Fetch button only)"
-        }
-        action={<FetchButton running={running} onClick={start} />}
+        subtitle={sources.data ? (sources.data.scheduler_on ? "Automatic fetching is on" : "Automatic fetching is off: use Fetch latest jobs") : "Job sources, data quality and company ATS boards"}
+        actions={<Button variant="primary" icon="refresh" onClick={start} disabled={running} className={running ? "[&>svg]:animate-spin" : ""}>{running ? "Fetching…" : "Fetch latest jobs"}</Button>}
       />
-      {startError ? <ErrorBox error={startError} /> : null}
-      {health.data ? <HealthBanner problems={health.data.problems} /> : null}
-      {sources.isError ? <ErrorBox error={sources.error} /> : null}
-      {sources.isLoading ? <Loading /> : null}
+      {running ? <Banner tone="brand" icon="refresh">Fetching jobs from all sources. This page refreshes every few seconds until it finishes.</Banner> : null}
+      {startError ? <ErrorState error={startError} /> : null}
 
-      {sources.data ? (
-        <Card className="p-0 overflow-hidden">
-          <div className="overflow-x-auto">
-            <table className="w-full min-w-[880px] border-collapse text-sm">
-              <thead>
-                <tr className="text-left text-muted text-xs uppercase tracking-wide bg-[#F9FAFB]">
-                  <th scope="col" className="px-5 py-2.5 font-semibold">Source</th>
-                  <th scope="col" className="px-3 py-2.5 font-semibold">Method</th>
-                  <th scope="col" className="px-3 py-2.5 font-semibold">Last sync</th>
-                  <th scope="col" className="px-3 py-2.5 font-semibold">Auto fetch</th>
-                  <th scope="col" className="px-3 py-2.5 font-semibold">New / seen</th>
-                  <th scope="col" className="px-3 py-2.5 font-semibold">Failures</th>
-                  <th scope="col" className="pl-3 pr-5 py-2.5 font-semibold">Status</th>
-                </tr>
-              </thead>
-              <tbody>
-                {sources.data.sources.map((src) => (
-                  <tr key={src.name} className="border-t border-line-soft align-top">
-                    <td className="px-5 py-3.5">
-                      <div className="font-semibold flex items-center gap-2 flex-wrap">
-                        {src.display_name}
-                        {src.access_status !== "approved" ? (
-                          <span className={`text-[11px] font-semibold uppercase tracking-wide rounded-full border px-2 py-0.5 ${LEVEL_STYLE.info}`}>
-                            {src.access_status}
-                          </span>
-                        ) : null}
-                        {src.priority === "high" ? (
-                          <span className="text-[11px] font-semibold uppercase tracking-wide rounded-full bg-[#EEF4FF] text-[#2A3E7A] px-2 py-0.5">
-                            high priority
-                          </span>
-                        ) : null}
-                      </div>
-                      <div className="text-xs text-muted break-all">{src.base_url}</div>
-                    </td>
-                    <td className="px-3 py-3.5 text-body">{src.access_method}</td>
-                    <td className="px-3 py-3.5 text-muted">{formatDateTime(src.last_sync_at)}</td>
-                    <td className="px-3 py-3.5 text-muted">
-                      {src.schedule_hours ? (
-                        <>
-                          <div>every {src.schedule_hours}h</div>
-                          <div className="text-xs">next {formatDateTime(src.next_run_at)}</div>
-                        </>
-                      ) : (
-                        "by hand"
-                      )}
-                    </td>
-                    <td className="px-3 py-3.5">
-                      {src.last_new_jobs ?? "—"} <span className="text-muted">/ {src.last_job_count ?? "—"}</span>
-                    </td>
-                    <td className="px-3 py-3.5">{src.failure_count}</td>
-                    <td className="pl-3 pr-5 py-3.5">
-                      <StatusPill status={src.status} />
-                      {src.last_error ? <div className="mt-1.5 text-xs text-[#B42318] max-w-[260px]">{src.last_error}</div> : null}
-                    </td>
-                  </tr>
+      <section aria-label="Source numbers" className="grid grid-cols-2 lg:grid-cols-4 gap-4">
+        <StatCard tone="dark" icon="database" label="Sources OK" loading={sources.isLoading} value={list.length ? `${ok} / ${list.length}` : "—"} hint={sources.data ? `${list.filter((x) => x.access_status !== "approved").length} paused or blocked` : undefined} />
+        <StatCard icon="alert" label="Problems" loading={health.isLoading} value={health.data ? health.data.counts.critical + health.data.counts.warning : "—"} hint={health.data ? `${health.data.counts.critical} critical · ${health.data.counts.warning} warnings` : undefined} />
+        <StatCard icon="briefcase" label="Jobs stored" loading={stats.isLoading} value={stats.data?.total_jobs.toLocaleString() ?? "—"} hint={stats.data ? `last sync ${timeAgo(stats.data.last_sync_at).toLowerCase()}` : undefined} />
+        <StatCard icon="layers" label="Live ATS open jobs" loading={atsSummary.isLoading} value={s?.live_open_jobs.toLocaleString() ?? "—"} hint={s ? `${(s.boards_by_status.verified ?? 0).toLocaleString()} verified boards` : undefined} />
+      </section>
+
+      <Segmented<Tab> label="Sources section" value={tab} onChange={setTab} options={[{ value: "sources", label: "Sources & health" }, { value: "quality", label: "Data quality" }, { value: "boards", label: "ATS boards" }]} />
+
+      {tab === "sources" ? (
+        <>
+          {health.isError ? <ErrorState error={health.error} compact /> : null}
+          {health.data && health.data.problems.length === 0 ? <Banner tone="success" icon="check">All sources are healthy.</Banner> : null}
+          {health.data && health.data.problems.length ? (
+            <Card className="flex flex-col gap-3">
+              <CardHeader title="Needs attention" subtitle="Checked every minute, worst first" />
+              <ul className="m-0 p-0 list-none flex flex-col gap-2">
+                {health.data.problems.map((p) => (
+                  <li key={`${p.source}-${p.kind}`} className="flex items-start gap-3 p-3 rounded-xl border border-line">
+                    <Badge tone={p.level === "critical" ? "danger" : p.level === "warning" ? "warning" : "info"} dot>{p.level}</Badge>
+                    <span className="flex-1 min-w-0 text-sm"><strong>{p.display_name}</strong> · {p.message}</span>
+                    {p.since ? <span className="text-xs text-muted whitespace-nowrap">last OK {formatDateTime(p.since)}</span> : null}
+                  </li>
                 ))}
-              </tbody>
-            </table>
-          </div>
-        </Card>
+              </ul>
+            </Card>
+          ) : null}
+          {sources.isError ? <ErrorState error={sources.error} onRetry={() => sources.refetch()} /> : null}
+          {sources.isLoading ? <Card><LoadingRows rows={8} /></Card> : null}
+          {list.length ? (
+            <Card padded={false} className="overflow-hidden">
+              <div className="overflow-x-auto">
+                <table className="w-full min-w-[1040px] border-collapse text-sm">
+                  <thead><tr>
+                    <th scope="col" className={thCls}>Source</th><th scope="col" className={thCls}>Method</th><th scope="col" className={thCls}>Last sync</th>
+                    <th scope="col" className={thCls}>New / seen</th><th scope="col" className={thCls}>Failures</th><th scope="col" className={thCls}>Status</th><th scope="col" className={thCls}>Controls</th>
+                  </tr></thead>
+                  <tbody>{list.map((src) => <SourceRow key={src.name} src={src} />)}</tbody>
+                </table>
+              </div>
+            </Card>
+          ) : null}
+        </>
       ) : null}
 
-      <Card className="flex flex-col gap-5">
-        <div className="flex flex-col gap-1">
-          <SectionTitle>Company ATS boards (Greenhouse, Lever, Ashby)</SectionTitle>
-          <p className="m-0 text-sm text-muted">
-            Boards come from the seed lists in <code className="text-xs">data/seeds/</code> (
-            <code className="text-xs">python -m app.ats.import_seeds</code>) and from checking our companies' names (
-            <code className="text-xs">python -m app.ats.discover</code>). Only live, verified boards are fetched.
-          </p>
-        </div>
+      {tab === "quality" ? (
+        <>
+          {stats.isError ? <ErrorState error={stats.error} onRetry={() => stats.refetch()} /> : null}
+          {stats.isLoading ? <Card><LoadingRows rows={8} /></Card> : null}
+          {stats.data ? (
+            <div className="grid grid-cols-1 xl:grid-cols-3 gap-4 items-start">
+              <Card className="flex flex-col gap-4">
+                <CardHeader title="Jobs by source" subtitle={`${stats.data.cross_source_duplicates.toLocaleString()} cross-source duplicates (same company + title)`} />
+                <RankList items={[...stats.data.by_source].sort((a, b) => b.count - a.count).map((b) => ({ key: b.source, label: b.display_name, value: b.count }))} />
+              </Card>
+              <Card padded={false} className="xl:col-span-2 overflow-hidden">
+                <div className="p-5 sm:p-6 pb-3"><CardHeader title="Field completeness by source" subtitle="Share of jobs where each field is filled · orange = under 50%" /></div>
+                <div className="overflow-x-auto">
+                  <table className="w-full min-w-[820px] border-collapse text-sm">
+                    <thead><tr>
+                      <th scope="col" className={thCls}>Source</th>
+                      {fieldKeys.map((k) => <th key={k} scope="col" className={`${thCls} text-center`}>{FIELD_LABELS[k]}</th>)}
+                    </tr></thead>
+                    <tbody>
+                      {stats.data.completeness.map((row) => (
+                        <tr key={row.source}>
+                          <th scope="row" className={`${tdCls} text-left font-semibold`}>{row.display_name}</th>
+                          {fieldKeys.map((k) => {
+                            const v = row.fields[k] ?? 0;
+                            return <td key={k} className={`${tdCls} text-center`}><span className={`inline-block min-w-[50px] px-2 py-1 rounded-md text-xs font-bold tnum ${cellCls(v)}`}>{v}%</span></td>;
+                          })}
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              </Card>
+            </div>
+          ) : null}
+        </>
+      ) : null}
 
-        {atsSummary.isError ? <ErrorBox error={atsSummary.error} /> : null}
-        {s ? (
-          <div className="grid grid-cols-[repeat(auto-fit,minmax(140px,1fr))] gap-4">
-            <MiniStat label="Live boards" value={s.boards_by_status.verified ?? 0} />
-            <MiniStat label="Greenhouse" value={s.live_by_provider.greenhouse ?? 0} />
-            <MiniStat label="Lever" value={s.live_by_provider.lever ?? 0} />
-            <MiniStat label="Ashby" value={s.live_by_provider.ashby ?? 0} />
-            <MiniStat label="Workday" value={s.live_by_provider.workday ?? 0} />
-            <MiniStat label="SmartRecruiters" value={s.live_by_provider.smartrecruiters ?? 0} />
-            <MiniStat label="Oracle" value={s.live_by_provider.oracle ?? 0} />
-            <MiniStat label="Eightfold" value={s.live_by_provider.eightfold ?? 0} />
-            <MiniStat label="Jibe (iCIMS)" value={s.live_by_provider.jibe ?? 0} />
-            <MiniStat label="Phenom" value={s.live_by_provider.phenom ?? 0} />
-            <MiniStat label="SuccessFactors" value={s.live_by_provider.successfactors ?? 0} />
-            <MiniStat label="Radancy" value={s.live_by_provider.radancy ?? 0} />
-            <MiniStat label="Careers page" value={s.live_by_provider.careerpage ?? 0} />
-            <MiniStat label="Careers sitemap" value={s.live_by_provider.sitemap ?? 0} />
-            <MiniStat label="Workable (company)" value={s.live_by_provider.workable_board ?? 0} />
-            <MiniStat label="Dayforce" value={s.live_by_provider.dayforce ?? 0} />
-            <MiniStat label="CyberCoders" value={s.live_by_provider.cybercoders ?? 0} />
-            <MiniStat label="HealthCare Support" value={s.live_by_provider.healthcaresupport ?? 0} />
-            <MiniStat label="Adecco Group sites" value={s.live_by_provider.adeccogroup ?? 0} />
-            <MiniStat label="Judge Group" value={s.live_by_provider.judge ?? 0} />
-            <MiniStat label="Avionte" value={s.live_by_provider.avionte ?? 0} />
-            <MiniStat label="Amazon" value={s.live_by_provider.amazon ?? 0} />
-            <MiniStat label="Gem" value={s.live_by_provider.gem ?? 0} />
-            <MiniStat label="KPMG US" value={s.live_by_provider.kpmg ?? 0} />
-            <MiniStat label="Tech Mahindra" value={s.live_by_provider.techmahindra ?? 0} />
-            <MiniStat label="GDKN" value={s.live_by_provider.gdkn ?? 0} />
-            <MiniStat label="Haley boards" value={s.live_by_provider.haley ?? 0} />
-            <MiniStat label="Apple" value={s.live_by_provider.apple ?? 0} />
-            <MiniStat label="Paylocity boards" value={s.live_by_provider.paylocity ?? 0} />
-            <MiniStat label="Atlassian" value={s.live_by_provider.atlassian ?? 0} />
-            <MiniStat label="Collabera" value={s.live_by_provider.collabera ?? 0} />
-            <MiniStat label="Recruitee" value={s.live_by_provider.recruitee ?? 0} />
-            <MiniStat label="Personio" value={s.live_by_provider.personio ?? 0} />
-            <MiniStat label="Teamtailor" value={s.live_by_provider.teamtailor ?? 0} />
-            <MiniStat label="Breezy HR" value={s.live_by_provider.breezy ?? 0} />
-            <MiniStat label="BambooHR" value={s.live_by_provider.bamboohr ?? 0} />
-            <MiniStat label="Rippling" value={s.live_by_provider.rippling ?? 0} />
-            <MiniStat label="Open jobs on live boards" value={s.live_open_jobs.toLocaleString()} />
-            <MiniStat label="Seed boards checked" value={s.seed_boards_checked} />
-            <MiniStat label="Empty / not found" value={(s.boards_by_status.empty ?? 0) + (s.boards_by_status.not_found ?? 0)} />
-            <MiniStat label="Name-check hit rate" value={`${s.hit_rate}%`} />
-          </div>
-        ) : null}
-
-        {atsBoards.isLoading ? <Loading /> : null}
-        {atsBoards.data && atsBoards.data.length === 0 ? (
-          <p className="m-0 text-sm text-muted">No boards found yet.</p>
-        ) : null}
-        {atsBoards.data && atsBoards.data.length > 0 ? (
-          <div className="overflow-x-auto">
-            <p className="m-0 mb-2 text-xs text-muted">Top {atsBoards.data.length} live boards by open jobs.</p>
-            <table className="w-full min-w-[820px] border-collapse text-sm">
-              <thead>
-                <tr className="text-left text-muted text-xs uppercase tracking-wide">
-                  <th scope="col" className="py-2 pr-3 font-semibold">Company</th>
-                  <th scope="col" className="p-2 font-semibold">ATS</th>
-                  <th scope="col" className="p-2 font-semibold">Board</th>
-                  <th scope="col" className="p-2 font-semibold">Open jobs</th>
-                  <th scope="col" className="p-2 font-semibold">Status</th>
-                  <th scope="col" className="py-2 pl-2 font-semibold">Last fetched</th>
-                </tr>
-              </thead>
-              <tbody>
-                {atsBoards.data.map((b) => (
-                  <tr key={b.id} className="border-t border-line-soft align-top">
-                    <td className="py-3 pr-3 font-medium">{b.company_name}</td>
-                    <td className="p-2"><SourceBadge source={b.provider} /></td>
-                    <td className="p-2 text-body">{b.slug}</td>
-                    <td className="p-2">{b.open_jobs ?? "—"}</td>
-                    <td className="p-2">
-                      <span
-                        className={`inline-block px-2.5 py-0.5 rounded-full text-xs font-semibold ${
-                          b.status === "verified" ? "bg-[#E7F6EC] text-[#11692F]" : "bg-[#FEF3E7] text-[#9A3412]"
-                        }`}
-                      >
-                        {b.status === "verified" ? "Verified" : "Unverified"}
-                      </span>
-                      {b.verify_reason ? <div className="mt-1 text-xs text-muted max-w-[280px]">{b.verify_reason}</div> : null}
-                    </td>
-                    <td className="py-3 pl-2 text-muted">{formatDateTime(b.last_synced_at)}</td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-        ) : null}
-      </Card>
+      {tab === "boards" ? (
+        <>
+          {atsSummary.isError ? <ErrorState error={atsSummary.error} compact /> : null}
+          {s ? (
+            <Card className="flex flex-col gap-5">
+              <CardHeader title="Company ATS boards" subtitle="From the seed lists and from checking target company names. Only live, verified boards are fetched." />
+              <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
+                <MiniStat label="Companies checked" value={s.companies_checked.toLocaleString()} hint={`${s.companies_left.toLocaleString()} left to check`} />
+                <MiniStat label="Boards found" value={s.companies_found.toLocaleString()} hint={`${s.hit_rate}% name-check hit rate`} />
+                <MiniStat label="Seed boards checked" value={s.seed_boards_checked.toLocaleString()} />
+                <MiniStat label="Live open jobs" value={s.live_open_jobs.toLocaleString()} />
+              </div>
+              <div>
+                <h3 className="m-0 mb-3 text-xs font-bold uppercase tracking-wide text-muted">Live boards by ATS</h3>
+                <RankList items={Object.entries(s.live_by_provider).sort((a, b) => b[1] - a[1]).map(([k, v]) => ({ key: k, label: SOURCE_NAMES[k] ?? k, value: v }))} empty="No live boards yet." />
+              </div>
+              <AddBoard />
+            </Card>
+          ) : atsSummary.isLoading ? <Card><LoadingRows rows={6} /></Card> : null}
+          <Card padded={false} className="overflow-hidden">
+            <div className="p-5 sm:p-6 pb-3"><CardHeader title="Top live boards" subtitle="By open jobs (top 100)" /></div>
+            {atsBoards.isLoading ? <div className="px-6 pb-6"><LoadingRows rows={6} /></div> : null}
+            {atsBoards.isError ? <div className="px-6 pb-6"><ErrorState error={atsBoards.error} compact onRetry={() => atsBoards.refetch()} /></div> : null}
+            {atsBoards.data && atsBoards.data.length === 0 ? <p className="m-0 px-6 pb-6 text-sm text-muted">No boards found yet.</p> : null}
+            {atsBoards.data && atsBoards.data.length ? (
+              <div className="overflow-x-auto">
+                <table className="w-full min-w-[820px] border-collapse text-sm">
+                  <thead><tr>
+                    <th scope="col" className={thCls}>Company</th><th scope="col" className={thCls}>ATS</th><th scope="col" className={thCls}>Board</th>
+                    <th scope="col" className={`${thCls} text-right`}>Open jobs</th><th scope="col" className={thCls}>Status</th><th scope="col" className={thCls}>Last fetched</th>
+                  </tr></thead>
+                  <tbody>
+                    {atsBoards.data.map((b) => (
+                      <tr key={b.id} className="align-top hover:bg-hover">
+                        <td className={`${tdCls} font-semibold`}>{b.company_name}</td>
+                        <td className={tdCls}><SourceBadge source={b.provider} /></td>
+                        <td className={`${tdCls} text-body`}>{b.slug}</td>
+                        <td className={`${tdCls} text-right tnum`}>{b.open_jobs ?? "—"}</td>
+                        <td className={tdCls}>
+                          <Badge tone={b.status === "verified" ? "success" : "orange"}>{b.status === "verified" ? "Verified" : "Unverified"}</Badge>
+                          {b.verify_reason ? <div className="mt-1 text-xs text-muted max-w-[280px]">{b.verify_reason}</div> : null}
+                        </td>
+                        <td className={`${tdCls} text-muted`}>{formatDateTime(b.last_synced_at)}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            ) : null}
+          </Card>
+        </>
+      ) : null}
     </>
   );
 }

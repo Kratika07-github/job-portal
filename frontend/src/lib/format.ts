@@ -101,12 +101,12 @@ export const label = (map: Record<string, string>, key: string | null | undefine
 
 /** Agent 3 labels, in sales order, with the tag colours and a one-line meaning. */
 export const ELIGIBILITY: Record<string, { cls: string; hint: string }> = {
-  Eligible: { cls: "bg-[#E7F6EC] text-[#11692F]", hint: "Can be supplied from India: nothing in the post rules it out and it is confirmed." },
-  Likely: { cls: "bg-[#E6F6F4] text-[#0E6F67]", hint: "No restriction; one side (location or engagement) is confirmed, the other is open." },
-  Review: { cls: "bg-[#FEF6E7] text-[#93370D]", hint: "Mixed signals or regulated data: a person should read the post." },
-  Unconfirmed: { cls: "bg-[#F2F4F7] text-[#475467]", hint: "Nothing confirms or rules out a team in India: ask the company." },
-  "Location limited": { cls: "bg-[#FFF1E6] text-[#B54708]", hint: "The listing's fields point outside India, but nothing is written: ask, don't reject." },
-  Restricted: { cls: "bg-[#FEE4E2] text-[#B42318]", hint: "The post says in writing that a team in India cannot do it." },
+  Eligible: { cls: "bg-success-soft text-success", hint: "Can be supplied from India: nothing in the post rules it out and it is confirmed." },
+  Likely: { cls: "bg-teal-soft text-teal", hint: "No restriction; one side (location or engagement) is confirmed, the other is open." },
+  Review: { cls: "bg-warning-soft text-warning", hint: "Mixed signals or regulated data: a person should read the post." },
+  Unconfirmed: { cls: "bg-hover text-muted", hint: "Nothing confirms or rules out a team in India: ask the company." },
+  "Location limited": { cls: "bg-orange-soft text-orange", hint: "The listing's fields point outside India, but nothing is written: ask, don't reject." },
+  Restricted: { cls: "bg-danger-soft text-danger", hint: "The post says in writing that a team in India cannot do it." },
 };
 
 /** Filter choices: the labels plus "Eligible or Likely" (the sales list). */

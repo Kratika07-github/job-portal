@@ -62,7 +62,7 @@ export default function LoginPage({ onSignedIn }: { onSignedIn: (user: User) => 
   return (
     <AuthShell title={TITLES[mode].title} subtitle={TITLES[mode].subtitle}>
       {mode !== "forgot" ? (
-        <div role="tablist" aria-label="Sign in or create account" className="flex gap-1 p-1 rounded-xl bg-[#F2F4F7]">
+        <div role="tablist" aria-label="Sign in or create account" className="flex gap-1 p-1 rounded-xl bg-hover">
           <button type="button" role="tab" aria-selected={mode === "login"} onClick={() => go("login")} className={tab(mode === "login")}>
             Sign in
           </button>
@@ -134,7 +134,7 @@ export default function LoginPage({ onSignedIn }: { onSignedIn: (user: User) => 
                 />
               </Field>
               {confirm.length > 0 && confirm !== password ? (
-                <span className="-mt-2 text-xs text-[#B42318]">The passwords do not match yet.</span>
+                <span className="-mt-2 text-xs text-danger">The passwords do not match yet.</span>
               ) : null}
             </>
           ) : null}

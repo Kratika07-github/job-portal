@@ -3,7 +3,7 @@ import { useState, type InputHTMLAttributes, type ReactNode } from "react";
 /** Pieces shared by the sign-in, create-account, forgot-password and reset-password screens. */
 
 export const inputClass =
-  "w-full min-h-11 box-border px-3 border border-[#D0D5DD] rounded-lg text-sm bg-white text-ink " +
+  "w-full min-h-11 box-border px-3 border border-line-strong rounded-lg text-sm bg-white text-ink " +
   "focus:outline-none focus:border-brand focus:ring-4 focus:ring-brand/10";
 
 export const primaryButton =
@@ -18,10 +18,10 @@ export function AuthShell({ title, subtitle, children }: { title: string; subtit
     <main className="min-h-screen bg-canvas flex">
       <aside
         aria-hidden="true"
-        className="hidden lg:flex w-[44%] max-w-[620px] flex-col justify-between p-12 text-white bg-[linear-gradient(150deg,#1e3a8a_0%,#1d4ed8_55%,#3b82f6_100%)]"
+        className="hidden lg:flex w-[44%] max-w-[620px] flex-col justify-between p-12 text-white bg-forest"
       >
         <div className="flex items-center gap-2.5">
-          <div className="w-9 h-9 rounded-lg bg-white/15 border border-white/25 flex items-center justify-center font-display font-bold">Z</div>
+          <div className="w-9 h-9 rounded-xl bg-white/10 flex items-center justify-center"><span className="w-3.5 h-3.5 rounded-[4px] bg-lime" /></div>
           <div className="flex flex-col">
             <span className="font-display font-semibold text-base">Ziventra</span>
             <span className="text-xs text-white/75">Job Intelligence</span>
@@ -30,16 +30,17 @@ export function AuthShell({ title, subtitle, children }: { title: string; subtit
 
         <div className="flex flex-col gap-8">
           <h2 className="m-0 font-display text-[34px] leading-tight font-semibold tracking-tight">
-            Find who is hiring engineers, before everyone else does.
+            See which global tech roles your team can deliver from India, before everyone else does.
           </h2>
           <ul className="m-0 p-0 list-none flex flex-col gap-4 text-[15px] text-white/90">
             {[
               "Fresh jobs from company career sites and ATS boards, every hour",
+              "AI reads every post for W2 / C2C, citizenship and India eligibility",
               "Target companies matched to their live openings",
-              "Filters for country, remote work and contract roles",
+              "Opportunities and market trends from real hiring signals",
             ].map((line) => (
               <li key={line} className="flex gap-3 items-start">
-                <span className="mt-0.5 shrink-0 w-5 h-5 rounded-full bg-white/20 flex items-center justify-center">
+                <span className="mt-0.5 shrink-0 w-5 h-5 rounded-full bg-lime text-forest flex items-center justify-center">
                   <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="3" strokeLinecap="round" strokeLinejoin="round">
                     <path d="M5 12l5 5L20 7" />
                   </svg>
@@ -56,15 +57,15 @@ export function AuthShell({ title, subtitle, children }: { title: string; subtit
       <div className="flex-1 flex items-center justify-center px-4 py-10">
         <div className="w-full max-w-[420px] flex flex-col gap-6">
           <div className="flex items-center gap-2.5 justify-center lg:hidden">
-            <div aria-hidden="true" className="w-9 h-9 rounded-lg bg-brand text-white flex items-center justify-center font-display font-bold">Z</div>
+            <div aria-hidden="true" className="w-9 h-9 rounded-xl bg-forest flex items-center justify-center"><span className="w-3.5 h-3.5 rounded-[4px] bg-lime" /></div>
             <div className="flex flex-col">
               <span className="font-display font-semibold text-base">Ziventra</span>
               <span className="text-xs text-muted">Job Intelligence</span>
             </div>
           </div>
-          <section aria-labelledby="auth-title" className="bg-white border border-line rounded-2xl p-7 shadow-[0_1px_3px_rgba(16,24,40,0.06)] flex flex-col gap-6">
+          <section aria-labelledby="auth-title" className="bg-white border border-line rounded-2xl p-7 shadow-[var(--shadow-card)] flex flex-col gap-6">
             <div className="flex flex-col gap-1.5">
-              <h1 id="auth-title" className="m-0 font-display text-[24px] font-semibold tracking-tight">{title}</h1>
+              <h1 id="auth-title" className="m-0 text-[24px] font-bold tracking-tight">{title}</h1>
               {subtitle ? <p className="m-0 text-sm text-muted">{subtitle}</p> : null}
             </div>
             {children}
@@ -136,11 +137,11 @@ export function passwordScore(pw: string): number {
 }
 
 const STRENGTH = [
-  { label: "Too short", bar: "bg-[#D0D5DD]", text: "text-muted" },
-  { label: "Weak", bar: "bg-[#F04438]", text: "text-[#B42318]" },
-  { label: "Fair", bar: "bg-[#F79009]", text: "text-[#B54708]" },
-  { label: "Good", bar: "bg-[#2E90FA]", text: "text-brand-dark" },
-  { label: "Strong", bar: "bg-[#12B76A]", text: "text-[#027A48]" },
+  { label: "Too short", bar: "bg-line-strong", text: "text-muted" },
+  { label: "Weak", bar: "bg-danger", text: "text-danger" },
+  { label: "Fair", bar: "bg-warning", text: "text-warning" },
+  { label: "Good", bar: "bg-chart-2", text: "text-brand-dark" },
+  { label: "Strong", bar: "bg-brand", text: "text-success" },
 ];
 
 export function PasswordStrength({ password }: { password: string }) {
@@ -161,7 +162,7 @@ export function PasswordStrength({ password }: { password: string }) {
 
 export function Alert({ tone, children }: { tone: "error" | "success"; children: ReactNode }) {
   const cls = tone === "error"
-    ? "bg-[#FEF3F2] border-[#FECDCA] text-[#B42318]"
-    : "bg-[#ECFDF3] border-[#ABEFC6] text-[#067647]";
+    ? "bg-danger-soft border-danger-line text-danger"
+    : "bg-success-soft border-[#C7E6D3] text-success";
   return <p role={tone === "error" ? "alert" : "status"} className={`m-0 p-3 rounded-lg border text-sm ${cls}`}>{children}</p>;
 }

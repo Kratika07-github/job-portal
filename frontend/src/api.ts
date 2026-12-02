@@ -775,3 +775,7 @@ export const updateSource = (name: string, body: { priority?: Source["priority"]
 
 /** GET /v1/outlook/accuracy: past forecasts against what happened (admins). Shape kept loose on purpose. */
 export const fetchForecastAccuracy = () => request<unknown>("/v1/outlook/accuracy");
+
+/** POST /v1/sources: add one company ATS board (admins). The backend checks it first; 400/409 explain why not. */
+export const addAtsBoard = (provider: string, slug: string, companyName: string) =>
+  request<{ provider: string; slug: string; open_jobs: number | null; status: string; enabled: boolean }>("/v1/sources", postJson({ provider, slug, company_name: companyName || null }));
