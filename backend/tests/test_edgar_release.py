@@ -138,7 +138,9 @@ class SixK(unittest.TestCase):
 
     def test_cover_then_news_in_the_6k_itself(self):
         cover = SIX_K_COVER.replace("<p>Indicate", "<p>Sea Containers, 18 Upper Ground</p><p>London SE1 9GL</p>"
-                                    "<p>(Address of principal executive office)</p><p>Indicate").replace("</body></html>", "")
+                                    "<p>(Address of principal executive office)</p><p>Indicate").replace(
+            "</body></html>", "<p>\u200bIndicate by check mark if the registrant is submitting the Form 6-K in paper as "
+                              "permitted by Regulation S-T Rule 101(b)(1): ___</p>")
         out = release.classify(cover + "<p>WPP Wins Global Media Account of Acme Brands</p><p>LONDON, Dec. 1, 2026 -- text</p>")
         self.assertEqual((out["headline"], out["kind"]), ("WPP Wins Global Media Account of Acme Brands", None))
 

@@ -97,13 +97,16 @@ def text_lines(raw: str) -> list[str]:
     raw = re.sub(r"(?is)<(script|style|head)\b.*?</\1\s*>", " ", raw or "")
     raw = _BLOCK.sub("\n", raw)
     raw = html.unescape(_TAG.sub(" ", raw)).replace("\xa0", " ")
-    return [ln for ln in (re.sub(r"\s+", " ", x).strip() for x in raw.splitlines()) if ln]
+    raw = re.sub(r"[\u200b-\u200f\ufeff]", "", raw)  # zero-width characters
+    return [ln for ln in (re.sub(r"\s+", " ", x).strip(" *\u2022\u25cf\u2610\u2612\u2611-") for x in raw.splitlines())
+            if ln]
 
 
 def headline_and_lead(raw: str) -> tuple[str | None, str]:
     lines = text_lines(raw)
     # a 6-K's cover page ends with the "Form 20-F / Form 40-F" check box: the news starts after it
-    cover = [i for i, ln in enumerate(lines[:80]) if re.search(r"form 40-f|form 20-f", ln, re.I)]
+    cover = [i for i, ln in enumerate(lines[:80])
+             if re.search(r"form 40-f|form 20-f|regulation s-t|indicate by check mark", ln, re.I)]
     if cover:
         lines = lines[cover[-1] + 1:]
     head, at = None, 0
