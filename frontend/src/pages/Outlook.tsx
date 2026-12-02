@@ -1,230 +1,191 @@
+import { useMemo, useState } from "react";
+import { Link } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
 
-import {
-  fetchOutlookForecast,
-  fetchOutlookTrends,
-  fetchTimeToFill,
-  type OutlookFamily,
-  type OutlookForecast,
-  type OutlookWeekHealth,
-} from "../api";
-import { Card, ErrorBox, Loading, PageHeader } from "../components/ui";
-import { formatDate } from "../lib/format";
+import { fetchIntelFacets, fetchOutlookForecast, fetchOutlookTrends, fetchTimeToFill, type OutlookFamily, type OutlookForecast } from "../api";
+import { Badge, Banner, Card, CardHeader, ErrorState, LoadingRows, PageHeader, Segmented, tdCls, thCls } from "../components/kit";
+import { RangeRows, RankList, Sparkline } from "../components/kit/charts";
+import { formatDate, label, ROLE_FAMILY_LABELS } from "../lib/format";
+import { EligibilityMixCard, WeeklyOpeningsCard } from "./dashboard/widgets";
 
-// Agent 5 (Demand Forecast) v0: weekly hiring per skill area and how long jobs stay open. Counts and direction
-// only, no prediction yet (design doc, 1 Dec). Weeks with gaps, low coverage or a rules change are shown but never
-// counted, so a broken fetch is never read as a hiring drop.
+type Sort = "change" | "volume" | "name";
 
-const W = 220;
-const H = 56;
-
-function Sparkline({ f }: { f: OutlookFamily }) {
-  const vals = f.weeks.map((w) => w.raw_new_openings);
-  const max = Math.max(1, ...vals);
-  const step = f.weeks.length > 1 ? W / (f.weeks.length - 1) : 0;
-  const x = (i: number) => i * step;
-  const y = (v: number) => H - 4 - (v / max) * (H - 12);
-  // the line joins healthy weeks only; a bad week breaks it and gets a hollow grey dot
-  const segments: string[] = [];
-  let current = "";
-  f.weeks.forEach((w, i) => {
-    if (w.ok) current += `${current ? "L" : "M"}${x(i).toFixed(1)} ${y(w.raw_new_openings).toFixed(1)}`;
-    else if (current) {
-      segments.push(current);
-      current = "";
-    }
-  });
-  if (current) segments.push(current);
-  const avg = f.weeks.map((w, i) => (w.avg4 != null ? `${x(i).toFixed(1)} ${y(w.avg4).toFixed(1)}` : null));
-  const avgPath = avg.reduce<string>((p, pt) => (pt ? `${p}${p ? "L" : "M"}${pt}` : p), "");
-  return (
-    <svg viewBox={`-4 0 ${W + 8} ${H}`} className="w-full h-14" role="img" aria-label={`${f.label}: weekly new openings`}>
-      {avgPath ? <path d={avgPath} fill="none" stroke="#98A2B3" strokeWidth="1.25" strokeDasharray="3 3" /> : null}
-      {segments.map((d) => (
-        <path key={d} d={d} fill="none" stroke="#1d4ed8" strokeWidth="2" strokeLinejoin="round" />
-      ))}
-      {f.weeks.map((w, i) =>
-        w.ok ? (
-          <circle key={w.week} cx={x(i)} cy={y(w.raw_new_openings)} r="2.5" fill="#1d4ed8">
-            <title>{`Week of ${formatDate(w.week)}: ${w.raw_new_openings} new openings`}</title>
-          </circle>
-        ) : (
-          <circle key={w.week} cx={x(i)} cy={y(w.raw_new_openings)} r="3" fill="white" stroke="#98A2B3" strokeWidth="1.25">
-            <title>{`Week of ${formatDate(w.week)}: not counted (incomplete week)`}</title>
-          </circle>
-        ),
-      )}
-    </svg>
-  );
+function lastCounted(f: OutlookFamily) {
+  return [...f.weeks].reverse().find((w) => w.ok);
 }
 
-function Direction({ f }: { f: OutlookFamily }) {
-  const d = f.direction;
-  if (!d) return <span className="text-xs text-muted">Not enough history</span>;
-  const pct = d.change_pct == null ? "" : ` ${d.change_pct > 0 ? "+" : ""}${d.change_pct}%`;
-  const cls =
-    d.label === "up" ? "bg-[#E7F6EC] text-[#11692F]" : d.label === "down" ? "bg-[#FEF3F2] text-[#B42318]" : "bg-[#F2F4F7] text-body";
-  const arrow = d.label === "up" ? "↑" : d.label === "down" ? "↓" : "→";
-  return (
-    <span className={`px-2 py-0.5 rounded-md text-xs font-semibold ${cls}`} title="Last 4 weeks vs the 4 weeks before">
-      {arrow}
-      {pct} vs previous 4 weeks
-    </span>
-  );
-}
-
-function WeekStrip({ weeks }: { weeks: OutlookWeekHealth[] }) {
-  return (
-    <div className="flex flex-wrap gap-1" aria-label="Week health">
-      {weeks.map((w) => (
-        <span
-          key={w.week}
-          title={`${formatDate(w.week)}: ${w.ok ? "counted" : w.note ?? "not counted"}`}
-          className={`px-1.5 py-0.5 rounded text-[11px] ${w.ok ? "bg-[#E7F6EC] text-[#11692F]" : "bg-[#F2F4F7] text-muted"}`}
-        >
-          {formatDate(w.week).replace(/,?\s\d{4}$/, "")}
-        </span>
-      ))}
-    </div>
-  );
-}
-
-function ForecastLine({ f, fc }: { f: OutlookFamily; fc: OutlookForecast | undefined }) {
-  const row = fc?.status === "live" ? fc.families.find((x) => x.role_family === f.role_family) : undefined;
-  if (!row) return null;
-  const change = row.last4 ? Math.round((100 * (row.total - row.last4)) / row.last4) : null;
-  return (
-    <span className="text-xs text-body" title="Forecast for the next 4 weeks; about 8 in 10 real totals fall in the range">
-      Next 4 weeks: <strong>~{Math.round(row.total)}</strong> ({Math.round(row.low)}–{Math.round(row.high)})
-      {change != null ? ` · ${change > 0 ? "+" : ""}${change}% vs last 4` : ""}
-    </span>
-  );
-}
-
-function ForecastStatus({ fc }: { fc: OutlookForecast | undefined }) {
+function ForecastNote({ fc }: { fc: OutlookForecast | undefined }) {
   if (!fc) return null;
   if (fc.status === "live") {
     const bt = fc.backtest;
     return (
       <p className="m-0 text-xs text-muted">
-        Forecast made {fc.week ? formatDate(fc.week) : "this week"} for the next {fc.horizon_weeks ?? 4} weeks
-        {bt && bt.mae_forecast != null
-          ? ` · on past data off by ${bt.mae_forecast} openings on average (simple guess: ${bt.mae_plain}); ${bt.inside_pct}% inside the range`
-          : ""}
+        Made {fc.week ? formatDate(fc.week) : "this week"} for the next {fc.horizon_weeks ?? 4} weeks. About 8 in 10 real totals fall inside the range.
+        {bt && bt.mae_forecast != null ? ` On past data it was off by ${bt.mae_forecast} openings on average (the simple guess "next 4 = last 4" was off by ${bt.mae_plain}); ${bt.inside_pct}% landed inside the range.` : ""}
       </p>
     );
   }
   return (
-    <p className="m-0 text-xs text-muted">
-      {fc.note ?? "Forecast: collecting data"}. It switches on by itself once there is enough history and it beats
-      the simple guess &quot;next 4 weeks = last 4 weeks&quot;.
-    </p>
+    <Banner tone="info" icon="clock">
+      {fc.status === "held_back" ? "Forecast held back" : "Forecast: collecting data"}
+      {fc.note ? ` · ${fc.note}` : ""}. It switches on by itself once there is enough history ({fc.ready_weeks} of {fc.needed_weeks} weeks) and it beats the simple guess.
+    </Banner>
   );
 }
 
+/** Market Intelligence (route /outlook): demand trends, momentum, forecast, eligibility and time to fill. Read-only. */
 export default function Outlook() {
-  const trends = useQuery({ queryKey: ["outlook-trends"], queryFn: () => fetchOutlookTrends(12), staleTime: 10 * 60_000 });
+  const trends = useQuery({ queryKey: ["outlook-trends", 12], queryFn: () => fetchOutlookTrends(12), staleTime: 10 * 60_000 });
   const ttf = useQuery({ queryKey: ["outlook-ttf"], queryFn: fetchTimeToFill, staleTime: 10 * 60_000 });
   const fc = useQuery({ queryKey: ["outlook-forecast"], queryFn: fetchOutlookForecast, staleTime: 10 * 60_000 });
+  const facets = useQuery({ queryKey: ["intel-facets"], queryFn: fetchIntelFacets, staleTime: 10 * 60_000, retry: false });
+  const [sort, setSort] = useState<Sort>("change");
   const t = trends.data;
+  const forecastLive = fc.data?.status === "live";
+
+  const rows = useMemo(() => {
+    const list = [...(t?.families ?? [])];
+    const vol = (f: OutlookFamily) => lastCounted(f)?.raw_new_openings ?? 0;
+    if (sort === "change") list.sort((a, b) => (b.direction?.change_pct ?? -1e9) - (a.direction?.change_pct ?? -1e9));
+    if (sort === "volume") list.sort((a, b) => vol(b) - vol(a));
+    if (sort === "name") list.sort((a, b) => a.label.localeCompare(b.label));
+    return list;
+  }, [t, sort]);
+  const skipped = t ? t.weeks.filter((w) => !w.ok) : [];
 
   return (
     <>
       <PageHeader
-        title="Demand outlook"
-        subtitle="Weekly hiring per skill area, how long jobs stay open, and a 4-week forecast once there is enough history."
+        title="Market Intelligence"
+        subtitle="Weekly demand per skill area, momentum, a 4-week forecast, India eligibility and how long jobs stay open"
       />
 
       {t && !t.enough_history ? (
-        <div role="status" className="p-4 rounded-lg bg-[#EEF2FF] border border-[#C7D2FE] text-sm text-body">
-          {t.note ?? "Not enough history yet"}. The direction appears after 8 complete weeks of daily records; until
-          then the lines show raw weekly counts.
-        </div>
+        <Banner tone="info" icon="clock">
+          {t.note ?? "Not enough history yet"}. Direction appears after 8 complete weeks of daily records ({t.history_days} of {t.needed_days} days so far); until then the lines show raw weekly counts.
+        </Banner>
+      ) : null}
+      {skipped.length ? (
+        <p className="m-0 -mt-2 text-xs text-muted">
+          Data health: {skipped.length} of {t?.weeks.length} weeks had gaps and are shown but not counted ({skipped.map((w) => `${formatDate(w.week)}${w.note ? `: ${w.note}` : ""}`).join("; ")}).
+        </p>
       ) : null}
 
-      <Card className="flex flex-col gap-4">
-        <div className="flex flex-wrap items-baseline justify-between gap-2">
-          <h2 className="m-0 text-base font-semibold">New tech openings per week, by skill area</h2>
-          <span className="text-xs text-muted">
-            Solid line: weekly count · dashed: 4-week average · hollow dot: incomplete week, not counted
-          </span>
-        </div>
-        {trends.isLoading ? <Loading /> : null}
-        {trends.error ? <ErrorBox error={trends.error} /> : null}
-        {t ? (
-          <>
-            <WeekStrip weeks={t.weeks} />
-            <ForecastStatus fc={fc.data} />
-            {t.families.length === 0 ? (
-              <p className="m-0 text-sm text-muted">No complete week recorded yet.</p>
-            ) : (
-              <ul className="m-0 p-0 list-none grid gap-3 [grid-template-columns:repeat(auto-fill,minmax(260px,1fr))]">
-                {t.families.map((f) => {
-                  const last = [...f.weeks].reverse().find((w) => w.ok);
-                  return (
-                    <li key={f.role_family} className="border border-line rounded-lg p-3 flex flex-col gap-2">
-                      <div className="flex items-baseline justify-between gap-2">
-                        <span className="text-sm font-semibold">{f.label}</span>
-                        <span className="text-xs text-muted">
-                          {last ? `${last.raw_new_openings} last week` : "no complete week"}
-                        </span>
-                      </div>
-                      <Sparkline f={f} />
-                      <Direction f={f} />
-                      <ForecastLine f={f} fc={fc.data} />
-                    </li>
-                  );
-                })}
-              </ul>
-            )}
-          </>
-        ) : null}
-      </Card>
+      <div className="grid grid-cols-1 xl:grid-cols-3 gap-4">
+        <div className="xl:col-span-2"><WeeklyOpeningsCard link={false} /></div>
+        <EligibilityMixCard />
+      </div>
 
-      <Card className="flex flex-col gap-3">
-        <div className="flex flex-wrap items-baseline justify-between gap-2">
-          <h2 className="m-0 text-base font-semibold">How long tech jobs stay open</h2>
-          <span className="text-xs text-muted">
-            Jobs that left their board in the last {ttf.data?.window_days ?? 90} days · numbers shown from{" "}
-            {ttf.data?.min_sample ?? 30} closed jobs
-          </span>
+      <Card padded={false} className="overflow-hidden">
+        <div className="p-5 sm:p-6 pb-4">
+          <CardHeader
+            title="Skill-area momentum"
+            subtitle="New tech openings per week (12 weeks). Change = last 4 weeks vs the 4 before. Dashed line: 4-week average; hollow dot: week not counted."
+            action={<Segmented<Sort> label="Sort momentum" value={sort} onChange={setSort} options={[{ value: "change", label: "Change" }, { value: "volume", label: "Volume" }, { value: "name", label: "A–Z" }]} />}
+          />
         </div>
-        {ttf.isLoading ? <Loading /> : null}
-        {ttf.error ? <ErrorBox error={ttf.error} /> : null}
-        {ttf.data?.sources_note ? <p className="m-0 text-xs text-muted">{ttf.data.sources_note}.</p> : null}
-        {ttf.data ? (
+        {trends.isLoading ? <div className="px-6 pb-6"><LoadingRows rows={6} /></div> : null}
+        {trends.isError ? <div className="px-6 pb-6"><ErrorState error={trends.error} onRetry={() => trends.refetch()} /></div> : null}
+        {t && rows.length === 0 ? <p className="m-0 px-6 pb-6 text-sm text-muted">No complete week recorded yet.</p> : null}
+        {rows.length ? (
           <div className="overflow-x-auto">
-            <table className="w-full text-sm border-collapse">
+            <table className="w-full min-w-[880px] border-collapse text-sm">
               <thead>
-                <tr className="text-left text-xs text-muted">
-                  <th className="py-2 pr-4 font-medium">Skill area</th>
-                  <th className="py-2 pr-4 font-medium text-right">Closed jobs</th>
-                  <th className="py-2 pr-4 font-medium text-right">Companies</th>
-                  <th className="py-2 pr-4 font-medium text-right">Median days open</th>
-                  <th className="py-2 pr-4 font-medium text-right">3 in 4 gone by (days)</th>
-                  <th className="py-2 font-medium">Reach out</th>
+                <tr>
+                  <th scope="col" className={thCls}>Skill area</th>
+                  <th scope="col" className={`${thCls} w-[240px]`}>12-week trend</th>
+                  <th scope="col" className={`${thCls} text-right`}>Last counted week</th>
+                  <th scope="col" className={`${thCls} text-right`}>Change</th>
+                  <th scope="col" className={`${thCls} text-right`}>{forecastLive ? "Next 4 weeks (range)" : "Forecast"}</th>
+                  <th scope="col" className={thCls}><span className="sr-only">Jobs</span></th>
                 </tr>
               </thead>
               <tbody>
-                {[{ role_family: "_all", label: "All tech", ...ttf.data.all_tech }, ...ttf.data.families].map((r) => (
-                  <tr key={r.role_family} className={`border-t border-line ${r.role_family === "_all" ? "font-semibold" : ""}`}>
-                    <td className="py-2 pr-4">{r.label}</td>
-                    <td className="py-2 pr-4 text-right tabular-nums">{r.closed}</td>
-                    <td className="py-2 pr-4 text-right tabular-nums">{r.companies ?? "—"}</td>
-                    <td className="py-2 pr-4 text-right tabular-nums">{r.median_days ?? "—"}</td>
-                    <td className="py-2 pr-4 text-right tabular-nums">{r.p75_days ?? "—"}</td>
-                    <td className="py-2 text-muted">
-                      {r.enough && r.reach_out_days != null
-                        ? `within ${r.reach_out_days} day${r.reach_out_days === 1 ? "" : "s"} to catch 3 in 4`
-                        : r.note}
-                    </td>
-                  </tr>
-                ))}
+                {rows.map((f) => {
+                  const last = lastCounted(f);
+                  const pct = f.direction?.change_pct;
+                  const fr = forecastLive ? fc.data!.families.find((x) => x.role_family === f.role_family) : undefined;
+                  return (
+                    <tr key={f.role_family} className="hover:bg-hover">
+                      <td className={`${tdCls} font-bold`}>{f.label}</td>
+                      <td className={tdCls}>
+                        <Sparkline values={f.weeks.map((w) => w.raw_new_openings)} avg={f.weeks.map((w) => w.avg4)} okMask={f.weeks.map((w) => w.ok)} height={40} label={`${f.label}: weekly new openings, last 12 weeks`} />
+                      </td>
+                      <td className={`${tdCls} text-right tnum`}>{last ? last.raw_new_openings.toLocaleString() : "—"}</td>
+                      <td className={`${tdCls} text-right`}>
+                        {pct != null ? <Badge tone={pct > 0 ? "success" : pct < 0 ? "danger" : "neutral"}>{pct > 0 ? "▲" : pct < 0 ? "▼" : "•"} {Math.abs(pct)}%</Badge> : <span className="text-xs text-muted">not enough history</span>}
+                      </td>
+                      <td className={`${tdCls} text-right tnum whitespace-nowrap`}>
+                        {fr ? <><strong>~{Math.round(fr.total).toLocaleString()}</strong> <span className="text-xs text-muted">({Math.round(fr.low).toLocaleString()}–{Math.round(fr.high).toLocaleString()})</span></> : <span className="text-xs text-muted">—</span>}
+                      </td>
+                      <td className={`${tdCls} text-right`}>
+                        <Link to={`/jobs?role=${f.role_family}&unique=1`} className="text-[13px] font-semibold text-brand no-underline hover:underline whitespace-nowrap">Jobs</Link>
+                      </td>
+                    </tr>
+                  );
+                })}
               </tbody>
             </table>
           </div>
         ) : null}
+        <div className="px-5 sm:px-6 py-4 border-t border-line">
+          {fc.isError ? <ErrorState error={fc.error} compact /> : <ForecastNote fc={fc.data} />}
+        </div>
       </Card>
+
+      <div className="grid grid-cols-1 xl:grid-cols-5 gap-4 items-start">
+        <Card className="xl:col-span-3 flex flex-col gap-4">
+          <CardHeader
+            title="How long tech jobs stay open"
+            subtitle={`Jobs that left their board in the last ${ttf.data?.window_days ?? 90} days · dot = median, bar = up to the day 3 in 4 are gone`}
+          />
+          {ttf.isLoading ? <LoadingRows rows={5} /> : null}
+          {ttf.isError ? <ErrorState error={ttf.error} compact onRetry={() => ttf.refetch()} /> : null}
+          {ttf.data ? (
+            <>
+              <RangeRows rows={[{ role_family: "_all", label: "All tech", ...ttf.data.all_tech }, ...ttf.data.families].map((r) => ({
+                key: r.role_family, label: r.label, median: r.enough ? r.median_days : null, p75: r.enough ? r.p75_days : null,
+                note: r.note ?? `only ${r.closed} closed`,
+              }))} />
+              <div className="overflow-x-auto">
+                <table className="w-full text-sm border-collapse">
+                  <thead>
+                    <tr>
+                      <th scope="col" className={thCls}>Skill area</th>
+                      <th scope="col" className={`${thCls} text-right`}>Closed jobs</th>
+                      <th scope="col" className={`${thCls} text-right`}>Companies</th>
+                      <th scope="col" className={thCls}>Reach out</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {[{ role_family: "_all", label: "All tech", ...ttf.data.all_tech }, ...ttf.data.families].map((r) => (
+                      <tr key={r.role_family} className={r.role_family === "_all" ? "font-bold" : ""}>
+                        <td className={tdCls}>{r.label}</td>
+                        <td className={`${tdCls} text-right tnum`}>{r.closed.toLocaleString()}</td>
+                        <td className={`${tdCls} text-right tnum`}>{r.companies ?? "—"}</td>
+                        <td className={`${tdCls} text-muted font-normal`}>
+                          {r.enough && r.reach_out_days != null ? `Within ${r.reach_out_days} day${r.reach_out_days === 1 ? "" : "s"} to catch 3 in 4` : r.note}
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+              {ttf.data.sources_note ? <p className="m-0 text-xs text-muted">{ttf.data.sources_note}.</p> : null}
+            </>
+          ) : null}
+        </Card>
+        <Card className="xl:col-span-2 flex flex-col gap-4">
+          <CardHeader title="Open tech jobs by skill area" subtitle="Right now, all assessed jobs (AI role family)" />
+          {facets.isLoading ? <LoadingRows rows={6} /> : null}
+          {facets.isError ? <ErrorState error={facets.error} compact /> : null}
+          {facets.data ? (
+            <RankList items={[...facets.data.role_family].sort((a, b) => b.count - a.count).slice(0, 10).map((r) => ({
+              key: r.name, label: <Link to={`/jobs?role=${r.name}`} className="text-ink no-underline hover:text-brand">{label(ROLE_FAMILY_LABELS, r.name)}</Link>, value: r.count,
+            }))} />
+          ) : null}
+        </Card>
+      </div>
     </>
   );
 }

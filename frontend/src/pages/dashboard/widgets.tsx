@@ -11,7 +11,7 @@ import { ELIGIBILITY_COLOR, ELIGIBILITY_ORDER, eligibilityTone, OPP_STATUS } fro
 const shortWeek = (iso: string) => new Date(iso + "T00:00:00").toLocaleDateString("en-IN", { day: "numeric", month: "short" });
 
 /** Total new tech openings per week (sum of all skill areas). Weeks the data-health check rejects are shown grey. */
-export function WeeklyOpeningsCard() {
+export function WeeklyOpeningsCard({ link = true }: { link?: boolean }) {
   const q = useQuery({ queryKey: ["outlook-trends", 12], queryFn: () => fetchOutlookTrends(12), staleTime: 10 * 60_000 });
   const t = q.data;
   const series = t
@@ -30,7 +30,7 @@ export function WeeklyOpeningsCard() {
       <CardHeader
         title="New tech openings per week"
         subtitle="All skill areas. Grey weeks had gaps in the data and are not counted."
-        action={<SectionLink to="/outlook">Market Intelligence</SectionLink>}
+        action={link ? <SectionLink to="/outlook">Market Intelligence</SectionLink> : undefined}
       />
       {q.isLoading ? <LoadingRows rows={5} /> : null}
       {q.isError ? <ErrorState error={q.error} compact onRetry={() => q.refetch()} /> : null}

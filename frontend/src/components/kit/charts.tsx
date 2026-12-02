@@ -72,7 +72,10 @@ export function Sparkline({ values, avg, okMask, width = 220, height = 48, label
   values: (number | null)[]; avg?: (number | null)[]; okMask?: boolean[]; width?: number; height?: number; label: string;
 }) {
   const nums = [...values, ...(avg ?? [])].filter((v): v is number => v != null);
-  const max = Math.max(1, ...nums), min = Math.min(0, ...nums);
+  // Scale to the data's own range (not from 0) so a weekly trend is readable; a flat series stays centred.
+  const hi = Math.max(...nums, 1), lo = Math.min(...nums, hi);
+  const pad = Math.max(1, (hi - lo) * 0.15);
+  const max = hi + pad, min = Math.max(0, lo - pad);
   const x = (i: number) => (values.length <= 1 ? width / 2 : (i * (width - 6)) / (values.length - 1) + 3);
   const y = (v: number) => height - 4 - ((v - min) / (max - min || 1)) * (height - 8);
   const path = (arr: (number | null)[]) => {
