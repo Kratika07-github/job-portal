@@ -286,3 +286,18 @@ area / client type only also our sales results in the period: companies contacte
 buyer-confirmed requirements, offers. Rates under 5 cases are shown as "—". Rows are sorted by offers, then
 requirements, then offshore fits (plan 5.2: not by posting volume). Sales records have no country or engagement, so
 those groupings leave the sales columns out rather than guess. Tests: `tests/test_segments.py`.
+
+## P (project evidence) and corroboration (`project.py`, 2 Dec)
+
+P in the score now counts from news signals in `demand_signals` (SEC EDGAR 8-K today; contract awards and press
+releases next). Strength per kind: contract award 90, major agreement 80, migration 80, expansion / acquisition 60,
+product launch / funding 50, leadership change 40; by age full for 30 days, x0.75 to 60, x0.5 to 90, then not counted;
+company-wide news (no skill area) x0.75. Several pieces combine as independent evidence (100 x (1 - product of
+(1 - s/100))), at most 2 of one kind. The score's maximum is 100 while a news source is on (EDGAR_STORE_ENABLED),
+else 70.
+
+Corroboration (plan 4.2): a trigger with a hiring signal (velocity or a past client hiring again) AND P > 0 is
+`corroborated`: a "detected" trigger moves to "corroborated" (history says which news), `signal.correlated` is
+written once, and it can still be prioritized as before. News alone makes no trigger (no skill area to put it on).
+`why` adds "news: major agreement signed (SEC 8-K, date)"; the Opportunities page shows a "Hiring + news" chip.
+Tests: `tests/test_demand_project.py`.

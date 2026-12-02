@@ -71,12 +71,18 @@ def _db():
     return main_db()
 
 
+def _score_max() -> float:
+    from app.demand import project
+
+    return 100.0 if project.news_enabled() else settings.SCORE_MAX_NOW
+
+
 def _summary(t: dict) -> dict:
     metrics = t.get("metrics") or {}
     return {
         "id": t["_id"], "company": t.get("company"), "company_key": t.get("company_key"),
         "role_family": t.get("role_family"), "target_id": t.get("target_id"), "demand_kind": t.get("demand_kind"),
-        "status": t.get("status"), "score": t.get("score"), "score_max_now": settings.SCORE_MAX_NOW, "h": t.get("h"), "f": t.get("f"),
+        "status": t.get("status"), "score": t.get("score"), "score_max_now": _score_max(), "h": t.get("h"), "f": t.get("f"),
         "c": t.get("c"), "p": t.get("p"), "r": t.get("r"), "f_provisional": t.get("f_provisional"),
         "signal_active": t.get("signal_active"), "low_history": bool(metrics.get("low_history")),
         # for the page (Kratika, 27 Nov): the first ~4 weeks show hiring volume, not acceleration
@@ -88,6 +94,7 @@ def _summary(t: dict) -> dict:
         "signal_types": t.get("signal_types") or ["hiring_velocity"],
         "past_client": "demand_recurrence" in (t.get("signal_types") or []),
         "relationship": metrics.get("relationship"), "account_owner": metrics.get("account_owner"),
+        "project": metrics.get("project"), "corroborated": bool(t.get("corroborated")),
         "recurrence": metrics.get("recurrence") or [],
         "excluded_reason": t.get("excluded_reason"), "why": t.get("why"), "next_action": t.get("next_action"),
         "first_detected_at": _iso(t.get("first_detected_at")), "last_scored_at": _iso(t.get("last_scored_at")),

@@ -33,7 +33,7 @@ const MIN_HISTORY_DAYS = 28; // below this the queue shows hiring volume, not ac
 
 const STATUS_LABELS: Record<OpportunityStatus, string> = {
   detected: "Detected",
-  corroborated: "Corroborated",
+  corroborated: "Corroborated (hiring + news)",
   prioritized: "Prioritized",
   buyer_qualification: "Qualifying",
   nurture: "Nurture",
@@ -126,11 +126,11 @@ function MiniStat({ label, value, hint }: { label: string; value: string | numbe
   );
 }
 
-/** Score out of what is possible today (70: project signals (news) are not on yet). */
+/** Score out of what is possible today (100 with a news source on, else 70). */
 function ScoreCell({ o }: { o: Opportunity }) {
   const max = o.score_max_now || 70;
   const pct = Math.max(0, Math.min(100, ((o.score ?? 0) / max) * 100));
-  const parts = `Hiring ${fmt(o.h)} · Relationship ${fmt(o.r)} · Offshore fit ${fmt(o.f)}${o.f_provisional ? " (provisional)" : ""} · Source ${fmt(o.c)}`;
+  const parts = `Hiring ${fmt(o.h)} · Project news ${fmt(o.p)} · Relationship ${fmt(o.r)} · Offshore fit ${fmt(o.f)}${o.f_provisional ? " (provisional)" : ""} · Source ${fmt(o.c)}`;
   return (
     <div className="flex flex-col gap-1 min-w-[90px]" title={parts}>
       <span className="tabular-nums font-semibold">
@@ -465,6 +465,7 @@ export default function Opportunities({ user }: { user: User }) {
                         </button>
                         <div className="flex flex-wrap gap-1 mt-1">
                           {o.past_client ? <Chip tone="brand">Past client</Chip> : null}
+                          {o.corroborated ? <Chip tone="brand">Hiring + news</Chip> : null}
                           {!o.past_client && o.relationship?.level && o.relationship.level !== "contact" ? (
                             <Chip>{RELATIONSHIP_LABELS[o.relationship.level]}</Chip>
                           ) : null}
@@ -630,7 +631,7 @@ function OpportunityPanel({ id, user }: { id: number; user: User }) {
         <dl className="m-0 grid grid-cols-[auto_1fr] gap-x-3 gap-y-1.5 text-sm">
           <dt className="text-muted">Score</dt>
           <dd className="m-0">
-            {fmt(d.score)} / {d.score_max_now} (hiring {fmt(d.h)}, relationship {fmt(d.r)}, offshore fit {fmt(d.f)}
+            {fmt(d.score)} / {d.score_max_now} (hiring {fmt(d.h)}, project news {fmt(d.p)}, relationship {fmt(d.r)}, offshore fit {fmt(d.f)}
             {d.f_provisional ? " provisional" : ""}, source {fmt(d.c)})
           </dd>
           <dt className="text-muted">Relationship</dt>

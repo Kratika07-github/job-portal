@@ -505,7 +505,7 @@ export type OpportunityStatus =
   | "rejected"
   | "nurture";
 
-/** One company x skill area in the queue (GET /v1/opportunities). Score is out of 70 for now (P = 0). */
+/** One company x skill area in the queue (GET /v1/opportunities). Score is out of score_max_now (100 with news on). */
 export type Opportunity = {
   id: number;
   company: string | null;
@@ -541,6 +541,9 @@ export type Opportunity = {
   past_client: boolean;
   relationship: { r: number; level: RelationshipLevel | null; basis_on: string | null; said_no_on: string | null } | null;
   account_owner: number | null; // user who logged the newest sales step / requirement
+  // P: project evidence from news (SEC 8-K, later contracts / press releases); corroborated = hiring + news
+  project: { p: number; signals: { type: string; on: string; source: string | null; urls: string[]; points: number }[] } | null;
+  corroborated: boolean;
   recurrence: { kind: RelationshipLevel; on: string; role_family: string | null }[];
 };
 export type RelationshipLevel =

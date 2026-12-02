@@ -46,7 +46,7 @@ BOARD_SOURCES = {"remoteok", "himalayas", "jobicy", "weworkremotely", "workingno
 FRESHNESS = ((2, 100.0), (7, 80.0), (14, 60.0))  # newest opening at most N days old -> points; older: 30
 FRESHNESS_OLD = 30.0
 PRIORITIZED_SCORE = 30.0  # maximum is 70 since demand-3 (P = 0; R from our own records); tuned after the first review
-SCORE_MAX_NOW = 70.0  # 100 minus the P weight (project evidence: news signals are off)
+SCORE_MAX_NOW = 70.0  # 100 minus the P weight, while no news source is on (project.news_enabled(): 100 then)
 EXCLUDE_RESTRICTED_SHARE = 0.9  # 90%+ of the recent openings Restricted (written restriction only, not Location
 # limited) -> excluded (kept, hidden by default)
 
