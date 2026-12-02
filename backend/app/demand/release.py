@@ -77,9 +77,13 @@ FAMILIES = [(re.compile(p, re.I), fam) for p, fam in (
 BOILERPLATE = re.compile(
     r"^(?:exhibit\b|ex-?99|press release|news release|for immediate release|for release|media (?:contact|relations)"
     r"|investor (?:contact|relations)|contacts?:|source:|logo|page \d|\(?nyse|\(?nasdaq|[\w.+-]+@[\w-]+\.\w"
-    r"|\+?[\d(][\d\s().-]{7,}$|www\.|https?://)", re.I)
+    r"|\+?[\d(][\d\s().-]{7,}$|www\.|https?://"
+    # a 6-K's cover page
+    r"|securities and exchange commission|washington,? d\.?c|form 6-k|report of foreign private issuer|pursuant to rule"
+    r"|under the securities exchange act|for the month of|commission file number|\(?exact name|\(?translation of"
+    r"|\(?address of|indicate by check mark|form 20-f|form 40-f|signatures?\b|yes\b|no\b|by:|name:|title:|date:)", re.I)
 DATELINE = re.compile(r"--\s*\(?(?:business wire|globe ?newswire|pr ?newswire|accesswire|marketwired)\)?\s*--"
-                      r"|^[A-Z][A-Za-z .,&'-]{2,60},?\s+(?:[A-Z][a-z]+\.?\s+){0,3}"
+                      r"|^[A-Z][A-Za-z .,&'-]{2,60},?\s+(?:[A-Z][a-z]+\.?\s+){0,3}(?:[\u2013\u2014:-]\s*)?"
                       r"(?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\.? \d{1,2},? \d{4}", re.I)
 _BLOCK = re.compile(r"<\s*(?:/p|br\s*/?|/div|/tr|/h\d|/li|/title|/td)\s*>", re.I)
 _TAG = re.compile(r"<[^>]+>")

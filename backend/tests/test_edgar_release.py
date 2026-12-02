@@ -91,6 +91,56 @@ def filing_bytes(items, exhibit=EX99, padding=0):
     return FakeResponse(chunks=[body[i:i + 8192] for i in range(0, len(body), 8192)])
 
 
+SIX_K_COVER = """<html><body><p>SECURITIES AND EXCHANGE COMMISSION</p><p>Washington, D.C. 20549</p><p>FORM 6-K</p>
+<p>REPORT OF FOREIGN PRIVATE ISSUER</p><p>Pursuant to Rule 13a-16 or 15d-16 of the Securities Exchange Act of 1934</p>
+<p>For the month of December 2026</p><p>Commission File Number 001-16139</p><p>WIPRO LIMITED</p>
+<p>(Exact name of Registrant as specified in its charter)</p>
+<p>Indicate by check mark whether the registrant files annual reports under cover of Form 20-F or Form 40-F.</p>
+<p>Form 20-F &#9746; Form 40-F &#9744;</p></body></html>"""
+WIPRO_RELEASE = """<p>Wipro Selected by European Bank for Multi-Year Cloud Transformation Engagement</p>
+<p>Bengaluru, India \u2013 December 1, 2026: Wipro Limited today announced it has been selected by a leading
+European bank to transform its core platforms on Microsoft Azure.</p>"""
+
+
+def six_k_bytes(cover, exhibit=None):
+    head = "<SEC-HEADER>\nCONFORMED SUBMISSION TYPE:\t6-K\n</SEC-HEADER>\n"
+    body = head + "<DOCUMENT>\n<TYPE>6-K\n<TEXT>\n" + cover + "\n</TEXT>\n</DOCUMENT>\n"
+    if exhibit:
+        body += "<DOCUMENT>\n<TYPE>EX-99.1\n<TEXT>\n" + exhibit + "\n</TEXT>\n</DOCUMENT>\n"
+    body = body.encode()
+    return FakeResponse(chunks=[body[i:i + 8192] for i in range(0, len(body), 8192)])
+
+
+class SixK(unittest.TestCase):
+    INDEX = """Form Type   Company Name                                                  CIK         Date Filed  File Name
+---------------------------------------------------------------------------------------------------------------------------------------------
+6-K         WIPRO LTD                                                     1123799     20261201    edgar/data/1123799/0001123799-26-000077.txt
+6-K         INFOSYS LTD                                                   1067491     20261201    edgar/data/1067491/0001067491-26-000088.txt
+"""
+
+    def scan(self, wipro, infosys):
+        day = date(2026, 12, 1)
+        routes = {edgar.index_url(day): FakeResponse(text=self.INDEX),
+                  edgar.BASE + "edgar/data/1123799/0001123799-26-000077.txt": wipro,
+                  edgar.BASE + "edgar/data/1067491/0001067491-26-000088.txt": infosys}
+        c = edgar.Client("Ziventra Test test@example.com", session=FakeSession(routes), sleep=lambda s: None)
+        return edgar.scan(c, [day], {"wipro": "Wipro", "infosys": "Infosys"}, log=lambda _: None)
+
+    def test_release_in_exhibit_or_in_the_6k_itself(self):
+        found = self.scan(six_k_bytes(SIX_K_COVER, WIPRO_RELEASE),
+                          six_k_bytes("<p>Infosys Expands Delivery Center in Mysuru to Hire 3,000</p>"
+                                      "<p>Bengaluru, India \u2013 December 1, 2026: text</p>"))
+        by = {f.company_key: f for f in found}
+        self.assertEqual(by["wipro"].signals(), [("contract_award", "devops_cloud")])
+        self.assertEqual(by["wipro"].headline, "Wipro Selected by European Bank for Multi-Year Cloud Transformation Engagement")
+        self.assertEqual(by["infosys"].signals(), [("expansion", None)])
+
+    def test_cover_only_or_results_is_nothing(self):
+        found = self.scan(six_k_bytes(SIX_K_COVER),
+                          six_k_bytes(SIX_K_COVER, "<p>Infosys Limited Results for the Third Quarter of Fiscal 2027</p>"))
+        self.assertEqual([f.signals() for f in found], [[]] * len(found))
+
+
 class Reading(unittest.TestCase):
     def client(self, resp):
         return edgar.Client("Ziventra Test test@example.com", session=FakeSession({"u": resp}), sleep=lambda s: None)

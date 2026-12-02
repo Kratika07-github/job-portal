@@ -1,5 +1,5 @@
 """
-Agent 4 news trigger, first source: SEC EDGAR 8-K filings (READ ONLY, manual CLI test; not in the scheduler).
+Agent 4 news trigger, first source: SEC EDGAR 8-K filings (and 6-K of foreign companies, 2 Dec) (READ ONLY, manual CLI test; not in the scheduler).
 
 US public companies file an 8-K within 4 business days of a major event. The items it lists tell us what happened:
 
@@ -34,6 +34,10 @@ partnership, leadership change, or nothing (earnings, dividends, offerings and t
 release's kind replaces the vaguer 1.01 / 2.01 kind; a release about one skill area (SAP, Salesforce, cloud...) is
 saved for that area. The headline is kept and shown on the card.
 
+6-K (2 Dec): foreign private issuers (Wipro, Infosys, WNS...) file 6-K instead of 8-K. It has no items, so only its
+press release counts: the first EX-99, else the 6-K document itself; the same classify() decides, and most 6-Ks
+(results, shareholding, notices to the stock exchange) are nothing.
+
 Each company x signal type x skill area x filing day is one demand_signals row (role_family None = company-wide: it corroborates
 every trigger of that company). Its accession numbers are added with $addToSet, so running the same days again
 changes nothing (idempotent by accession). Only filings with a signal type are saved.
@@ -57,7 +61,7 @@ from app.demand import release
 normalize_company = company_key_of  # the name callers and tests know: the entity key (2 Dec)
 
 BASE = "https://www.sec.gov/Archives/"
-FORMS = ("8-K", "8-K/A")
+FORMS = ("8-K", "8-K/A", "6-K")  # 6-K: foreign companies (Wipro, Infosys...): no items, only the press release
 STORE_FLAG = "EDGAR_STORE_ENABLED"  # default off: nothing is saved unless this is "true"
 SIGNAL_SOURCE = "sec_edgar"
 MIN_INTERVAL = 0.125  # seconds between requests: 8 a second, under the SEC limit of 10
@@ -202,11 +206,16 @@ def wants_release(items: Iterable[str]) -> bool:
 _EX99 = re.compile(rb"<TYPE>EX-99[^\n<]*")
 
 
-def release_from(raw: bytes) -> str | None:
-    """The first EX-99 document's text (still HTML or plain) from the bytes of a filing, else None."""
+def release_from(raw: bytes, main_ok: bool = False) -> str | None:
+    """The first EX-99 document's text (still HTML or plain) from the bytes of a filing, else None. main_ok (6-K):
+    with no EX-99, the filing's own document (some foreign companies put the release there)."""
     m = _EX99.search(raw)
     if not m:
-        return None
+        if not main_ok:
+            return None
+        m = re.search(rb"<TYPE>6-K[^\n<]*", raw)
+        if not m:
+            return None
     start = raw.find(b"<TEXT>", m.end())
     if start < 0:
         return None
@@ -271,8 +280,8 @@ class Client:
         """Only the SEC header of a filing: streamed, stops at </SEC-HEADER> or HEADER_MAX_BYTES."""
         return self.get_filing(url)[0]
 
-    def get_filing(self, url: str, want_release: Callable[[str], bool] = lambda header: False
-                   ) -> tuple[str, str | None]:
+    def get_filing(self, url: str, want_release: Callable[[str], bool] = lambda header: False,
+                   main_ok: bool = False) -> tuple[str, str | None]:
         """(SEC header, first EX-99 text or None) in ONE streamed request. After the header, reading goes on only if
         want_release(header), and stops once the release is read, or at FILING_MAX_BYTES."""
         r = self._get(url, stream=True)
@@ -295,7 +304,7 @@ class Client:
             if header is None:
                 header = buf.split(b"</SEC-HEADER>")[0].decode("latin-1", errors="replace")
             elif want_release(header):
-                release = release_from(buf)
+                release = release_from(buf, main_ok)
             return header, release
         finally:
             r.close()
@@ -330,10 +339,12 @@ def scan(client: Client, days: list[date], companies: dict[str, str], all_items:
             f.company_key = company_key_of(f.company)
             if f.company_key in keys:
                 matched.append(f)
-        log(f"[edgar] {day}: {len(rows)} 8-K filings, {len(matched)} from tracked companies")
+        log(f"[edgar] {day}: {len(rows)} 8-K / 6-K filings, {len(matched)} from tracked companies")
         for f in matched:
             try:
-                header, text = client.get_filing(BASE + f.path, lambda h: wants_release(parse_items(h)))
+                six_k = f.form.startswith("6-K")  # no items: the release is all there is
+                header, text = client.get_filing(BASE + f.path,
+                                                 lambda h: six_k or wants_release(parse_items(h)), main_ok=six_k)
             except EdgarBusy as exc:
                 log(f"[edgar] {f.company}: filing skipped, {exc}")
                 continue

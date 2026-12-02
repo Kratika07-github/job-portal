@@ -341,3 +341,7 @@ earlier under another reading is taken out of that row on the next run (a row le
 
 Same flag as EDGAR (EDGAR_STORE_ENABLED). Read-only check: `python -m app.demand.edgar --days 5` prints each
 filing's kinds and `release: <headline>`. Tests: `tests/test_edgar_release.py`.
+
+6-K (2 Dec): foreign companies (Wipro, Infosys, WNS...) file 6-K, not 8-K. EDGAR reads their 6-Ks too: no items,
+so only the press release (EX-99, else the 6-K document itself, its cover page skipped) decides, through the same
+`release.classify`. Results, shareholding and stock-exchange notices give nothing.
