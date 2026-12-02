@@ -20,12 +20,13 @@ const STAGE_LABELS: Record<string, string> = { contacted: "Contacted", reply: "R
 
 /** H/F/C/P/R parts of the demand score, as the backend sends them (out of the current 50 maximum). */
 export function ScoreBreakdown({ o }: { o: Opportunity }) {
-  const parts: [string, number | null][] = [["Hiring strength (H)", o.h], ["Offshore fit (F)", o.f], ["Credibility & freshness (C)", o.c], ["P", o.p], ["R", o.r]];
+  // Scoring v1: P (projects) and R (relationship) are not built yet and are always 0, so the maximum is 50.
+  const parts: [string, number | null][] = [["Hiring strength (H)", o.h], ["Offshore fit (F)", o.f], ["Credibility & freshness (C)", o.c], ["Projects (P) · not built yet", o.p], ["Relationship (R) · not built yet", o.r]];
   const max = Math.max(1, ...parts.map((p) => p[1] ?? 0));
   return (
     <ul className="m-0 p-0 list-none flex flex-col gap-2">
       {parts.map(([k, v]) => (
-        <li key={k} className="grid grid-cols-[170px_1fr_44px] items-center gap-3 text-[13px]">
+        <li key={k} className="grid grid-cols-[minmax(150px,210px)_1fr_44px] items-center gap-3 text-[13px]">
           <span className="text-body truncate">{k}{k.startsWith("Offshore") && o.f_provisional ? " · provisional" : ""}</span>
           <span className="h-2 rounded-full bg-line-soft overflow-hidden"><span className="block h-full rounded-full bg-brand" style={{ width: `${((v ?? 0) / max) * 100}%` }} /></span>
           <span className="text-right font-bold tnum">{v != null ? v.toFixed(1) : "—"}</span>

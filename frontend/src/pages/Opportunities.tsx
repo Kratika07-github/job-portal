@@ -16,48 +16,21 @@ import {
   type User,
 } from "../api";
 import SalesSteps, { SALES_LABELS, SALES_STAGES } from "../components/SalesSteps";
-import { Card, Chip, ErrorBox, Loading, PageHeader, SourceBadge } from "../components/ui";
-import { formatDate, formatDateTime } from "../lib/format";
+import {
+  Badge, Banner, Button, ButtonLink, Card, EmptyState, ErrorState, Icon, inputCls, labelCls, LoadingRows, MiniStat, PageHeader, Pagination,
+  selectCls, StatCard, tdCls, thCls,
+} from "../components/kit";
+import { SourceBadge } from "../components/ui";
+import { formatDate, formatDateTime, label, ROLE_FAMILY_LABELS } from "../lib/format";
+import { OPP_STATUS } from "../lib/labels";
 
 // Agent 4 (Project Trigger Detective): companies whose hiring in one of our skill areas is high or speeding up.
 
 const PAGE_SIZE = 25;
 const MIN_HISTORY_DAYS = 28; // below this the queue shows hiring volume, not acceleration (backend settings)
+const familyLabel = (f: string) => label(ROLE_FAMILY_LABELS, f);
+const STATUS_LABELS = Object.fromEntries(Object.entries(OPP_STATUS).map(([k, v]) => [k, v.label])) as Record<OpportunityStatus, string>;
 
-const FAMILY_LABELS: Record<string, string> = {
-  salesforce: "Salesforce",
-  servicenow: "ServiceNow",
-  sap: "SAP",
-  microsoft_dynamics_power: "Dynamics / Power Platform",
-  enterprise_apps: "Enterprise apps",
-  data_engineering: "Data engineering",
-  data_science_ai: "Data science / AI",
-  devops_cloud: "DevOps / cloud",
-  qa_testing: "QA / testing",
-  security: "Security",
-  software_engineering: "Software engineering",
-  it_support_infra: "IT support / infra",
-};
-const familyLabel = (f: string) => FAMILY_LABELS[f] ?? f.replace(/_/g, " ");
-
-const STATUS_LABELS: Record<OpportunityStatus, string> = {
-  detected: "Detected",
-  corroborated: "Corroborated",
-  prioritized: "Prioritized",
-  buyer_qualification: "Qualifying",
-  nurture: "Nurture",
-  confirmed: "Confirmed",
-  rejected: "Rejected",
-};
-const STATUS_TONES: Record<OpportunityStatus, string> = {
-  detected: "bg-[#F2F4F7] text-body",
-  corroborated: "bg-[#F4EBFF] text-[#5B21B6]",
-  prioritized: "bg-brand-soft text-brand-dark",
-  buyer_qualification: "bg-[#FFF4E5] text-[#7A4B00]",
-  nurture: "bg-[#EEF6F2] text-[#2D4A3E]",
-  confirmed: "bg-[#E7F6EC] text-[#11692F]",
-  rejected: "bg-[#FEF3F2] text-[#B42318]",
-};
 // Steps a person may take (mirrors TRANSITIONS in backend/app/routes/opportunities.py). Confirm = admins only.
 const NEXT: Record<OpportunityStatus, OpportunityStatus[]> = {
   detected: ["buyer_qualification", "rejected"],
@@ -77,9 +50,10 @@ const ACTION_LABELS: Record<OpportunityStatus, string> = {
   confirmed: "Confirm",
   rejected: "Reject",
 };
-const STATUS_FILTERS: { value: string; label: string }[] = [
+const STATUS_TABS: { value: string; label: string }[] = [
   { value: "", label: "All open" },
   { value: "prioritized", label: "Prioritized" },
+  { value: "corroborated", label: "Corroborated" },
   { value: "detected", label: "Detected" },
   { value: "buyer_qualification", label: "Qualifying" },
   { value: "nurture", label: "Nurture" },
@@ -88,37 +62,17 @@ const STATUS_FILTERS: { value: string; label: string }[] = [
 ];
 
 function StatusBadge({ status }: { status: OpportunityStatus }) {
-  return (
-    <span className={`inline-block px-2.5 py-0.5 rounded-full text-xs font-semibold whitespace-nowrap ${STATUS_TONES[status] ?? STATUS_TONES.detected}`}>
-      {STATUS_LABELS[status] ?? status}
-    </span>
-  );
-}
-
-function MiniStat({ label, value, hint }: { label: string; value: string | number; hint?: string }) {
-  return (
-    <div className="flex flex-col gap-1">
-      <span className="text-xs text-muted font-medium">{label}</span>
-      <span className="font-display text-2xl font-semibold">{value}</span>
-      {hint ? <span className="text-xs text-muted">{hint}</span> : null}
-    </div>
-  );
+  return <Badge tone={OPP_STATUS[status]?.tone ?? "neutral"}>{STATUS_LABELS[status] ?? status}</Badge>;
 }
 
 /** Score out of what is possible today (50: project and relationship signals are not built yet). */
 function ScoreCell({ o }: { o: Opportunity }) {
-  const max = o.score_max_now || 50;
-  const pct = Math.max(0, Math.min(100, ((o.score ?? 0) / max) * 100));
   const parts = `Hiring ${fmt(o.h)} · Offshore fit ${fmt(o.f)}${o.f_provisional ? " (provisional)" : ""} · Source ${fmt(o.c)}`;
   return (
-    <div className="flex flex-col gap-1 min-w-[90px]" title={parts}>
-      <span className="tabular-nums font-semibold">
-        {fmt(o.score)} <span className="text-xs text-muted font-normal">/ {max}</span>
-      </span>
-      <span aria-hidden="true" className="h-1.5 w-full rounded-full bg-line-soft overflow-hidden">
-        <span className="block h-full bg-brand" style={{ width: `${pct}%` }} />
-      </span>
-    </div>
+    <span title={parts} className="inline-flex items-baseline gap-1 px-2.5 py-1 rounded-lg bg-forest text-white tnum">
+      <span className="font-bold text-lime">{fmt(o.score)}</span>
+      <span className="text-[11px] text-on-forest-muted">/ {o.score_max_now || 50}</span>
+    </span>
   );
 }
 
@@ -140,7 +94,7 @@ export default function Opportunities({ user }: { user: User }) {
   const salesStage = params.get("sales") ?? "";
   const page = Math.max(1, Number(params.get("page") ?? "1") || 1);
   const [companyInput, setCompanyInput] = useState(company);
-  const [open, setOpen] = useState<number | null>(null);
+  const [open, setOpen] = useState<number | null>(() => Number(params.get("open")) || null);
 
   const update = (changes: Record<string, string>) => {
     const next = new URLSearchParams(params);
@@ -149,6 +103,7 @@ export default function Opportunities({ user }: { user: User }) {
       else next.delete(k);
     }
     if (!("page" in changes)) next.delete("page"); // a new filter starts on page 1
+    next.delete("open");
     setParams(next, { replace: true });
   };
 
@@ -172,138 +127,87 @@ export default function Opportunities({ user }: { user: User }) {
   const s = stats.data;
   const volumeMode = s ? s.snapshot_days < MIN_HISTORY_DAYS : false;
   const openCount = s
-    ? ["detected", "corroborated", "prioritized", "buyer_qualification", "nurture"].reduce(
-        (n, k) => n + (s.triggers_by_status[k] ?? 0),
-        0,
-      )
+    ? ["detected", "corroborated", "prioritized", "buyer_qualification", "nurture"].reduce((n, k) => n + (s.triggers_by_status[k] ?? 0), 0)
     : 0;
+  const filtersOn = Boolean(roleFamily || company || minScore || includeExcluded || salesStage);
 
   return (
     <>
       <PageHeader
         title="Opportunities"
-        subtitle={
-          s?.last_recorded_day
-            ? `Companies hiring in our skill areas, from Agent 4 · last recorded ${formatDate(s.last_recorded_day)}`
-            : "Companies hiring in our skill areas, from Agent 4"
-        }
+        subtitle={s?.last_recorded_day
+          ? `Companies hiring fast in our skill areas (Agent 4) · last recorded ${formatDate(s.last_recorded_day)}`
+          : "Companies hiring fast in our skill areas (Agent 4)"}
+        actions={user.is_admin ? <ButtonLink href={outcomesCsvUrl()} variant="secondary" icon="download">Export sales steps (CSV)</ButtonLink> : undefined}
       />
 
-      {stats.isError ? <ErrorBox error={stats.error} /> : null}
-      {s ? (
-        <Card>
-          <div className="grid grid-cols-[repeat(auto-fit,minmax(140px,1fr))] gap-4">
-            <MiniStat label="Open opportunities" value={openCount} />
-            <MiniStat label="Prioritized" value={s.triggers_by_status.prioritized ?? 0} />
-            <MiniStat label="Unique tech openings" value={s.ledger_openings.toLocaleString()} />
-            <MiniStat label="Companies tracked" value={s.companies.toLocaleString()} hint={`${s.companies_on_target_list} on target list`} />
-            <MiniStat label="Days of history" value={s.snapshot_days} hint={s.snapshot_first_day ? `since ${formatDate(s.snapshot_first_day)}` : undefined} />
-          </div>
-        </Card>
-      ) : null}
+      {stats.isError ? <ErrorState error={stats.error} onRetry={() => stats.refetch()} /> : null}
+      <section aria-label="Pipeline numbers" className="grid grid-cols-2 lg:grid-cols-4 gap-4">
+        <StatCard tone="dark" icon="trend" label="Open opportunities" loading={stats.isLoading} value={s ? openCount.toLocaleString() : "—"} hint={s ? `${s.triggers_by_status.prioritized ?? 0} prioritized` : undefined} />
+        <StatCard icon="layers" label="Unique tech openings" loading={stats.isLoading} value={s?.ledger_openings.toLocaleString() ?? "—"} hint="in the demand ledger" />
+        <StatCard icon="building" label="Companies tracked" loading={stats.isLoading} value={s?.companies.toLocaleString() ?? "—"} hint={s ? `${s.companies_on_target_list} on the target list` : undefined} />
+        <StatCard icon="clock" label="Days of history" loading={stats.isLoading} value={s?.snapshot_days ?? "—"} hint={s?.snapshot_first_day ? `since ${formatDate(s.snapshot_first_day)}` : undefined} />
+      </section>
 
       {sd ? (
-        <Card>
-          <div className="flex flex-wrap items-center justify-between gap-3 mb-3">
-            <span className="text-xs font-semibold uppercase tracking-wide text-muted">Sales steps so far (all time)</span>
-            {user.is_admin ? (
-              <a href={outcomesCsvUrl()} className="text-sm font-semibold text-brand">
-                Export CSV
-              </a>
-            ) : null}
+        <Card className="flex flex-col gap-4">
+          <div className="flex flex-wrap items-baseline justify-between gap-2">
+            <h2 className="m-0 text-base font-bold">Sales steps so far</h2>
+            <span className="text-xs text-muted">Whole team, all time</span>
           </div>
-          <div className="grid grid-cols-[repeat(auto-fit,minmax(96px,1fr))] gap-3">
-            {SALES_STAGES.map((st) => (
-              <MiniStat key={st.value} label={st.label} value={sd.by_stage[st.value] ?? 0} />
-            ))}
+          <div className="grid grid-cols-[repeat(auto-fit,minmax(96px,1fr))] gap-4">
+            {SALES_STAGES.map((st) => <MiniStat key={st.value} label={st.label} value={sd.by_stage[st.value] ?? 0} />)}
           </div>
           {Object.keys(sd.lost_reasons).length ? (
-            <p className="m-0 mt-3 text-xs text-muted">
-              Lost because:{" "}
-              {Object.entries(sd.lost_reasons)
-                .sort((a, b) => b[1] - a[1])
-                .map(([k, n]) => `${k.replace(/_/g, " ")} ${n}`)
-                .join(" · ")}
+            <p className="m-0 text-xs text-muted">
+              Lost because: {Object.entries(sd.lost_reasons).sort((a, b) => b[1] - a[1]).map(([k, n]) => `${k.replace(/_/g, " ")} ${n}`).join(" · ")}
             </p>
           ) : null}
         </Card>
       ) : null}
 
       {volumeMode ? (
-        <p role="note" className="m-0 p-4 rounded-lg bg-[#FFF8E6] border border-[#FCE3A6] text-[#7A4B00] text-sm">
-          <span className="font-semibold">Early days:</span> Agent 4 has {s?.snapshot_days ?? 0} of {MIN_HISTORY_DAYS} days of
-          history, so scores show <span className="font-semibold">hiring volume, not acceleration</span>. Spikes against a
-          company's usual pace show up after about 4 weeks of daily records.
-        </p>
+        <Banner tone="warning">
+          <strong>Early days:</strong> Agent 4 has {s?.snapshot_days ?? 0} of {MIN_HISTORY_DAYS} days of history, so scores show
+          <strong> hiring volume, not acceleration</strong>. Spikes against a company's usual pace show up after about 4 weeks of daily records.
+        </Banner>
       ) : null}
 
-      <section aria-label="Filters" className="bg-white border border-line rounded-xl p-4 flex flex-wrap items-end gap-4">
+      <div role="tablist" aria-label="Status" className="flex flex-wrap gap-2">
+        {STATUS_TABS.map((t) => {
+          const on = status === t.value;
+          const n = t.value ? s?.triggers_by_status[t.value] : s ? openCount : undefined;
+          return (
+            <button key={t.value || "open"} type="button" role="tab" aria-selected={on} onClick={() => update({ status: t.value })}
+              className={`inline-flex items-center gap-2 min-h-10 px-3.5 rounded-xl text-[13px] font-semibold cursor-pointer border ${on ? "bg-forest text-white border-forest" : "bg-white text-body border-line-strong hover:border-brand"}`}>
+              {t.label}
+              {n != null ? <span className={`px-1.5 rounded-md text-[11px] tnum ${on ? "bg-forest-3 text-lime" : "bg-[#EEF2EF] text-muted"}`}>{n}</span> : null}
+            </button>
+          );
+        })}
+      </div>
+
+      <Card as="section" aria-label="Filters" className="flex flex-wrap items-end gap-4">
         <div className="flex-[2_1_200px] flex flex-col gap-1.5">
-          <label htmlFor="oq" className="text-[13px] font-medium text-body">Search company</label>
-          <input
-            id="oq"
-            type="search"
-            value={companyInput}
-            onChange={(e) => setCompanyInput(e.target.value)}
-            placeholder="e.g. Accenture"
-            className="min-h-11 box-border px-3 border border-[#D0D5DD] rounded-lg text-sm bg-white"
-          />
-        </div>
-        <div className="flex-[1_1_160px] flex flex-col gap-1.5">
-          <label htmlFor="ostatus" className="text-[13px] font-medium text-body">Status</label>
-          <select
-            id="ostatus"
-            value={status}
-            onChange={(e) => update({ status: e.target.value })}
-            className="min-h-11 box-border px-3 border border-[#D0D5DD] rounded-lg text-sm bg-white"
-          >
-            {STATUS_FILTERS.map((f) => (
-              <option key={f.value} value={f.value}>
-                {f.label}
-                {s && f.value ? ` (${s.triggers_by_status[f.value] ?? 0})` : ""}
-              </option>
-            ))}
-          </select>
+          <label htmlFor="oq" className={labelCls}>Search company</label>
+          <input id="oq" type="search" value={companyInput} onChange={(e) => setCompanyInput(e.target.value)} placeholder="e.g. Accenture" className={inputCls} />
         </div>
         <div className="flex-[1_1_180px] flex flex-col gap-1.5">
-          <label htmlFor="ofamily" className="text-[13px] font-medium text-body">Skill area</label>
-          <select
-            id="ofamily"
-            value={roleFamily}
-            onChange={(e) => update({ family: e.target.value })}
-            className="min-h-11 box-border px-3 border border-[#D0D5DD] rounded-lg text-sm bg-white"
-          >
+          <label htmlFor="ofamily" className={labelCls}>Skill area</label>
+          <select id="ofamily" value={roleFamily} onChange={(e) => update({ family: e.target.value })} className={selectCls}>
             <option value="">All skill areas</option>
-            {Object.entries(FAMILY_LABELS).map(([k, v]) => (
-              <option key={k} value={k}>
-                {v}
-              </option>
-            ))}
+            {Object.entries(ROLE_FAMILY_LABELS).map(([k, v]) => <option key={k} value={k}>{v}</option>)}
           </select>
         </div>
         <div className="flex-[1_1_120px] flex flex-col gap-1.5">
-          <label htmlFor="omin" className="text-[13px] font-medium text-body">Min score</label>
-          <select
-            id="omin"
-            value={String(minScore)}
-            onChange={(e) => update({ min: e.target.value === "0" ? "" : e.target.value })}
-            className="min-h-11 box-border px-3 border border-[#D0D5DD] rounded-lg text-sm bg-white"
-          >
-            {[0, 10, 20, 25, 30].map((n) => (
-              <option key={n} value={n}>
-                {n ? `${n}+` : "Any"}
-              </option>
-            ))}
+          <label htmlFor="omin" className={labelCls}>Min score</label>
+          <select id="omin" value={String(minScore)} onChange={(e) => update({ min: e.target.value === "0" ? "" : e.target.value })} className={selectCls}>
+            {[0, 10, 20, 25, 30].map((n) => <option key={n} value={n}>{n ? `${n}+` : "Any"}</option>)}
           </select>
         </div>
         <div className="flex-[1_1_150px] flex flex-col gap-1.5">
-          <label htmlFor="osales" className="text-[13px] font-medium text-body">Sales stage</label>
-          <select
-            id="osales"
-            value={salesStage}
-            onChange={(e) => update({ sales: e.target.value })}
-            className="min-h-11 box-border px-3 border border-[#D0D5DD] rounded-lg text-sm bg-white"
-          >
+          <label htmlFor="osales" className={labelCls}>Sales stage</label>
+          <select id="osales" value={salesStage} onChange={(e) => update({ sales: e.target.value })} className={selectCls}>
             <option value="">Any</option>
             <option value="none">Not contacted yet</option>
             <option value="in_progress">In progress</option>
@@ -311,93 +215,74 @@ export default function Opportunities({ user }: { user: User }) {
             <option value="lost">Lost</option>
           </select>
         </div>
-        <label className="min-h-11 flex items-center gap-2 text-sm font-medium text-body cursor-pointer">
-          <input
-            type="checkbox"
-            checked={includeExcluded}
-            onChange={(e) => update({ excluded: e.target.checked ? "1" : "" })}
-            className="w-4 h-4"
-          />
+        <label className="min-h-11 flex items-center gap-2.5 text-sm font-semibold text-body cursor-pointer">
+          <input type="checkbox" checked={includeExcluded} onChange={(e) => update({ excluded: e.target.checked ? "1" : "" })} className="w-[18px] h-[18px] accent-[var(--color-brand)]" />
           Show excluded
         </label>
-      </section>
+      </Card>
 
-      {list.isError ? <ErrorBox error={list.error} /> : null}
-      {list.isLoading ? <Loading /> : null}
+      {list.isError ? <ErrorState error={list.error} onRetry={() => list.refetch()} /> : null}
+      {list.isLoading ? <Card><LoadingRows rows={8} /></Card> : null}
       {list.data && list.data.items.length === 0 ? (
-        <p className="m-0 text-sm text-muted">No opportunities match these filters.</p>
+        <Card padded={false}>
+          <EmptyState icon="trend" title="No opportunities match these filters"
+            action={filtersOn ? <Button onClick={() => { setCompanyInput(""); update({ family: "", company: "", min: "", excluded: "", sales: "" }); }}>Clear filters</Button> : undefined}>
+            New opportunities appear when a company's hiring in one of our skill areas picks up.
+          </EmptyState>
+        </Card>
       ) : null}
 
       {list.data && list.data.items.length > 0 ? (
-        <Card className="p-0 overflow-hidden">
-          <p className="m-0 px-5 pt-4 text-xs text-muted">
-            {list.data.total.toLocaleString()} opportunities · best score first · click a row for the evidence
-          </p>
+        <Card padded={false} className="overflow-hidden">
+          <p className="m-0 px-5 pt-4 pb-3 text-xs text-muted">{list.data.total.toLocaleString()} opportunities · best score first · open a row for evidence, next steps and sales tracking</p>
           <div className="overflow-x-auto">
-            <table className="w-full min-w-[1000px] border-collapse text-sm">
+            <table className="w-full min-w-[1040px] border-collapse text-sm">
               <thead>
-                <tr className="text-left text-muted text-xs uppercase tracking-wide">
-                  <th scope="col" className="px-5 py-2.5 font-semibold">Company</th>
-                  <th scope="col" className="px-3 py-2.5 font-semibold">Skill area</th>
-                  <th scope="col" className="px-3 py-2.5 font-semibold">Score</th>
-                  <th scope="col" className="px-3 py-2.5 font-semibold text-right">New openings (14d)</th>
-                  <th scope="col" className="px-3 py-2.5 font-semibold">Status</th>
-                  <th scope="col" className="px-3 py-2.5 font-semibold">Sales</th>
-                  <th scope="col" className="pl-3 pr-5 py-2.5 font-semibold">Why</th>
+                <tr>
+                  <th scope="col" className={thCls}>Company</th>
+                  <th scope="col" className={thCls}>Skill area</th>
+                  <th scope="col" className={thCls}>Score</th>
+                  <th scope="col" className={`${thCls} text-right`}>New openings (14d)</th>
+                  <th scope="col" className={thCls}>Status</th>
+                  <th scope="col" className={thCls}>Sales</th>
+                  <th scope="col" className={thCls}>Why</th>
                 </tr>
               </thead>
               <tbody>
                 {list.data.items.map((o) => (
                   <Fragment key={o.id}>
-                    <tr
-                      className={`border-t border-line-soft align-top cursor-pointer hover:bg-canvas ${open === o.id ? "bg-[#FAFBFF]" : ""}`}
-                      onClick={() => setOpen(open === o.id ? null : o.id)}
-                    >
-                      <td className="px-5 py-3">
-                        <button
-                          type="button"
-                          aria-expanded={open === o.id}
-                          className="font-semibold text-left text-ink bg-transparent border-0 p-0 cursor-pointer"
-                        >
-                          {o.company ?? o.company_key} {open === o.id ? "▴" : "▾"}
+                    <tr className={`align-top cursor-pointer hover:bg-hover ${open === o.id ? "bg-[#F7FAF8]" : ""}`} onClick={() => setOpen(open === o.id ? null : o.id)}>
+                      <td className={tdCls}>
+                        <button type="button" aria-expanded={open === o.id} aria-controls={`opp-${o.id}`}
+                          onClick={(e) => { e.stopPropagation(); setOpen(open === o.id ? null : o.id); }}
+                          className="inline-flex items-center gap-1.5 font-bold text-left text-ink bg-transparent border-0 p-0 min-h-8 cursor-pointer hover:text-brand">
+                          <Icon name="chevronDown" size={15} className={`transition-transform ${open === o.id ? "rotate-180" : ""}`} />
+                          {o.company ?? o.company_key}
                         </button>
-                        <div className="flex flex-wrap gap-1 mt-1">
-                          {o.demand_kind === "client_demand" ? <Chip>Staffing · client demand</Chip> : null}
-                          {o.target_id ? <Chip tone="brand">Target list</Chip> : null}
-                          {o.excluded_reason ? <Chip>Excluded</Chip> : null}
+                        <div className="flex flex-wrap gap-1 mt-1 ml-5">
+                          {o.demand_kind === "client_demand" ? <Badge>Staffing · client demand</Badge> : null}
+                          {o.target_id ? <Link to={`/companies/${o.target_id}`} onClick={(e) => e.stopPropagation()} className="no-underline"><Badge tone="brand">Target list <Icon name="external" size={11} /></Badge></Link> : null}
+                          {o.excluded_reason ? <Badge tone="danger">Excluded</Badge> : null}
                         </div>
                       </td>
-                      <td className="px-3 py-3 whitespace-nowrap">{familyLabel(o.role_family)}</td>
-                      <td className="px-3 py-3"><ScoreCell o={o} /></td>
-                      <td className="px-3 py-3 text-right tabular-nums">
-                        <div className="font-semibold">{o.recent_openings ?? "—"}</div>
-                        {o.signal_kind === "acceleration" && o.velocity != null ? (
-                          <div className="text-xs text-muted">x{o.velocity.toFixed(1)} usual pace</div>
-                        ) : (
-                          <div className="text-xs text-muted">volume</div>
-                        )}
+                      <td className={`${tdCls} whitespace-nowrap font-semibold`}>{familyLabel(o.role_family)}</td>
+                      <td className={tdCls}><ScoreCell o={o} /></td>
+                      <td className={`${tdCls} text-right tnum`}>
+                        <div className="font-bold">{o.recent_openings ?? "—"}</div>
+                        <div className="text-xs text-muted">{o.signal_kind === "acceleration" && o.velocity != null ? `×${o.velocity.toFixed(1)} usual pace` : "volume"}</div>
                       </td>
-                      <td className="px-3 py-3"><StatusBadge status={o.status} /></td>
-                      <td className="px-3 py-3 text-xs whitespace-nowrap">
-                        {o.outcome_stage ? (
-                          <>
-                            <div className="font-semibold text-body">{SALES_LABELS[o.outcome_stage]}</div>
-                            <div className="text-muted">{formatDate(o.outcome_at)}</div>
-                          </>
-                        ) : (
-                          <span className="text-muted">—</span>
-                        )}
+                      <td className={tdCls}><StatusBadge status={o.status} /></td>
+                      <td className={`${tdCls} text-xs whitespace-nowrap`}>
+                        {o.outcome_stage ? <><div className="font-semibold text-body">{SALES_LABELS[o.outcome_stage]}</div><div className="text-muted">{formatDate(o.outcome_at)}</div></> : <span className="text-muted">—</span>}
                       </td>
-                      <td className="pl-3 pr-5 py-3 text-xs text-body max-w-[340px]">
-                        {o.excluded_reason ? <div className="text-[#B42318] mb-1">{o.excluded_reason}</div> : null}
+                      <td className={`${tdCls} text-xs text-body max-w-[340px]`}>
+                        {o.excluded_reason ? <div className="text-danger mb-1">{o.excluded_reason}</div> : null}
                         {o.why ?? "—"}
                       </td>
                     </tr>
                     {open === o.id ? (
-                      <tr className="bg-[#FAFBFF]">
-                        <td colSpan={7} className="px-5 py-4">
-                          <OpportunityPanel id={o.id} user={user} />
-                        </td>
+                      <tr id={`opp-${o.id}`} className="bg-[#F7FAF8]">
+                        <td colSpan={7} className="px-5 py-5 border-b border-line"><OpportunityPanel id={o.id} user={user} /></td>
                       </tr>
                     ) : null}
                   </Fragment>
@@ -405,29 +290,9 @@ export default function Opportunities({ user }: { user: User }) {
               </tbody>
             </table>
           </div>
-          {list.data.pages > 1 ? (
-            <nav aria-label="Pages" className="flex items-center justify-between px-5 py-3 border-t border-line-soft text-sm">
-              <button
-                type="button"
-                disabled={page <= 1}
-                onClick={() => update({ page: String(page - 1) })}
-                className="min-h-10 px-3.5 rounded-lg border border-[#D0D5DD] bg-white font-semibold disabled:opacity-40"
-              >
-                Previous
-              </button>
-              <span className="text-muted">
-                Page {page} of {list.data.pages}
-              </span>
-              <button
-                type="button"
-                disabled={page >= list.data.pages}
-                onClick={() => update({ page: String(page + 1) })}
-                className="min-h-10 px-3.5 rounded-lg border border-[#D0D5DD] bg-white font-semibold disabled:opacity-40"
-              >
-                Next
-              </button>
-            </nav>
-          ) : null}
+          <div className="px-5 py-4 border-t border-line">
+            <Pagination page={page} pages={list.data.pages} onPage={(p) => update({ page: String(p) })} summary={`Page ${page} of ${Math.max(1, list.data.pages)}`} />
+          </div>
         </Card>
       ) : null}
     </>
@@ -445,8 +310,8 @@ function OpportunityPanel({ id, user }: { id: number; user: User }) {
     enabled: !!d,
   });
 
-  if (detail.isLoading) return <Loading />;
-  if (detail.isError) return <ErrorBox error={detail.error} />;
+  if (detail.isLoading) return <LoadingRows rows={5} />;
+  if (detail.isError) return <ErrorState error={detail.error} compact onRetry={() => detail.refetch()} />;
   if (!d) return null;
 
   return (
@@ -456,24 +321,24 @@ function OpportunityPanel({ id, user }: { id: number; user: User }) {
           <span className="text-xs font-semibold uppercase tracking-wide text-muted">Suggested next step</span>
           <p className="m-0 text-sm text-ink">{d.next_action ?? "—"}</p>
         </div>
-        {d.signal_note ? <p className="m-0 text-xs text-[#7A4B00]">{d.signal_note}</p> : null}
+        {d.signal_note ? <p className="m-0 text-xs text-warning">{d.signal_note}</p> : null}
 
         <div className="flex flex-col gap-1.5">
           <span className="text-xs font-semibold uppercase tracking-wide text-muted">New openings per day (60 days)</span>
-          {trend.data ? <TrendBars series={trend.data.series} /> : trend.isError ? <ErrorBox error={trend.error} /> : <Loading />}
+          {trend.data ? <TrendBars series={trend.data.series} /> : trend.isError ? <ErrorState error={trend.error} compact /> : <LoadingRows rows={2} />}
         </div>
 
         <div className="flex flex-col gap-1.5">
           <span className="text-xs font-semibold uppercase tracking-wide text-muted">
             Openings behind it{evidence.data ? ` (since ${formatDate(evidence.data.since)})` : ""}
           </span>
-          {evidence.isLoading ? <Loading /> : null}
-          {evidence.isError ? <ErrorBox error={evidence.error} /> : null}
+          {evidence.isLoading ? <LoadingRows rows={3} /> : null}
+          {evidence.isError ? <ErrorState error={evidence.error} compact /> : null}
           {evidence.data && evidence.data.openings.length === 0 ? (
             <p className="m-0 text-sm text-muted">No openings in the last 14 days.</p>
           ) : null}
           {evidence.data && evidence.data.openings.length > 0 ? (
-            <ul className="m-0 p-0 list-none flex flex-col divide-y divide-line-soft border border-line rounded-lg bg-white max-h-[320px] overflow-auto">
+            <ul className="m-0 p-0 list-none flex flex-col divide-y divide-line-soft border border-line rounded-xl bg-white max-h-[320px] overflow-auto">
               {evidence.data.openings.map((op) => (
                 <li key={op.cluster_key} className="px-3 py-2 flex flex-col gap-1">
                   <div className="flex flex-wrap items-center gap-2">
@@ -484,14 +349,14 @@ function OpportunityPanel({ id, user }: { id: number; user: User }) {
                     ) : op.url ? (
                       // the job was cleaned up here (after 4 days): open the original posting instead
                       <a href={op.url} target="_blank" rel="noreferrer" className="text-brand font-semibold text-sm">
-                        {op.title ?? "Original posting"} ↗
+                        {op.title ?? "Original posting"} <Icon name="external" size={12} className="inline" />
                       </a>
                     ) : (
                       <span className="text-sm text-body">{op.title ?? "Job no longer listed"}</span>
                     )}
                     {op.jobs[0] && (op.url ?? op.jobs[0].url) ? (
                       <a href={(op.url ?? op.jobs[0].url) as string} target="_blank" rel="noreferrer" className="text-xs text-muted">
-                        original ↗
+                        original <Icon name="external" size={11} className="inline" />
                       </a>
                     ) : null}
                     {!op.jobs[0] ? <span className="text-xs text-muted">removed here after 4 days</span> : null}
@@ -546,7 +411,7 @@ function OpportunityPanel({ id, user }: { id: number; user: User }) {
                     {formatDate(s.observed_on)}: {NEWS_LABELS[s.type] ?? s.type.replace(/_/g, " ")}
                     {(s.evidence?.urls ?? []).map((u, j) => (
                       <a key={u} href={u} target="_blank" rel="noreferrer" className="text-brand ml-1.5 text-xs">
-                        filing{(s.evidence?.urls ?? []).length > 1 ? ` ${j + 1}` : ""} ↗
+                        filing{(s.evidence?.urls ?? []).length > 1 ? ` ${j + 1}` : ""} <Icon name="external" size={11} className="inline" />
                       </a>
                     ))}
                   </li>
@@ -604,7 +469,7 @@ function StatusChanger({ id, status, user }: { id: number; status: OpportunitySt
   });
 
   return (
-    <div className="flex flex-col gap-2 p-3 rounded-lg border border-line bg-white">
+    <div className="flex flex-col gap-2.5 p-4 rounded-2xl border border-line bg-white">
       <div className="flex items-center justify-between gap-2">
         <span className="text-xs font-semibold uppercase tracking-wide text-muted">Status</span>
         <StatusBadge status={status} />
@@ -619,23 +484,23 @@ function StatusChanger({ id, status, user }: { id: number; status: OpportunitySt
             maxLength={2000}
             onChange={(e) => setNote(e.target.value)}
             placeholder="Note (optional), e.g. who you spoke to"
-            className="min-h-10 box-border px-3 border border-[#D0D5DD] rounded-lg text-sm bg-white"
+            className={inputCls}
           />
           <div className="flex flex-wrap gap-2">
             {steps.map((to) => (
-              <button
+              <Button
                 key={to}
-                type="button"
+                size="sm"
+                variant={to === "rejected" ? "danger" : "primary"}
                 disabled={m.isPending}
-                onClick={() => m.mutate(to)}
-                className={`min-h-10 px-3.5 rounded-lg text-sm font-semibold border disabled:opacity-50 ${
-                  to === "rejected"
-                    ? "bg-white text-[#B42318] border-[#FECDCA] hover:bg-[#FEF3F2]"
-                    : "bg-brand text-white border-brand"
-                }`}
+                onClick={() => {
+                  if (to === "rejected" && !window.confirm("Reject this opportunity? Rejected opportunities cannot be reopened.")) return;
+                  if (to === "confirmed" && !window.confirm("Confirm this opportunity?")) return;
+                  m.mutate(to);
+                }}
               >
                 {ACTION_LABELS[to]}
-              </button>
+              </Button>
             ))}
           </div>
           {status === "buyer_qualification" && !user.is_admin ? (
@@ -646,7 +511,7 @@ function StatusChanger({ id, status, user }: { id: number; status: OpportunitySt
         <p className="m-0 text-xs text-muted">No further steps.</p>
       )}
       {m.isError ? (
-        <p role="alert" className="m-0 text-xs text-[#B42318]">
+        <p role="alert" className="m-0 text-xs text-danger">
           {m.error instanceof Error ? m.error.message : String(m.error)}
         </p>
       ) : null}
@@ -669,12 +534,12 @@ function TrendBars({ series }: { series: { day: string; new_openings: number }[]
         width="100%"
         viewBox={`0 0 ${series.length * (w + gap)} ${h}`}
         preserveAspectRatio="none"
-        className="h-14 bg-white border border-line rounded-md"
+        className="h-14 bg-white border border-line rounded-lg"
       >
         {series.map((p, i) => {
           const bh = p.new_openings ? Math.max(2, (p.new_openings / max) * (h - 4)) : 0;
           return (
-            <rect key={p.day} x={i * (w + gap)} y={h - bh} width={w} height={bh} className="fill-brand">
+            <rect key={p.day} x={i * (w + gap)} y={h - bh} width={w} height={bh} rx={1} className="fill-brand">
               <title>
                 {formatDate(p.day)}: {p.new_openings}
               </title>

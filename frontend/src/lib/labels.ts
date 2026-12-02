@@ -26,7 +26,7 @@ export const OPP_STATUS: Record<string, { label: string; tone: Tone }> = {
   detected: { label: "Detected", tone: "neutral" },
   corroborated: { label: "Corroborated", tone: "info" },
   prioritized: { label: "Prioritized", tone: "brand" },
-  buyer_qualification: { label: "Buyer qualification", tone: "warning" },
+  buyer_qualification: { label: "Qualifying", tone: "warning" },
   nurture: { label: "Nurture", tone: "teal" },
   confirmed: { label: "Confirmed", tone: "success" },
   rejected: { label: "Rejected", tone: "danger" },
