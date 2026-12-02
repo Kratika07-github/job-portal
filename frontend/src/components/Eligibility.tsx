@@ -1,6 +1,7 @@
 import { useState } from "react";
+import { useMutation, useQueryClient } from "@tanstack/react-query";
 
-import type { JobEligibility } from "../api";
+import { setCompanyEligibility, type CompanyMemory, type JobEligibility } from "../api";
 import { ELIGIBILITY, formatDate } from "../lib/format";
 
 /**
@@ -54,7 +55,74 @@ function Lines({ lines }: { lines: string[] }) {
   );
 }
 
-export default function EligibilityBlock({ e }: { e: JobEligibility | null | undefined }) {
+function CompanyAnswer({ jobId, memory }: { jobId: number; memory: CompanyMemory | null | undefined }) {
+  const qc = useQueryClient();
+  const [open, setOpen] = useState(false);
+  const [note, setNote] = useState("");
+  const m = useMutation({
+    mutationFn: (answer: "yes" | "no" | null) => setCompanyEligibility(jobId, answer, note),
+    onSuccess: () => {
+      setOpen(false);
+      setNote("");
+      qc.invalidateQueries({ queryKey: ["job"] });
+      qc.invalidateQueries({ queryKey: ["jobs"] });
+    },
+  });
+  const btn = "min-h-9 px-3 rounded-lg border text-sm font-semibold cursor-pointer disabled:opacity-60";
+  return (
+    <div className="rounded-lg border border-line px-4 py-3 flex flex-col gap-2">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <h4 className="m-0 text-xs font-semibold text-muted">What the company told us</h4>
+        {!open ? (
+          <button type="button" onClick={() => setOpen(true)} className="text-xs font-semibold text-brand bg-transparent border-0 p-0 cursor-pointer">
+            {memory ? "change" : "record an answer"}
+          </button>
+        ) : null}
+      </div>
+      {memory ? (
+        <p className="m-0 text-sm text-body">
+          {memory.answer === "yes" ? "India delivery is OK" : "No delivery from India"}
+          {memory.at ? ` · ${formatDate(memory.at)}` : ""}
+          {memory.note ? ` · ${memory.note}` : ""}
+          <span className="text-xs text-muted"> (applies to every job of this company)</span>
+        </p>
+      ) : !open ? (
+        <p className="m-0 text-xs text-muted">Nothing yet. After talking to the company, record their answer here.</p>
+      ) : null}
+      {open ? (
+        <div className="flex flex-col gap-2">
+          <input
+            value={note}
+            onChange={(ev) => setNote(ev.target.value)}
+            maxLength={500}
+            placeholder="Note (who said it, how): no personal data"
+            className="min-h-9 px-3 border border-[#D0D5DD] rounded-lg text-sm"
+          />
+          <div className="flex flex-wrap gap-2">
+            <button type="button" disabled={m.isPending} onClick={() => m.mutate("yes")} className={`${btn} border-[#11692F] text-[#11692F] bg-white`}>
+              India delivery OK
+            </button>
+            <button type="button" disabled={m.isPending} onClick={() => m.mutate("no")} className={`${btn} border-[#B42318] text-[#B42318] bg-white`}>
+              No India delivery
+            </button>
+            {memory ? (
+              <button type="button" disabled={m.isPending} onClick={() => m.mutate(null)} className={`${btn} border-[#D0D5DD] text-body bg-white`}>
+                Forget the answer
+              </button>
+            ) : null}
+            <button type="button" onClick={() => setOpen(false)} className="text-sm text-muted bg-transparent border-0 cursor-pointer">
+              Cancel
+            </button>
+          </div>
+          {m.error ? <p className="m-0 text-xs text-[#B42318]">Not saved: {String((m.error as Error).message)}</p> : null}
+        </div>
+      ) : null}
+      {m.data ? <p className="m-0 text-xs text-muted">Saved. {m.data.jobs} jobs of this company re-checked, {m.data.changed} changed label.</p> : null}
+    </div>
+  );
+}
+
+export default function EligibilityBlock({ e, jobId }: { e: JobEligibility | null | undefined; jobId?: number }) {
   if (!e) return null;
   const style = ELIGIBILITY[e.label];
   return (
@@ -108,6 +176,8 @@ export default function EligibilityBlock({ e }: { e: JobEligibility | null | und
           </ul>
         </div>
       ) : null}
+
+      {jobId ? <CompanyAnswer jobId={jobId} memory={e.company_memory} /> : null}
 
       {e.question ? (
         <div className="rounded-lg bg-[#EEF2FF] px-4 py-3 flex flex-col gap-1">

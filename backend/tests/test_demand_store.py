@@ -388,6 +388,30 @@ class Triggers(DemandStoreBase):
         self.assertEqual(self.store.queue(self.db), [])
         self.assertEqual(len(self.store.queue(self.db, include_excluded=True)), 1)
 
+    def test_tuning_report_reads_the_tables(self):
+        from app.demand import tuning
+
+        self.design_example()
+        self.score()
+        self.add_runs(T - timedelta(days=13), T)  # the recent days were recorded too
+        doc = tuning.build(T)
+        self.assertEqual(doc["status"], "ready")  # 80 recorded days in this harness
+        self.assertGreaterEqual(doc["spread"]["signals"], 1)
+        self.assertEqual(doc["feedback"]["judged"], 0)
+        self.assertFalse(doc["suggestion"]["ready"])
+
+    def test_location_limited_is_not_excluded(self):
+        # demand-2: "ask, don't reject" jobs keep the company in the queue (F 25 each, not 0)
+        self.add_company("usco", T - timedelta(days=60))
+        self.add_snap(T, "usco", "security", 4, location_limited=4)
+        self.add_openings("usco", "security", T, 4)
+        self.score()
+        (t,) = self.triggers()
+        self.assertIsNone(t.excluded_reason)
+        self.assertEqual(t.f, 25.0)
+        self.assertEqual(t.metrics["classes"]["Location limited"], 4)
+        self.assertEqual(len(self.store.queue(self.db)), 1)
+
     def test_aggregators_and_tech_other_make_no_trigger(self):
         for key, family in (("jobgether", "software_engineering"), ("wipro", "tech_other")):
             self.add_company(key, T - timedelta(days=60))

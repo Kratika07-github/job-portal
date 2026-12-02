@@ -202,6 +202,18 @@ class Scheduler:
                 run_maintenance(log=_log)
             except Exception as exc:  # never let the thread die
                 _log(f"[maintenance] error: {exc.__class__.__name__}: {exc}")
+            try:  # Agent 5 v1: this week's forecast once (Monday on; it waits for enough data by itself)
+                from app.forecast.forecast import run_if_due as forecast_if_due
+
+                forecast_if_due(log=_log)
+            except Exception as exc:
+                _log(f"[forecast] error: {exc.__class__.__name__}: {exc}")
+            try:  # Agent 4 PR 4: this week's tuning report once (it waits for 28 recorded days by itself)
+                from app.demand.tuning import run_if_due as tuning_if_due
+
+                tuning_if_due(log=_log)
+            except Exception as exc:
+                _log(f"[tuning] error: {exc.__class__.__name__}: {exc}")
 
 
 _scheduler: Scheduler | None = None

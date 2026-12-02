@@ -2,7 +2,12 @@
 
 import math
 
-from fastapi import APIRouter, HTTPException, Query
+from typing import Literal
+
+from fastapi import APIRouter, Depends, HTTPException, Query
+from pydantic import BaseModel, Field
+
+from app import auth
 
 from app import jobs_intel
 from app.ingest.apply_email import apply_emails
@@ -104,6 +109,32 @@ def get_job(job_id: int) -> JobDetail:
         out.insights = JobInsights(**jobs_intel.insights_from(rec, dups))
     detail = web.eligibility_detail(job_id)
     if detail is not None:
+        from app.eligibility import memory
+
+        detail["company_memory"] = memory.public(memory.get(job.company))
         out.eligibility = detail["label"]
         out.eligibility_detail = JobEligibility(**detail)
     return out
+
+
+class CompanyAnswer(BaseModel):
+    answer: Literal["yes", "no"] | None = Field(None, description="yes = India OK, no = no India, empty = forget")
+    note: str | None = Field(None, max_length=500)
+
+
+@router.post("/{job_id}/company-eligibility")
+def set_company_eligibility(job_id: int, body: CompanyAnswer, user=Depends(auth.require_user)) -> dict:
+    """Agent 3 eligibility memory: save what this job's company told us about delivery from India, then re-assess
+    every stored job of that company at once (any signed-in user; the answer and who gave it are kept)."""
+    from app.eligibility import memory, store
+
+    job, _, _ = web.get_job(job_id)
+    if job is None:
+        raise HTTPException(status_code=404, detail="Job not found")
+    if not memory.key_of(job.company):
+        raise HTTPException(status_code=422, detail="This job has no company name")
+    doc = memory.set_answer(job.company, body.answer, body.note, getattr(user, "id", None))
+    ids = memory.jobs_of(job.company)
+    counts = store.assess_ids(None, ids, log=lambda *_: None) if ids else {}
+    return {"company_memory": memory.public(doc), "jobs": len(ids),
+            "changed": counts.get("classification_changed", 0), "by_class": counts.get("by_class", {})}

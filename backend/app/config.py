@@ -37,6 +37,11 @@ class Settings(BaseSettings):
     auto_intel_refresh_per_run: int = 2000  # also re-process up to N jobs built by older Agent 2 rules (0 = off)
     intel_reports_enabled: bool = True  # Agent 2 weekly reports for the admin "Intel reports" page (app/intel/weekly.py)
     intel_reports_at: str = "sun 23:00"  # India time: weekday + HH:MM (runs only while the scheduler is on)
+    # Agent 4 news (SEC EDGAR 8-K, app/demand/edgar.py): OFF until sir approves news signals. When on, once a day after
+    # Agent 4's daily record the last 3 SEC daily indexes are read and acquisitions / leadership changes / major
+    # agreements of tracked companies are saved in demand_signals. SEC asks for a name and an email in the User-Agent.
+    edgar_store_enabled: bool = False
+    sec_user_agent: str | None = None  # e.g. "Ziventra Varsha name@ziventra.com"
     demand_daily_enabled: bool = True  # Agent 4 once a day after a fetch: ledger, snapshots, triggers (app/ingest/demand_daily.py)
     jobs_keep_days: int = 7  # after every fetch, jobs posted more than N days ago are deleted (0 = keep all)
     jobs_english_only: bool = True  # jobs written in another language are not stored (app/ingest/language.py) ...
@@ -47,6 +52,8 @@ class Settings(BaseSettings):
     # Safety net: if no fetch run has finished its after-steps (K1, Agent 4 daily, cleanup + S3 archive, ...) for N
     # minutes (a long fetch, a restart), the scheduler runs them on its own. 0 = off
     maintenance_after_minutes: int = 120
+    demand_tuning_enabled: bool = True  # Agent 4 PR 4: weekly tuning report (ready after 28 recorded days; never applied by itself)
+    forecast_enabled: bool = True  # Agent 5 v1: weekly forecast (Mondays); shown only once it beats the plain guess
     job_index_enabled: bool = True  # open / closed dates of every job of the full-list sources (app/ingest/job_index.py)
     job_index_keep_days: int = 90  # index rows not listed for N days are deleted
     events_keep_days: int = 14  # job_events (discovered / changed / sync completed) older than N days are deleted

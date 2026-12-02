@@ -18,10 +18,11 @@ from datetime import date, datetime, timedelta, timezone
 from app.demand import settings
 from app.intel.dedup import normalize_company
 
-CLASSES = {"Eligible": "eligible", "Unconfirmed": "unconfirmed", "Review": "review", "Restricted": "restricted",
-           # Agent 3 3.2-draft labels, counted as before for the F score until Agent 4 is tuned (Varsha):
-           # Likely was Unconfirmed, Location limited was Restricted
-           "Likely": "unconfirmed", "Location limited": "restricted"}
+# Agent 3 label -> snapshot column. demand-2 (1 Dec): Likely and Location limited have their own columns (before they
+# were counted as Unconfirmed / Restricted, so "ask, don't reject" jobs scored 0 and pushed companies out of the queue)
+CLASSES = {"Eligible": "eligible", "Likely": "likely", "Unconfirmed": "unconfirmed", "Review": "review",
+           "Location limited": "location_limited", "Restricted": "restricted"}
+CLASS_COLUMNS = tuple(CLASSES.values())
 
 
 @dataclass
@@ -38,6 +39,8 @@ class Posting:
     positions_explicit: int | None = None
     offshore_class: str | None = None
     assessed_at: datetime | None = None
+    url: str | None = None  # the job's page on its board (job_url, else apply_url)
+    title: str | None = None
 
 
 @dataclass
@@ -55,6 +58,8 @@ class Opening:
     posting_count: int = 1
     positions_explicit: int | None = None
     offshore_class: str | None = None
+    url: str | None = None  # original posting, kept after the job is cleaned up (4 days): the page links to it
+    title: str | None = None
 
 
 def day_of(value) -> date | None:
@@ -121,6 +126,8 @@ def group_openings(postings, today: date) -> dict[str, Opening]:
             posting_count=len(items),
             positions_explicit=max(positions) if positions else None,
             offshore_class=latest.offshore_class if latest else None,
+            url=next((p.url for p in items if p.url), None),  # oldest posting first (sorted by job_id)
+            title=next((p.title.strip() for p in items if p.title and p.title.strip()), None),
         )
     return out
 
@@ -137,6 +144,8 @@ def merge(existing: dict | None, opening: Opening, today: date) -> dict:
         "sources": ",".join(opening.sources) or None,
         "offshore_class": opening.offshore_class,
         "job_ids": list(opening.job_ids),
+        "url": opening.url,
+        "title": opening.title,
     }
     if existing is None:
         values["first_seen_on"] = opening.first_seen_on
@@ -149,6 +158,8 @@ def merge(existing: dict | None, opening: Opening, today: date) -> dict:
     sources = set(filter(None, (existing.get("sources") or "").split(","))) | set(opening.sources)
     values["sources"] = ",".join(sorted(sources)) or None
     values["offshore_class"] = opening.offshore_class or existing.get("offshore_class")
+    values["url"] = existing.get("url") or opening.url  # the first link stays: it is the one people saw
+    values["title"] = existing.get("title") or opening.title
     return values
 
 
@@ -174,8 +185,8 @@ def snapshot_rows(items, days: list[date], coverage_by_day: dict) -> list[dict]:
             row = agg.get(key)
             if row is None:
                 row = agg[key] = {"day": day, "company_key": key[1], "role_family": key[2], "new_openings": 0,
-                                  "open_openings": 0, "postings": 0, "eligible": 0, "unconfirmed": 0, "review": 0,
-                                  "restricted": 0, "coverage_pct": coverage_by_day.get(day)}
+                                  "open_openings": 0, "postings": 0, **{c: 0 for c in CLASS_COLUMNS},
+                                  "coverage_pct": coverage_by_day.get(day)}
             if is_open:
                 row["open_openings"] += 1
                 row["postings"] += get(item, "posting_count") or 1

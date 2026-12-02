@@ -162,13 +162,13 @@ SKILLS: list[Skill] = [
     S("aws", "AWS", "cloud", ("aws", "amazon web services", "ec2", "aws lambda", "s3"), adjacent=("azure", "gcp")),
     S("azure", "Azure", "cloud", ("azure", "microsoft azure"), adjacent=("aws", "gcp")),
     S("gcp", "Google Cloud", "cloud", ("gcp", "google cloud"), adjacent=("aws", "azure")),
-    S("docker", "Docker", "cloud", ("docker", "containerization")),
+    S("docker", "Docker", "cloud", ("docker", "containerization", "containerized", "containerised")),
     S("kubernetes", "Kubernetes", "cloud", ("kubernetes", "k8s", "eks", "aks", "gke", "openshift")),
     S("terraform", "Terraform", "cloud", ("terraform",), adjacent=("cloudformation", "iac")),
     S("cloudformation", "CloudFormation", "cloud", ("cloudformation", "aws cdk", "bicep"), adjacent=("terraform",)),
     S("ansible", "Ansible", "cloud", ("ansible", "puppet")),
     S("ci_cd", "CI/CD", "cloud", ("ci/cd", "jenkins", "github actions", "gitlab ci", "azure devops", "circleci")),
-    S("linux", "Linux", "cloud", ("linux", "unix", "bash", "shell scripting")),
+    S("linux", "Linux", "cloud", ("linux", "unix", "bash", "shell scripting", "linux kernel", "kernel development")),
 
     # ---------------- QA
     S("selenium", "Selenium", "qa", ("selenium", "webdriver"), adjacent=("playwright", "cypress")),
@@ -185,7 +185,8 @@ SKILLS: list[Skill] = [
     S("machine_learning", "Machine learning", "ai", ("machine learning", "ml models", "scikit-learn", "sklearn")),
     S("deep_learning", "Deep learning", "ai", ("deep learning", "pytorch", "tensorflow", "keras")),
     S("llm", "LLMs / GenAI", "ai", ("llm", "llms", "large language model", "large language models", "generative ai", "genai", "gpt")),
-    S("rag", "RAG", "ai", ("rag", "retrieval-augmented", "retrieval augmented", "vector database", "pgvector", "pinecone")),
+    S("rag", "RAG", "ai", ("rag", "retrieval-augmented", "retrieval augmented", "vector database", "pgvector", "pinecone",
+                           "embeddings", "vector search", "semantic search")),  # last 3: v5 (1 Dec)
     S("langchain", "LangChain", "ai", ("langchain", "llamaindex", "langgraph")),
     S("nlp", "NLP", "ai", ("nlp", "natural language processing")),
     S("mlops", "MLOps / LLMOps", "ai", ("mlops", "llmops", "mlflow", "sagemaker", "vertex ai")),
@@ -255,7 +256,7 @@ SKILLS += [
     S("argocd", "Argo CD / GitOps", "cloud", ("argo cd", "argocd", "gitops", "flux cd")),
     S("service_mesh", "Service mesh", "cloud", ("istio", "service mesh", "linkerd")),
     S("observability", "Monitoring / observability", "cloud", ("prometheus", "grafana", "datadog", "new relic", "cloudwatch",
-                                                             "opentelemetry", "dynatrace")),
+                                                             "opentelemetry", "dynatrace", "alerting")),
     S("aws_containers", "ECS / Fargate", "cloud", ("amazon ecs", "aws ecs", "fargate"), adjacent=("kubernetes",)),
     S("serverless", "Serverless", "cloud", ("serverless", "aws lambda", "cloud functions"), adjacent=("azure_functions",)),
     S("vault", "HashiCorp Vault", "cloud", ("hashicorp vault",)),
@@ -291,6 +292,24 @@ SKILLS += [
     S("sre", "SRE / SLOs", "cloud", ("sre", "site reliability engineering", "slo", "slos", "sli", "slis", "error budget",
                                      "error budgets"), adjacent=("observability",)),
     S("cloud_native", "Cloud-native", "cloud", ("cloud-native", "cloud native"), adjacent=("kubernetes", "docker", "microservices")),
+]
+
+
+# ---------------- v5 additions (1 Dec, rules-24, unknown-skills report on live data: terms at 8+ companies). Generic
+# words from the same report (architectures, patterns, reusable, deploying, rollback, on-premises, authentication ...)
+# are left out on purpose: they name no skill a recruiter would search for.
+SKILLS += [
+    S("vmware", "VMware", "cloud", ("vmware", "vsphere", "esxi", "vcenter", "vsan", "nsx-t"), adjacent=("linux",)),
+    S("security_frameworks", "Security frameworks (NIST / ISO 27001 / SOC 2)", "security",
+      ("nist", "nist 800-53", "nist csf", "iso 27001", "iso/iec 27001", "soc 2", "soc2", "fedramp", "cmmc"),
+      adjacent=("siem", "iam")),
+    S("ai_agents", "AI agents / multi-agent", "ai", ("multi-agent", "multi agent", "ai agents", "agentic ai", "agentic"),
+      adjacent=("llm", "langchain")),
+    S("ms_defender", "Microsoft Defender", "security", ("microsoft defender", "defender for endpoint",
+                                                        "defender for cloud", "defender xdr", "defender for office 365"),
+      adjacent=("siem",)),
+    S("encryption", "Encryption / key management", "security", ("encryption", "pki", "key management", "azure key vault",
+                                                                 "aws kms", "secrets management"), adjacent=("vault",)),
 ]
 
 

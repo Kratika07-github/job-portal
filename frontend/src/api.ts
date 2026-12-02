@@ -78,6 +78,14 @@ export type EligibilityCheck = {
   notes: string[];
 };
 
+export type CompanyMemory = {
+  company: string | null;
+  answer: "yes" | "no"; // yes = the company takes delivery from India
+  note: string | null;
+  at: string | null;
+  by_user: number | null;
+};
+
 export type JobEligibility = {
   label: string;
   india_based: boolean;
@@ -87,6 +95,7 @@ export type JobEligibility = {
   notes: string[];
   version: string | null;
   assessed_at: string | null;
+  company_memory?: CompanyMemory | null; // what the company told us, applied to the label
 };
 
 export type JobDetail = JobSummary & {
@@ -499,6 +508,8 @@ export type Opportunity = {
   first_detected_at: string | null;
   last_scored_at: string | null;
   status_changed_at: string | null;
+  outcome_stage: SalesStage | null; // furthest sales step of the current track (sales outcomes)
+  outcome_at: string | null;
 };
 
 export type OpportunityList = { items: Opportunity[]; total: number; page: number; page_size: number; pages: number };
@@ -509,7 +520,13 @@ export type OpportunityDetail = Opportunity & {
   signal_types: string[];
   history_start: string | null;
   company_type: string | null;
-  signals: { type: string; observed_on: string | null; metrics: Record<string, unknown> | null }[];
+  signals: {
+    type: string;
+    observed_on: string | null;
+    metrics: Record<string, unknown> | null;
+    source?: string | null; // "sec_edgar" = company news (Agent 4 news trigger); else hiring velocity
+    evidence?: { accessions?: string[]; urls?: string[] } | null;
+  }[];
   status_history: { from: string | null; to: string; by_user: number | null; at: string | null; note: string | null }[];
 };
 
@@ -526,6 +543,7 @@ export type OpportunityEvidence = {
     sources: string[];
     offshore_class: string | null;
     title: string | null;
+    url: string | null; // original posting (stored by Agent 4): still opens after the job is cleaned up here
     jobs: { id: number; title: string | null; source: string; url: string | null }[];
   }[];
 };
@@ -558,6 +576,7 @@ export type OpportunityFilters = {
   company?: string;
   minScore?: number;
   includeExcluded?: boolean;
+  salesStage?: string; // "" | none | in_progress | placed | lost
   page: number;
   pageSize: number;
 };
@@ -569,6 +588,7 @@ export function fetchOpportunities(f: OpportunityFilters): Promise<OpportunityLi
   if (f.company) p.set("company", f.company);
   if (f.minScore) p.set("min_score", String(f.minScore));
   if (f.includeExcluded) p.set("include_excluded", "true");
+  if (f.salesStage) p.set("sales_stage", f.salesStage);
   p.set("page", String(f.page));
   p.set("page_size", String(f.pageSize));
   return request<OpportunityList>(`/v1/opportunities?${p.toString()}`);
@@ -583,3 +603,136 @@ export const fetchDemandVelocity = (companyKey: string, roleFamily: string, days
     `/v1/demand/velocity?company_key=${encodeURIComponent(companyKey)}&role_family=${encodeURIComponent(roleFamily)}&days=${days}`,
   );
 export const fetchDemandStats = () => request<DemandStats>("/v1/demand/stats");
+
+// ---------------------------------------------------------------- sales outcomes (steps on an opportunity)
+
+export type SalesStage = "contacted" | "reply" | "meeting" | "submitted" | "interview" | "placed" | "lost";
+export type SalesChannel = "email" | "linkedin" | "phone" | "vendor_portal" | "referral" | "other";
+export type LostReason =
+  | "no_reply"
+  | "no_offshore"
+  | "rate"
+  | "filled_elsewhere"
+  | "on_hold"
+  | "not_a_fit"
+  | "no_candidate"
+  | "other";
+
+/** One sales step (append-only: a correction is a new step with a note). */
+export type Outcome = {
+  id: number;
+  trigger_id: number | null;
+  company_key: string;
+  company: string | null;
+  role_family: string | null;
+  stage: SalesStage;
+  happened_on: string;
+  channel?: SalesChannel;
+  contact_id?: number;
+  job_ids?: number[];
+  candidates?: number; // profiles sent: a count, never names
+  rate?: { amount: number; currency: string; unit: "hour" | "day" | "week" | "month" | "year" };
+  lost_reason?: LostReason;
+  note?: string;
+  signal: { score: number | null; status: string | null } | null; // the opportunity's score when it happened
+  by_user: number | null;
+  at: string;
+};
+
+export type OutcomeIn = {
+  stage: SalesStage;
+  happened_on?: string;
+  channel?: SalesChannel;
+  contact_id?: number;
+  job_ids?: number[];
+  candidates?: number;
+  rate?: { amount: number; currency: string; unit: "hour" | "day" | "week" | "month" | "year" };
+  lost_reason?: LostReason;
+  note?: string;
+};
+
+export const fetchOpportunityOutcomes = (id: number) =>
+  request<{ id: number; outcome_stage: SalesStage | null; items: Outcome[] }>(`/v1/opportunities/${id}/outcomes`);
+/** suggest_status = "buyer_qualification" after a first contact: the page offers it, nothing changes on its own. */
+export const addOpportunityOutcome = (id: number, body: OutcomeIn) =>
+  request<Outcome & { suggest_status: OpportunityStatus | null }>(`/v1/opportunities/${id}/outcomes`, postJson(body));
+export const fetchOpportunityContacts = (id: number) => request<VendorContact[]>(`/v1/opportunities/${id}/contacts`);
+
+export type OutcomeSummary = {
+  by_stage: Record<SalesStage, number>;
+  by_role_family: Record<string, Partial<Record<SalesStage, number>>>;
+  by_month: Record<string, Partial<Record<SalesStage, number>>>;
+  lost_reasons: Record<string, number>;
+};
+export const fetchOutcomeSummary = () => request<OutcomeSummary>("/v1/outcomes/summary");
+/** Admin only: every sales step as CSV (a link, so the browser downloads it with the sign-in cookie). */
+export const outcomesCsvUrl = () => `${API_BASE}/v1/outcomes/export.csv`;
+
+// ---------------------------------------------------------------- Agent 5: demand outlook (read only)
+
+export type OutlookWeekHealth = {
+  week: string; // Monday, YYYY-MM-DD
+  recorded_days: number;
+  min_coverage: number | null;
+  rules_changed: boolean;
+  ok: boolean; // a week with gaps, low coverage or a rules change is shown but never counted
+  note: string | null;
+};
+
+export type OutlookFamily = {
+  role_family: string;
+  label: string;
+  weeks: { week: string; new_openings: number | null; raw_new_openings: number; ok: boolean; avg4: number | null }[];
+  direction: { recent: number; before: number; change_pct: number | null; label: "up" | "down" | "flat" } | null;
+};
+
+export type OutlookTrends = {
+  weeks: OutlookWeekHealth[];
+  families: OutlookFamily[];
+  history_days: number;
+  needed_days: number;
+  enough_history: boolean;
+  note: string | null;
+};
+
+export type TimeToFillRow = {
+  closed: number;
+  companies?: number; // how many companies the closings come from
+  enough: boolean;
+  median_days: number | null;
+  p75_days: number | null;
+  reach_out_days: number | null; // reach out within N days to catch 3 of 4 openings
+  note: string | null;
+};
+
+export type TimeToFill = {
+  window_days: number;
+  min_sample: number;
+  all_tech: TimeToFillRow;
+  families: (TimeToFillRow & { role_family: string; label: string })[];
+  note: string | null;
+  sources_note?: string;
+};
+
+export type OutlookForecast = {
+  status: "collecting" | "held_back" | "live";
+  note: string | null; // why it is not shown yet
+  week: string | null; // the Monday it was made
+  ready_weeks: number;
+  needed_weeks: number;
+  horizon_weeks?: number;
+  covers?: string[]; // the 4 weeks it is about (Mondays)
+  backtest?: { points: number; mae_forecast: number | null; mae_plain: number | null; inside_pct: number | null } | null;
+  families: { role_family: string; label: string; total: number; low: number; high: number; weekly: number; last4: number }[];
+};
+
+export const fetchOutlookTrends = (weeks = 12) => request<OutlookTrends>(`/v1/outlook/trends?weeks=${weeks}`);
+export const fetchOutlookForecast = () => request<OutlookForecast>("/v1/outlook/forecast");
+export const fetchTimeToFill = () => request<TimeToFill>("/v1/outlook/time-to-fill");
+
+/** Agent 3 eligibility memory: what this job's company told us about delivery from India (null = forget). */
+export const setCompanyEligibility = (jobId: number, answer: "yes" | "no" | null, note: string) =>
+  request<{ company_memory: CompanyMemory | null; jobs: number; changed: number }>(
+    `/v1/jobs/${jobId}/company-eligibility`,
+    postJson({ answer, note: note || null }),
+  );

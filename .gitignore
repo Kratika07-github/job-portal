@@ -34,3 +34,4 @@ data/seeds/cc_*_ids.json
 
 data/targets/*.xlsx
 data/seeds/cc_*_ids.json
+*.jobs.jsonl.gz

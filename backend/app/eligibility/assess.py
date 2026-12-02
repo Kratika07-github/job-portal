@@ -321,7 +321,7 @@ def _intel_for(job: dict) -> dict:
     return extract(JobInput(**kwargs))
 
 
-def assess(job: dict, intel: dict | None = None, business: Business | None = None) -> dict:
+def assess(job: dict, intel: dict | None = None, business: Business | None = None, memory: dict | None = None) -> dict:
     from app.intel.clean import clean_text
 
     biz = business or DEFAULT
@@ -335,6 +335,9 @@ def assess(job: dict, intel: dict | None = None, business: Business | None = Non
         "commercial": commercial(intel, biz),
     }
     label, reasons = classify(dims)
+    from app.eligibility import memory as company_memory
+
+    label, reasons, used = company_memory.apply(label, reasons, dims, memory)  # what the company told us (1 Dec)
     return {
         "assess_version": ASSESS_VERSION,
         "classification": label,
@@ -342,4 +345,5 @@ def assess(job: dict, intel: dict | None = None, business: Business | None = Non
         "reasons": reasons,
         "next_question": None if label in ("Eligible", "Restricted") else _question(dims, intel),
         "dimensions": dims,
+        "memory": used,
     }

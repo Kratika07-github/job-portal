@@ -19,7 +19,7 @@ from datetime import datetime
 from app.intel import ontology
 from app.intel.clean import clean_text, split_sections
 
-RULES_VERSION = "rules-23"
+RULES_VERSION = "rules-24"
 
 
 @dataclass
@@ -108,13 +108,25 @@ TITLE_INTERN = re.compile(r"\bintern(?:ship)?s?\b|\bco-?op\b|werkstudent|working
                           r"\bapprentice(?:ship)?\b|\bstage\b", re.I)
 TITLE_PART_TIME = re.compile(r"^(?:[A-Z]{2}_)?PT\b|\bPT[ _-]+(?=[A-Z])|\(PT\)|\bP/T\b|\bpart[- ]time\b")
 FULL_TIME_TOO = re.compile(r"\bfull[-_ ]?time\b", re.I)  # "Full-time and part-time are available": not a part-time job
+# rules-24 (eval-auto on live data, 1 Dec: part-time was the biggest engagement error):
+# part-time named only as an option ("open to conversations about part-time hours", "Part-time shifts available",
+# "seeking part-time, flexible, or supplemental work") is not this job's type
+PART_TIME_OPTION = re.compile(r"\bopen to (?:\w+\s+){0,3}part[- ]time|\bpart[- ]time (?:shifts?|hours|options?|schedules?|"
+                              r"positions?|roles?) (?:are |is )?(?:also )?available|\b(?:seeking|looking for) part[- ]time,? "
+                              r"(?:flexible|or|and)\b", re.I)
+# ... and part-time next to a contract word is a contract with few hours ("part-time contractor", "Type: Contract /
+# Part-time", "Part-time, project-based expert evaluation work"): the engagement is the contract
+PART_TIME_CONTRACT = re.compile(r"\bcontract(?:or|ors)?\b|\bproject[- ]based\b|\bfreelanc\w*|\bper[- ]project\b", re.I)
 # Benefit / policy / requirement sentences mention part-time, interns or temporary staff without being about this job
 # ("Part-time employee coverage ...", "This doesn't apply to part-time roles", "internship or project experience").
 ENGAGEMENT_POLICY = re.compile(r"\b(?:coverage|benefits?|eligib\w*|401\(k\)|prorated|compensation will be adjusted|"
                                r"(?:does not|doesn't|do not) apply|have access to|welcome to apply|experience|pipelin\w*|"
                                r"for (?:part-time|full-time|temporary) (?:roles|positions|employees)|whether you|may include the following|"
                                r"available for this|or equivalent|equivalent (?:training|qualification|experience)|qualifications?|"
-                               r"developing|opportunities (?:for|across|in)|avantages|mutuelle)\b|\bif (?:you are|this is)\b", re.I)
+                               r"developing|opportunities (?:for|across|in)|avantages|mutuelle|"
+                               # German requirement sentences: "erste Erfahrungen durch Praktika", "Kenntnisse aus ..."
+                               r"erfahrung\w*|kenntnisse|idealerweise|wünschenswert|abgeschlossene\w*|studium)\b|"
+                               r"\bif (?:you are|this is)\b", re.I)
 # "a background as a freelancer": experience, not this job
 FREELANCE_SKIP_WORDS = r"|\bnot open to\b|\bbackground\b|\bexperience (?:as|working as|in)\b|\bpreviously\b|\bformer\b"
 # "1099 contractors and Corp-to-Corp arrangements will not be considered": a W2-only statement, not a contract type
@@ -546,6 +558,13 @@ ONSITE = re.compile(r"\b(?:on[- ]?site|in[- ]office|in-person|in person|office[-
                     r"\bwork(?:ing)? (?:on[- ]?site|in[- ]office|in person|from (?:our|the) office)\b|"
                     r"\b(?:must|required to|expected to|will) (?:be |work |report )?(?:on[- ]?site|in[- ]office|in (?:the|our) office)\b|"
                     r"(?<!occasionally )(?<!sometimes )(?<!periodically )(?<!partially )(?<!occasional )\bon[- ]?site\s*(?:[.;(\-–,/)]|$)|\(on[- ]?site\)|^on[- ]?site\s*(?:$|[.,;|(]|-\s)|\boffice-based\b", re.I | re.M)
+# rules-24 (Kratika, 1 Dec): "Onsite in Austin, TX", "On-site at our Dallas office" = the role's place (a capitalised place
+# or an office word after in / at). Checked last, and never in a sentence about visits, interviews or training.
+ONSITE_PLACE = re.compile(r"\b(?:on[- ]?site|in[- ]office)\s+(?:in|at)\s+(?:(?-i:[A-Z])[\w.'-]+|(?:our|the|an?)\s+(?:[\w-]+\s+){0,2}"
+                          r"(?:office|offices|location|facility|campus|site|hq|headquarters|hospital|clinic|plant|warehouse|store)\b)",
+                          re.I)
+ONSITE_VISIT = re.compile(r"\b(?:occasional\w*|sometimes|periodic\w*|as needed|when needed|if needed|in case of|interviews?|"
+                          r"training|orientation|onboarding|visits?|travel\w*|events?|meetings?|may be|might be|could be)\b", re.I)
 # A perk sentence about the company's general flexibility is not this job's model ("We offer flexible working hours with
 # hybrid working models", "Unlimited PTO ... and a flexible hybrid work model").
 WM_PERKS = re.compile(r"\b(?:we offer|enjoy|benefits?|perks?|unlimited pto|paid time off|pto|holidays|wellness|we're hiring for a mix|"
@@ -601,7 +620,8 @@ ENGAGEMENT: list[tuple[str, re.Pattern]] = [
         # the word alone as a label: a line or sentence that is just "Contract." / "Contractor"
         r"(?:^|(?<=[.!?|\u2022]\s))\s*contract(?:or)?\s*(?=[.!?|\n]|$)", re.I | re.M)),
     ("internship", re.compile(r"(?<!non-)(?<!non )\binternship\b|(?<!uns )(?<!non-)\bintern\b(?!\s+(?:und|oder)\b)|^stage\b|\bstagiaire|"
-                              r"\balternan(?:ce|t)\b|werkstudent|working student|praktik\w*|\bapprenti(?:ce|ceship|s?)\b|"
+                              r"\balternan(?:ce|t)\b|werkstudent|working student|\bpraktikum\b|\bpraktikant(?:in|innen|en)?\b|"
+                              r"\bapprenti(?:ce|ceship|s?)\b|"
                               r"\baprendiz\b|\bplacement\b(?= .{0,30}\b(?:months?|year|summer)\b)", re.I)),
     ("part_time", re.compile(r"\bpart[-_ ]?time\b", re.I)),
     # weak contract words come after part-time ("Seasonal associate, part-time" is part-time); "seasonal" only for the
@@ -683,14 +703,33 @@ _NUM = r"(?:\d{1,2}(?:,\d{2})+,\d{3}|\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?"
 _UNIT = r"(?:hourly|hour|hr|h|daily|day|weekly|week|monthly|month|yearly|year|yr|annum|annually)"
 # rules-23 (unparsed-money report, 30 Nov): "$45 USD hourly", "$4,500 gross per month", "$25 pre-tax per hour"
 _GROSS = r"(?:(?:gross|pre-?tax|before tax(?:es)?)\s*)?"
+# rules-24: a unit glued to the next word when HTML lost a line break ("$30.00 per hourWeekly Bonus",
+# "$1,200 – $1,500 per weekPay Structure"): the unit may end before a capital letter as well as at a word boundary
+_UNIT_END = r"(?:\b|(?=(?-i:[A-Z])))"
 RATE = re.compile(r"(?P<cur>" + _CUR + r")\s?(?P<lo>" + _NUM + r")\s?(?P<lok>k)?"
-                  r"(?:\s*" + _GROSS + r"(?:/|per\s*|an?\s+)\s*(?P<p1>" + _UNIT + r")\b)?"
+                  r"(?:\s*" + _GROSS + r"(?:/|per\s*|an?\s+)\s*(?P<p1>" + _UNIT + r")" + _UNIT_END + r")?"
                   r"(?:\s*(?:-|–|to)\s*(?P<hicur>" + _CUR + r")?\s?(?P<hi>" + _NUM + r")\s?(?P<hik>k)?)?"
                   r"(?:\s?(?P<code>" + _CODES + r")\b)?"
-                  r"(?:\s*" + _GROSS + r"(?:/|per\s*|an?\s*)?\s*(?P<p2>" + _UNIT + r")\b)?", re.I)
+                  r"(?:\s*" + _GROSS + r"(?:/|per\s*|an?\s*)?\s*(?P<p2>" + _UNIT + r")" + _UNIT_END + r")?", re.I)
+# rules-24: a labelled amount with no unit ("Pay Rate: $16.50", "Compensation: $35 - $50", "Pay Range: $42.5",
+# "Estimated Min Rate: $50.00") is an hourly rate when it is between HOURLY_GUESS (7-300) and has no "k": a pay
+# label right before it, on the same line. Perks are checked with the full perk list ("Compensation: $250 referral
+# bonus" stays a perk). Amounts of 20,000+ with no unit were already read as yearly (rules-20).
+# Not after "Salary:" (Kratika, 1 Dec): a salary written without a unit is mostly a year or a month, or a lost "k"
+# ("Salary: $120" for $120k); a wrong hourly rate is worse than none.
+PAY_LABEL = re.compile(r"\b(?:pay|rate|wages?|compensation)(?:\s+(?:rate|range))?\s*:\s*$", re.I)
+HOURLY_GUESS = (7.0, 300.0)
+NOT_HOURLY_AFTER = re.compile(r"\s*(?:cpm|cents?\b|per\s+(?:mile|load|stop|piece|unit|visit|shift|delivery)|/\s*(?:mile|load|stop))",
+                              re.I)  # trucking / piece pay is not an hourly rate
 # rules-22: an amount with only a code after it ("Salary:2,000,000 - 2,500,000 INR/year (DOE)"); needs the unit
 CODE_AFTER = re.compile(r"(?<![\w$£€₹.,])(?P<lo>" + _NUM + r")(?:\s*(?:-|–|to)\s*(?P<hi>" + _NUM + r"))?"
                         r"\s?(?P<code>" + _CODES + r")\b\s*" + _GROSS + r"(?:/|per\s*|an?\s*)?\s*(?P<p2>" + _UNIT + r")\b", re.I)
+# rules-24 (Kratika, 1 Dec): Italian salaries are yearly gross in euro: "RAL 35.000 €", "RAL: 30.000-35.000",
+# "Retribuzione annua lorda da € 30.000 a € 40.000", "tra 30.000 e 35.000 euro lordi annui", "RAL 30-35k".
+# Only on a line that says RAL / annua lorda / lordi annui; amounts need the dot thousands ("35.000") or a k, so a
+# paint colour ("RAL 9010") never matches. 10,000-300,000 only.
+IT_MARKER = re.compile(r"\b(?-i:RAL)\b|\bretribuzione annua\b|\bannu[oa]\s+lord[oa]\b|\blord[oai]\s+annu[oi]\b", re.I)
+IT_AMOUNT = re.compile(r"(?<![\w.,])(?:€\s?)?(?P<n>\d{1,3}(?:\.\d{3})+|\d{2,3}(?:[.,]\d)?\s?(?P<k>[kK])\b|\d{2,3}(?=\s?(?:-|–|a|e)\s?\d{2,3}(?:[.,]\d)?\s?[kK]\b))")
 DOLLAR_BY_COUNTRY = {"Canada": "CAD", "Australia": "AUD", "New Zealand": "NZD", "Singapore": "SGD", "Hong Kong": "HKD"}
 _CUR_NAMES = {"usd": "USD", "us": "USD", "cad": "CAD", "ca": "CAD", "c": "CAD", "aud": "AUD", "au": "AUD", "a": "AUD",
               "nzd": "NZD", "nz": "NZD", "sgd": "SGD", "s": "SGD", "hkd": "HKD", "hk": "HKD", "r": "BRL", "inr": "INR",
@@ -807,6 +846,34 @@ def _lakh_from_text(text: str):
     return None
 
 
+def _it_amount(m) -> float:
+    n = m.group("n").replace(" ", "")
+    if n[-1:] in "kK":
+        return float(n[:-1].replace(",", ".")) * 1000
+    if "." in n and len(n.split(".")[-1]) == 3:
+        return float(n.replace(".", ""))
+    return float(n) * 1000  # "RAL 30-35k": the first number shares the k
+
+
+def _italian_from_text(text: str):
+    """(start, rate) for the first Italian yearly gross salary (RAL / annua lorda), or None (rules-24)."""
+    for marker in IT_MARKER.finditer(text):
+        lo_line = text.rfind("\n", 0, marker.start()) + 1
+        hi_line = text.find("\n", marker.end())
+        line_end = len(text) if hi_line < 0 else hi_line
+        amounts = [m for m in IT_AMOUNT.finditer(text, lo_line, line_end)]
+        values = [(m, _it_amount(m)) for m in amounts]
+        values = [(m, v) for m, v in values if 10_000 <= v <= 300_000]
+        if not values:
+            continue
+        (m1, lo), rest = values[0], values[1:]
+        hi = next((v for _, v in rest if v > lo), None)
+        start = min(marker.start(), m1.start())
+        end = max(marker.end(), (rest[0][0].end() if hi is not None else m1.end()))
+        return start, {"min": lo, "max": hi, "currency": "EUR", "period": "year", "evidence": _quote(text, start, end)}
+    return None
+
+
 def _code_after_from_text(text: str):
     """(start, rate) for the first amount written with only a currency code after it, or None (rules-22)."""
     for m in CODE_AFTER.finditer(text):
@@ -824,7 +891,7 @@ def _code_after_from_text(text: str):
 
 
 def commercial_from_text(text: str, country: str | None = None) -> dict | None:
-    others = [x for x in (_lakh_from_text(text), _code_after_from_text(text)) if x]
+    others = [x for x in (_lakh_from_text(text), _code_after_from_text(text), _italian_from_text(text)) if x]
     lakh = min(others, key=lambda x: x[0]) if others else None  # the earliest LPA / code-after rate
     for m in RATE.finditer(text):
         if lakh and lakh[0] <= m.start():
@@ -851,9 +918,17 @@ def commercial_from_text(text: str, country: str | None = None) -> dict | None:
             if lo >= 1_000_000 and currency != "INR":
                 continue  # "We raised $1500000", "$1,000,000 revenue": no unit and too big for a salary (rules-21)
             period = "year"
+        guessed = False
+        if (period is None and lo is not None and not m.group("lok") and not m.group("hik")
+                and HOURLY_GUESS[0] <= lo <= HOURLY_GUESS[1] and (hi is None or hi <= HOURLY_GUESS[1])):
+            line = text[max(text.rfind("\n", 0, m.start()) + 1, m.start() - 40):m.start()]
+            end = max(m.end(g) for g in ("lo", "hi") if m.group(g))
+            if PAY_LABEL.search(line) and not NOT_HOURLY_AFTER.match(text, end):
+                period, guessed = "hour", True  # "Pay Rate: $16.50"
         if period is None or lo is None or lo < 5:
             continue
-        after, before = (PERK_AFTER_HOURLY, PERK_BEFORE_HOURLY) if period in ("hour", "day") else (PERK_AFTER, PERK_BEFORE)
+        after, before = ((PERK_AFTER_HOURLY, PERK_BEFORE_HOURLY) if period in ("hour", "day") and not guessed
+                         else (PERK_AFTER, PERK_BEFORE))
         end = max(m.end(g) for g in ("lo", "lok", "p1", "hi", "hik", "p2") if m.group(g))  # not a trailing "per " / line break
         if after.match(text, end) or before.search(text[max(0, m.start() - 60):m.start()]):
             continue  # "$2,500/year travel stipend", "bonus opportunities of up to $12,000 annually": a perk
@@ -968,9 +1043,10 @@ def extract(job: JobInput) -> dict:
                     break
     if wm is None:
         for name, pat in (("onsite", ONSITE_STRONG), ("remote", REMOTE_STRONG), ("hybrid", HYBRID), ("remote", REMOTE),
-                          ("onsite", ONSITE)):
+                          ("onsite", ONSITE), ("onsite", ONSITE_PLACE)):
             m, q = _first_real(pat, full, skip=WM_PERKS if pat is ONSITE_STRONG
-                               else re.compile(WM_PERKS.pattern + "|" + WM_NEGATED.pattern, re.I))
+                               else re.compile(WM_PERKS.pattern + "|" + WM_NEGATED.pattern
+                                               + ("|" + ONSITE_VISIT.pattern if pat is ONSITE_PLACE else ""), re.I))
             if m:
                 wm = _f(name, "rule", q)
                 break
@@ -1009,11 +1085,14 @@ def extract(job: JobInput) -> dict:
     if eng is None:
         for name, pat in ENGAGEMENT:
             weak = name in ("part_time", "internship") or (name == "contract" and pat is ENGAGEMENT[-2][1])
-            skip = (re.compile(FULL_TIME_TOO.pattern + "|" + ENGAGEMENT_POLICY.pattern, re.I) if name == "part_time"
+            skip = (re.compile(FULL_TIME_TOO.pattern + "|" + ENGAGEMENT_POLICY.pattern + "|" + PART_TIME_OPTION.pattern, re.I)
+                    if name == "part_time"
                     else ENGAGEMENT_POLICY if weak
                     else FREELANCE_SKIP if name == "freelance" else ENGAGEMENT_NEGATED if name == "contract" else None)
             m, q = _first_real(pat, full, skip=skip)
             if m:
+                if name == "part_time" and PART_TIME_CONTRACT.search(_sentence(full, m.start(), m.end())):
+                    name = "contract"  # "part-time contractor": a contract with few hours (rules-24)
                 eng = _f(name, "rule", q)
                 break
     if eng is None:

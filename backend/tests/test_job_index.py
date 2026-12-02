@@ -100,9 +100,10 @@ class JobIndexTests(MongoTestCase):
 
         job_index.backfill(NOW, log=self.log)
         jid = self.c1["jobs"].find_one({"source_job_id": "acme:1"})["_id"]
-        self.c1["job_intel"].insert_one({"_id": jid, "job_id": jid, "is_tech": True})
+        self.c1["job_intel"].insert_one({"_id": jid, "job_id": jid, "is_tech": True, "role_family": "sap"})
         self.assertEqual(job_index.fill_tech(now=NOW), 1)
         self.assertTrue(self.rows()["greenhouse:acme:1"]["is_tech"])
+        self.assertEqual(self.rows()["greenhouse:acme:1"]["role_family"], "sap")  # Agent 5: time-to-fill per skill area
         self.assertIsNone(self.rows()["greenhouse:acme:2"]["is_tech"])  # no intel yet
         self.c2["job_index"].update_one({"_id": "greenhouse:beta:9"},
                                         {"$set": {"last_listed_at": NOW - timedelta(days=91)}})

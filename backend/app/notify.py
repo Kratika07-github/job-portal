@@ -33,6 +33,8 @@ KINDS = {
     "storage": "Database storage",
     "agent2.rules": "Agent 2 rules update finished",
     "agent2.report": "Weekly Agent 2 reports",
+    "agent5.forecast": "Agent 5 demand forecast (live / held back)",
+    "agent4.tuning": "Agent 4 tuning report (ready / suggested thresholds)",
 }
 
 

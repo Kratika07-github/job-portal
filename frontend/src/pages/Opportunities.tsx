@@ -6,13 +6,16 @@ import {
   changeOpportunityStatus,
   fetchDemandStats,
   fetchDemandVelocity,
+  fetchOutcomeSummary,
   fetchOpportunities,
   fetchOpportunity,
   fetchOpportunityEvidence,
+  outcomesCsvUrl,
   type Opportunity,
   type OpportunityStatus,
   type User,
 } from "../api";
+import SalesSteps, { SALES_LABELS, SALES_STAGES } from "../components/SalesSteps";
 import { Card, Chip, ErrorBox, Loading, PageHeader, SourceBadge } from "../components/ui";
 import { formatDate, formatDateTime } from "../lib/format";
 
@@ -119,6 +122,12 @@ function ScoreCell({ o }: { o: Opportunity }) {
   );
 }
 
+const NEWS_LABELS: Record<string, string> = {
+  acquisition: "Acquisition completed",
+  leadership_change: "Leadership change",
+  material_agreement: "Major agreement signed",
+};
+
 const fmt = (n: number | null | undefined) => (n == null ? "—" : String(Math.round(n * 10) / 10));
 
 export default function Opportunities({ user }: { user: User }) {
@@ -128,6 +137,7 @@ export default function Opportunities({ user }: { user: User }) {
   const company = params.get("company") ?? "";
   const minScore = Number(params.get("min") ?? "0") || 0;
   const includeExcluded = params.get("excluded") === "1";
+  const salesStage = params.get("sales") ?? "";
   const page = Math.max(1, Number(params.get("page") ?? "1") || 1);
   const [companyInput, setCompanyInput] = useState(company);
   const [open, setOpen] = useState<number | null>(null);
@@ -151,10 +161,12 @@ export default function Opportunities({ user }: { user: User }) {
   }, [companyInput]);
 
   const stats = useQuery({ queryKey: ["demand-stats"], queryFn: fetchDemandStats });
+  const sales = useQuery({ queryKey: ["outcome-summary"], queryFn: fetchOutcomeSummary });
+  const sd = sales.data;
   const list = useQuery({
-    queryKey: ["opportunities", { status, roleFamily, company, minScore, includeExcluded, page }],
+    queryKey: ["opportunities", { status, roleFamily, company, minScore, includeExcluded, salesStage, page }],
     queryFn: () =>
-      fetchOpportunities({ status, roleFamily, company, minScore, includeExcluded, page, pageSize: PAGE_SIZE }),
+      fetchOpportunities({ status, roleFamily, company, minScore, includeExcluded, salesStage, page, pageSize: PAGE_SIZE }),
     placeholderData: keepPreviousData,
   });
   const s = stats.data;
@@ -187,6 +199,33 @@ export default function Opportunities({ user }: { user: User }) {
             <MiniStat label="Companies tracked" value={s.companies.toLocaleString()} hint={`${s.companies_on_target_list} on target list`} />
             <MiniStat label="Days of history" value={s.snapshot_days} hint={s.snapshot_first_day ? `since ${formatDate(s.snapshot_first_day)}` : undefined} />
           </div>
+        </Card>
+      ) : null}
+
+      {sd ? (
+        <Card>
+          <div className="flex flex-wrap items-center justify-between gap-3 mb-3">
+            <span className="text-xs font-semibold uppercase tracking-wide text-muted">Sales steps so far (all time)</span>
+            {user.is_admin ? (
+              <a href={outcomesCsvUrl()} className="text-sm font-semibold text-brand">
+                Export CSV
+              </a>
+            ) : null}
+          </div>
+          <div className="grid grid-cols-[repeat(auto-fit,minmax(96px,1fr))] gap-3">
+            {SALES_STAGES.map((st) => (
+              <MiniStat key={st.value} label={st.label} value={sd.by_stage[st.value] ?? 0} />
+            ))}
+          </div>
+          {Object.keys(sd.lost_reasons).length ? (
+            <p className="m-0 mt-3 text-xs text-muted">
+              Lost because:{" "}
+              {Object.entries(sd.lost_reasons)
+                .sort((a, b) => b[1] - a[1])
+                .map(([k, n]) => `${k.replace(/_/g, " ")} ${n}`)
+                .join(" · ")}
+            </p>
+          ) : null}
         </Card>
       ) : null}
 
@@ -257,6 +296,21 @@ export default function Opportunities({ user }: { user: User }) {
             ))}
           </select>
         </div>
+        <div className="flex-[1_1_150px] flex flex-col gap-1.5">
+          <label htmlFor="osales" className="text-[13px] font-medium text-body">Sales stage</label>
+          <select
+            id="osales"
+            value={salesStage}
+            onChange={(e) => update({ sales: e.target.value })}
+            className="min-h-11 box-border px-3 border border-[#D0D5DD] rounded-lg text-sm bg-white"
+          >
+            <option value="">Any</option>
+            <option value="none">Not contacted yet</option>
+            <option value="in_progress">In progress</option>
+            <option value="placed">Placed</option>
+            <option value="lost">Lost</option>
+          </select>
+        </div>
         <label className="min-h-11 flex items-center gap-2 text-sm font-medium text-body cursor-pointer">
           <input
             type="checkbox"
@@ -280,7 +334,7 @@ export default function Opportunities({ user }: { user: User }) {
             {list.data.total.toLocaleString()} opportunities · best score first · click a row for the evidence
           </p>
           <div className="overflow-x-auto">
-            <table className="w-full min-w-[920px] border-collapse text-sm">
+            <table className="w-full min-w-[1000px] border-collapse text-sm">
               <thead>
                 <tr className="text-left text-muted text-xs uppercase tracking-wide">
                   <th scope="col" className="px-5 py-2.5 font-semibold">Company</th>
@@ -288,6 +342,7 @@ export default function Opportunities({ user }: { user: User }) {
                   <th scope="col" className="px-3 py-2.5 font-semibold">Score</th>
                   <th scope="col" className="px-3 py-2.5 font-semibold text-right">New openings (14d)</th>
                   <th scope="col" className="px-3 py-2.5 font-semibold">Status</th>
+                  <th scope="col" className="px-3 py-2.5 font-semibold">Sales</th>
                   <th scope="col" className="pl-3 pr-5 py-2.5 font-semibold">Why</th>
                 </tr>
               </thead>
@@ -323,6 +378,16 @@ export default function Opportunities({ user }: { user: User }) {
                         )}
                       </td>
                       <td className="px-3 py-3"><StatusBadge status={o.status} /></td>
+                      <td className="px-3 py-3 text-xs whitespace-nowrap">
+                        {o.outcome_stage ? (
+                          <>
+                            <div className="font-semibold text-body">{SALES_LABELS[o.outcome_stage]}</div>
+                            <div className="text-muted">{formatDate(o.outcome_at)}</div>
+                          </>
+                        ) : (
+                          <span className="text-muted">—</span>
+                        )}
+                      </td>
                       <td className="pl-3 pr-5 py-3 text-xs text-body max-w-[340px]">
                         {o.excluded_reason ? <div className="text-[#B42318] mb-1">{o.excluded_reason}</div> : null}
                         {o.why ?? "—"}
@@ -330,7 +395,7 @@ export default function Opportunities({ user }: { user: User }) {
                     </tr>
                     {open === o.id ? (
                       <tr className="bg-[#FAFBFF]">
-                        <td colSpan={6} className="px-5 py-4">
+                        <td colSpan={7} className="px-5 py-4">
                           <OpportunityPanel id={o.id} user={user} />
                         </td>
                       </tr>
@@ -416,9 +481,20 @@ function OpportunityPanel({ id, user }: { id: number; user: User }) {
                       <Link to={`/jobs/${op.jobs[0].id}`} className="text-brand font-semibold text-sm">
                         {op.title ?? op.jobs[0].title ?? "Job"}
                       </Link>
+                    ) : op.url ? (
+                      // the job was cleaned up here (after 4 days): open the original posting instead
+                      <a href={op.url} target="_blank" rel="noreferrer" className="text-brand font-semibold text-sm">
+                        {op.title ?? "Original posting"} ↗
+                      </a>
                     ) : (
                       <span className="text-sm text-body">{op.title ?? "Job no longer listed"}</span>
                     )}
+                    {op.jobs[0] && (op.url ?? op.jobs[0].url) ? (
+                      <a href={(op.url ?? op.jobs[0].url) as string} target="_blank" rel="noreferrer" className="text-xs text-muted">
+                        original ↗
+                      </a>
+                    ) : null}
+                    {!op.jobs[0] ? <span className="text-xs text-muted">removed here after 4 days</span> : null}
                     {op.offshore_class ? <span className="text-xs text-muted">{op.offshore_class}</span> : null}
                   </div>
                   <div className="flex flex-wrap items-center gap-1.5 text-xs text-muted">
@@ -438,6 +514,13 @@ function OpportunityPanel({ id, user }: { id: number; user: User }) {
       <div className="flex flex-col gap-4 min-w-0">
         <StatusChanger id={d.id} status={d.status} user={user} />
 
+        <SalesSteps
+          id={d.id}
+          jobs={(evidence.data?.openings ?? [])
+            .filter((op) => op.jobs[0])
+            .map((op) => ({ id: op.jobs[0].id, title: op.title ?? op.jobs[0].title }))}
+        />
+
         <dl className="m-0 grid grid-cols-[auto_1fr] gap-x-3 gap-y-1.5 text-sm">
           <dt className="text-muted">Score</dt>
           <dd className="m-0">
@@ -451,6 +534,26 @@ function OpportunityPanel({ id, user }: { id: number; user: User }) {
           <dt className="text-muted">History since</dt>
           <dd className="m-0">{formatDate(d.history_start)}</dd>
         </dl>
+
+        {d.signals.some((s) => s.source === "sec_edgar") ? (
+          <div className="flex flex-col gap-1.5">
+            <span className="text-xs font-semibold uppercase tracking-wide text-muted">Company news (SEC filings)</span>
+            <ul className="m-0 pl-4 text-sm flex flex-col gap-1">
+              {d.signals
+                .filter((s) => s.source === "sec_edgar")
+                .map((s, i) => (
+                  <li key={i}>
+                    {formatDate(s.observed_on)}: {NEWS_LABELS[s.type] ?? s.type.replace(/_/g, " ")}
+                    {(s.evidence?.urls ?? []).map((u, j) => (
+                      <a key={u} href={u} target="_blank" rel="noreferrer" className="text-brand ml-1.5 text-xs">
+                        filing{(s.evidence?.urls ?? []).length > 1 ? ` ${j + 1}` : ""} ↗
+                      </a>
+                    ))}
+                  </li>
+                ))}
+            </ul>
+          </div>
+        ) : null}
 
         {d.skills.length > 0 ? (
           <div className="flex flex-col gap-1.5">

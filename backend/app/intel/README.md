@@ -47,7 +47,7 @@ python -m app.intel.cli ontology-export --out ontology_review.csv   # skills + c
 ```
 
 Speed: about 3-25 ms per job on a laptop (skills are pre-filtered by a plain substring check before the regex; dedup
-writes changed cluster keys in bulk, 1,000 per statement). A changed `RULES_VERSION` (now `rules-23`) makes `--refresh`
+writes changed cluster keys in bulk, 1,000 per statement). A changed `RULES_VERSION` (now `rules-24`) makes `--refresh`
 re-run every job.
 
 ## Called from the fetch: `process_ids`
@@ -246,6 +246,50 @@ opening; empty = its own opening), `notes`. An empty gold cell skips that row fo
 The eval prints accuracy per field, precision / recall per restriction key (what Agent 03 relies on) and dedup accuracy
 over every pair of rows of the same company, each marked against the 95% target; `--mismatches` writes every
 disagreement to a CSV for the rule fixes.
+
+## Monthly update (1 Dec, rules-24)
+
+From Kratika's list after rules-23:
+- Work model: "Onsite in Austin, TX", "On-site at our Dallas office", "on-site at the main hospital" = onsite (a
+  capitalised place or an office word after in / at; `ONSITE_PLACE`, checked last). Not in a sentence about visits,
+  interviews, training, travel or "occasionally" (`ONSITE_VISIT`), and hybrid still wins ("Hybrid - 3 days onsite in
+  Austin").
+- Engagement: German requirement sentences are experience, not this job ("Erfahrungen durch Praktika",
+  "Werkstudententätigkeit absolviert", "idealerweise", "wünschenswert", "Studium"): in `ENGAGEMENT_POLICY`. In the
+  JD only "Praktikum" / "Praktikant(in)" mean an internship ("Praktika" alone no longer does); the title rule is
+  unchanged ("Praktikum Consulting (m/w/d)").
+- Checked on Kratika's examples: job 351802 (EY Consultant, "Praktika für Consultants") is no longer an internship.
+  Job 353095 (Hospital Manager) stays onsite, and that is right: it comes from "this is not a remote position" in the
+  same line (`ONSITE_STRONG`), not from "on the floor" (which gives nothing on its own). No rule change for it.
+- From the `unknown-skills` report on live data (1 Dec): ontology v5. New skills: `vmware`, `security_frameworks` (NIST /
+  ISO 27001 / SOC 2 / FedRAMP / CMMC), `ai_agents` (multi-agent, agentic), `ms_defender`, `encryption` (incl. PKI,
+  key management, secrets management). New words on existing skills: embeddings / vector search / semantic search
+  (`rag`), containerized (`docker`), Linux kernel (`linux`), alerting (`observability`). Generic words from the same
+  report (architectures, patterns, reusable, rollback, on-premises, authentication ...) are left out on purpose.
+- From the `unparsed-money` report (1 Dec):
+  - a unit glued to the next word when HTML lost a line break is still a unit ("$30.00 per hourWeekly Bonus",
+    "$1,200 – $1,500 per weekPay Structure"; `_UNIT_END`);
+  - a labelled amount with no unit between 7 and 300 is hourly ("Pay Rate: $16.50", "Compensation: $35 - $50", "Pay
+    Range: $42.5", "Estimated Min Rate: $50.00"; `PAY_LABEL`, `HOURLY_GUESS`). This is a reading, not a stated unit,
+    so the full perk list is checked, and trucking / piece pay is never hourly ("cpm", "per mile", "per load";
+    `NOT_HOURLY_AFTER`). VEG's "Pay Range: $18.50-$44" is now $18.50-44 per hour (its other posts say /hr);
+  - "û" and "Ç" in the report were the Windows console printing "–" and "€": the job text itself is fine;
+  - Italian yearly gross (Kratika, 1 Dec): on a line with RAL / "annua lorda" / "lordi annui", euro amounts with the
+    dot thousands or a k are a yearly EUR salary, first and second amount a range ("Retribuzione annua lorda (RAL): da
+    € 31.270 a € 40.150", "RAL: 30.000-35.000 €", "tra 28.000 e 32.000 euro lordi annui", "RAL 30-35k"; `IT_MARKER`,
+    `IT_AMOUNT`, `_italian_from_text`). 10,000-300,000 only; "RAL 9010" (a paint colour) never matches. Still left:
+    "€ 1000,00 - € 1200,00" with no marker (monthly or not is unclear);
+  - no hourly guess after "Salary:" (Kratika, 1 Dec): "Salary: $120" is mostly a lost "k" or a month, so it stays
+    empty; "Pay / Rate / Wage / Compensation:" keep the guess.
+- From `eval-auto` on live data (1 Dec; part-time was the biggest engagement error): part-time next to a contract
+  word in the same sentence is a contract with few hours ("part-time contractor", "Type: Contract / Part-time",
+  "Part-time, project-based expert evaluation work"; `PART_TIME_CONTRACT`); part-time named only as an option is no
+  value ("open to conversations about part-time hours", "Part-time shifts available", "seeking part-time, flexible,
+  or supplemental work"; `PART_TIME_OPTION`). "Part-Time Team Members" (Subway, cashiers) stays part-time: there the
+  source's "full time" looks wrong.
+- eval-auto on live data with rules-24 (3,000 jobs, 1 Dec, before the part-time fix): work_model 89.3%, engagement
+  83.7% (contract types merged 86.3%), is_tech 87.4%, evidence from boilerplate 0.1% or less.
+- Tests: `RulesUpdate1Dec`, `Rules24Money`, `Rules24PartTime`, `Rules24SalaryLabelAndItalian`.
 
 ## Monthly update (30 Nov, rules-23)
 

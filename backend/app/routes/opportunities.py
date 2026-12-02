@@ -5,11 +5,22 @@ tables; only POST .../status writes (the trigger's status and one demand_trigger
     GET  /v1/opportunities                    ranked queue (filters: status, role_family, company, min_score,
                                               include_excluded; paged, at most 100 a page)
     GET  /v1/opportunities/{id}               one trigger: metrics, skills, signals (30 days), status history
-    GET  /v1/opportunities/{id}/evidence      the openings behind it (job link while the job still exists)
+    GET  /v1/opportunities/{id}/evidence      the openings behind it (job link while the job still exists, else the
+                                              original posting url stored in the ledger)
     POST /v1/opportunities/{id}/status        {status, note}: buyer_qualification / nurture / rejected by any
                                               signed-in user, confirmed by an admin only (Kratika, 27 Nov)
     GET  /v1/demand/velocity                  daily series for one company_key + role_family (up to 180 days)
     GET  /v1/demand/stats                     coverage, ledger, snapshot days, triggers per status
+    GET  /v1/demand/tuning                    admins: the latest weekly tuning report (app/demand/tuning.py)
+
+Sales outcomes (app/demand/outcomes.py; append-only, no edit / delete):
+    GET  /v1/opportunities/{id}/outcomes      the sales steps of one opportunity, oldest first
+    POST /v1/opportunities/{id}/outcomes      add a step to it (any signed-in user); may return suggest_status
+    POST /v1/outcomes                         add a step for a company without a trigger (company_key or job_ids)
+    GET  /v1/outcomes?company_key=...         the steps of one company
+    GET  /v1/outcomes/summary                 counts per stage, skill area, month; lost reasons
+    GET  /v1/outcomes/export.csv              every step as CSV (admin only)
+    GET  /v1/opportunities/{id}/contacts      people at the company (vendor_contacts), best first: the page's picker
 
 Stored in MongoDB (app/demand/store.py).
 """
@@ -73,6 +84,8 @@ def _summary(t: dict) -> dict:
         "excluded_reason": t.get("excluded_reason"), "why": t.get("why"), "next_action": t.get("next_action"),
         "first_detected_at": _iso(t.get("first_detected_at")), "last_scored_at": _iso(t.get("last_scored_at")),
         "status_changed_at": _iso(t.get("status_changed_at")),
+        # sales outcomes (app/demand/outcomes.py): the furthest step of the current sales track
+        "outcome_stage": t.get("outcome_stage"), "outcome_at": _iso(day_of(t.get("outcome_at"))),
     }
 
 
@@ -91,6 +104,8 @@ def list_opportunities(
     company: str | None = Query(default=None, max_length=200, description="part of the company name"),
     min_score: float = Query(default=0.0, ge=0, le=100),
     include_excluded: bool = False,
+    sales_stage: Literal["none", "in_progress", "placed", "lost"] | None = Query(
+        default=None, description="none = not contacted yet; in_progress = contacted, not placed or lost"),
     page: int = Query(default=1, ge=1),
     page_size: int = Query(default=25, ge=1, le=100),
 ) -> dict:
@@ -103,6 +118,12 @@ def list_opportunities(
         flt["score"] = {"$gte": min_score}
     if not include_excluded:
         flt["excluded_reason"] = None
+    if sales_stage == "none":
+        flt["outcome_stage"] = None
+    elif sales_stage == "in_progress":
+        flt["outcome_stage"] = {"$nin": [None, "placed", "lost"]}
+    elif sales_stage:
+        flt["outcome_stage"] = sales_stage
     col = _db()["demand_triggers"]
     total = col.count_documents(flt)
     rows = col.find(flt).sort([("score", -1), ("_id", 1)]).skip((page - 1) * page_size).limit(page_size)
@@ -117,7 +138,8 @@ def get_opportunity(trigger_id: int) -> dict:
     t = _get(trigger_id)
     since = datetime.now(timezone.utc).date() - timedelta(days=30)
     signals = [s for col in storage.collections_for_read("demand_signals")
-               for s in col.find({"company_key": t["company_key"], "role_family": t["role_family"],
+               # company-wide signals (news: role_family None) corroborate every trigger of the company
+               for s in col.find({"company_key": t["company_key"], "role_family": {"$in": [t["role_family"], None]},
                                   "observed_on": {"$gte": D(since)}})]
     signals.sort(key=lambda s: s["observed_on"])
     history = store.trigger_history(t["_id"])
@@ -128,6 +150,7 @@ def get_opportunity(trigger_id: int) -> dict:
         "history_start": _iso(day_of(company.get("history_start"))) if company else None,
         "company_type": company.get("company_type") if company else None,
         "signals": [{"type": s.get("signal_type"), "observed_on": _iso(day_of(s.get("observed_on"))),
+                     "source": s.get("source"), "evidence": s.get("evidence"),
                      "metrics": s.get("metrics"), "credibility": s.get("credibility"), "freshness": s.get("freshness")}
                     for s in signals],
         "status_history": [{"from": h.get("from_status"), "to": h.get("to_status"), "by_user": h.get("by_user"),
@@ -154,7 +177,9 @@ def opportunity_evidence(trigger_id: int) -> dict:
             "last_seen_on": _iso(day_of(r.get("last_seen_on"))), "posting_count": r.get("posting_count"),
             "positions_explicit": r.get("positions_explicit"),
             "sources": r["sources"].split(",") if r.get("sources") else [], "offshore_class": r.get("offshore_class"),
-            "title": live[0].get("title") if live else None,
+            "title": (live[0].get("title") if live else None) or r.get("title"),
+            # original posting: still opens after the cleanup removed the job here (rows recorded since 1 Dec)
+            "url": r.get("url"),
             "jobs": [{"id": j["_id"], "title": j.get("title"), "source": j.get("source"),
                       "url": j.get("job_url") or j.get("apply_url")} for j in live],
         })
@@ -200,6 +225,13 @@ def demand_velocity(company_key: str = Query(min_length=1, max_length=200),
             "history_start": _iso(day_of(company.get("history_start"))) if company else None, "series": series}
 
 
+@router.get("/v1/demand/tuning")
+def demand_tuning(user=Depends(auth.require_admin)) -> dict:
+    from app.demand import tuning
+
+    return tuning.public(tuning.latest())
+
+
 @router.get("/v1/demand/stats")
 def demand_stats() -> dict:
     from app.mongo import router as storage
@@ -211,3 +243,110 @@ def demand_stats() -> dict:
     return {**store.stats(), "triggers_by_status": {s: by_status.get(s, 0) for s in settings.STATUSES},
             "triggers_excluded": col.count_documents({"excluded_reason": {"$ne": None}}),
             "last_signal_day": _iso(day_of(max(last))) if last else None}
+
+
+# ---------------------------------------------------------------- sales outcomes (design doc, 1 Dec)
+
+
+class OutcomeRate(BaseModel):
+    amount: float
+    currency: str = Field(min_length=3, max_length=3)
+    unit: Literal["hour", "day", "week", "month", "year"]
+
+
+class OutcomeIn(BaseModel):
+    stage: Literal["contacted", "reply", "meeting", "submitted", "interview", "placed", "lost"]
+    happened_on: str | None = Field(default=None, description="YYYY-MM-DD, default today, never in the future")
+    channel: Literal["email", "linkedin", "phone", "vendor_portal", "referral", "other"] | None = None
+    contact_id: int | None = None
+    job_ids: list[int] | None = Field(default=None, max_length=50)
+    candidates: int | None = Field(default=None, ge=0, le=1000)
+    rate: OutcomeRate | None = None
+    lost_reason: Literal["no_reply", "no_offshore", "rate", "filled_elsewhere", "on_hold", "not_a_fit",
+                         "no_candidate", "other"] | None = None
+    note: str | None = Field(default=None, max_length=2000)
+
+
+class CompanyOutcomeIn(OutcomeIn):
+    company_key: str | None = Field(default=None, max_length=200)
+    company: str | None = Field(default=None, max_length=200)
+
+
+def _add_outcome(values: dict, user) -> dict:
+    from app.demand import outcomes
+
+    try:
+        return outcomes.add(values, user.id)
+    except outcomes.OutcomeError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+
+@router.get("/v1/opportunities/{trigger_id}/outcomes")
+def opportunity_outcomes(trigger_id: int) -> dict:
+    from app.demand import outcomes
+
+    t = _get(trigger_id)
+    return {"id": t["_id"], "outcome_stage": t.get("outcome_stage"), "items": outcomes.for_trigger(t["_id"])}
+
+
+@router.post("/v1/opportunities/{trigger_id}/outcomes")
+def add_opportunity_outcome(trigger_id: int, body: OutcomeIn, user=Depends(auth.require_user)) -> dict:
+    _get(trigger_id)
+    return _add_outcome({**body.model_dump(exclude_none=True),
+                         "rate": body.rate.model_dump() if body.rate else None, "trigger_id": trigger_id}, user)
+
+
+@router.post("/v1/outcomes")
+def add_company_outcome(body: CompanyOutcomeIn, user=Depends(auth.require_user)) -> dict:
+    return _add_outcome({**body.model_dump(exclude_none=True), "rate": body.rate.model_dump() if body.rate else None},
+                        user)
+
+
+@router.get("/v1/outcomes")
+def company_outcomes(company_key: str = Query(min_length=1, max_length=200)) -> dict:
+    from app.demand import outcomes
+
+    return {"company_key": company_key, "items": outcomes.for_company(company_key)}
+
+
+@router.get("/v1/outcomes/summary")
+def outcomes_summary() -> dict:
+    from app.demand import outcomes
+
+    return outcomes.summary()
+
+
+@router.get("/v1/outcomes/export.csv")
+def outcomes_export(user=Depends(auth.require_admin)):
+    import csv
+    import io
+
+    from fastapi.responses import Response
+
+    from app.demand import outcomes
+
+    buf = io.StringIO()
+    w = csv.DictWriter(buf, fieldnames=list(outcomes.EXPORT_COLUMNS))
+    w.writeheader()
+    for row in outcomes.export_rows():
+        w.writerow(row)
+    return Response(content="\ufeff" + buf.getvalue(), media_type="text/csv; charset=utf-8",
+                    headers={"Content-Disposition": "attachment; filename=opportunity_outcomes.csv"})
+
+
+@router.get("/v1/opportunities/{trigger_id}/contacts")
+def opportunity_contacts(trigger_id: int) -> list:
+    """The company's people from the contact sheet (same matching and order as a job's "Contact vendor" button)."""
+    from app.routes.contacts import _as_dict, _with_kind
+    from app.targets.contacts import rank, vendor_keys_for_company
+
+    t = _get(trigger_id)
+    keys, target_ids = vendor_keys_for_company(None, t.get("company"))
+    conds = [{"vendor_key": {"$in": sorted(keys)}}] if keys else []
+    if target_ids or t.get("target_id"):
+        conds.append({"target_id": {"$in": sorted(target_ids | ({t["target_id"]} if t.get("target_id") else set()))}})
+    if not conds:
+        return []
+    rows = list(_db()["vendor_contacts"].find({"$or": conds}))
+    return _with_kind(rank([_as_dict(r) for r in rows], role_family=t.get("role_family")), rows) if rows else []
+

@@ -7,6 +7,7 @@ Agent 4 (Project Trigger Detective) from the command line. Uses MongoDB (MONGODB
   python -m app.demand.cli run               # the daily job: record, then velocity signals and triggers
   python -m app.demand.cli run --dry-run     # score the existing snapshots in memory, print the queue, write nothing
   python -m app.demand.cli queue [--limit N] [--all]   # read only: open triggers, highest score first
+  python -m app.demand.cli tuning [--save]   # the tuning report (PR 4) now; --save stores this week's like the scheduler
 
 On the shared DB, record runs from the fetch (before cleanup) and once a day, wired by Kratika after K1 is live.
 """
@@ -34,6 +35,8 @@ def main(argv: list[str] | None = None) -> int:
     que = sub.add_parser("queue", help="open triggers, highest score first (read only)")
     que.add_argument("--limit", type=int, default=20)
     que.add_argument("--all", action="store_true", help="include excluded triggers")
+    tun = sub.add_parser("tuning", help="tuning report: what other thresholds would give (read only unless --save)")
+    tun.add_argument("--save", action="store_true", help="save this week's report (once per week, as the scheduler)")
     args = parser.parse_args(argv)
 
     db = None  # MongoDB (backend/.env MONGODB_URI_MAIN)
@@ -42,6 +45,12 @@ def main(argv: list[str] | None = None) -> int:
         return 0
     if args.command == "queue":
         print(json.dumps(store.queue(db, limit=args.limit, include_excluded=args.all), indent=2, default=str))
+        return 0
+    if args.command == "tuning":
+        from app.demand import tuning
+
+        doc = tuning.run_weekly() if args.save else tuning.build()
+        print(json.dumps(tuning.public(doc), indent=2, default=str))
         return 0
     if args.command == "run":
         counts = store.run_daily(db, today=args.today, force=args.force, dry_run=args.dry_run)

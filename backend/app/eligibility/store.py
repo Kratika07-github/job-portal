@@ -78,17 +78,21 @@ def assess_ids(db, job_ids, refresh: bool = False, dry_run: bool = False, busine
         rows = [r for r in jobsread.by_ids(chunk) if r.id in intel]
         counts["no_intel"] += len(chunk) - len(rows)
         existing = {d["_id"]: d for d in col.find({"_id": {"$in": chunk}})}
+        from app.eligibility import memory as company_memory
+
+        mem = company_memory.get_many(company_memory.key_of(r.get("company")) for r in rows)
         now = datetime.now(timezone.utc)
         events, assessed, ops = [], [], []
         for row in rows:
             rec = intel[row.id]
-            h = record.assessment_hash(rec.input_hash, rec.rules_version, biz)
+            m = mem.get(company_memory.key_of(row.get("company")) or "")
+            h = record.assessment_hash(rec.input_hash, rec.rules_version, biz, company_memory.fingerprint(m))
             old = existing.get(row.id)
             if old is not None and old.get("input_hash") == h and not refresh:
                 counts["unchanged"] += 1
                 counts["by_class"][old["classification"]] = counts["by_class"].get(old["classification"], 0) + 1
                 continue
-            result = assess({f: row.get(f) for f in JOB_FIELDS}, intel=rec.data, business=biz)
+            result = assess({f: row.get(f) for f in JOB_FIELDS}, intel=rec.data, business=biz, memory=m)
             values = record.row_values(result)
             label = values["classification"]
             counts["by_class"][label] = counts["by_class"].get(label, 0) + 1

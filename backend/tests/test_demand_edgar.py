@@ -5,7 +5,7 @@ Agent 4 SEC EDGAR reader (read only): index and header parsing, item mapping, ma
 """
 
 import unittest
-from datetime import date
+from datetime import date, datetime, timezone
 
 from app.demand import edgar
 
@@ -169,6 +169,32 @@ class Scan(unittest.TestCase):
         self.assertEqual(len(sleeps), 2)  # 3 requests, a wait before the 2nd and 3rd
         self.assertTrue(all(abs(s - edgar.MIN_INTERVAL) < 1e-9 for s in sleeps))
 
+    def test_503_is_retried_once_then_the_day_is_skipped(self):
+        """1 Dec: SEC answered 503 for one day's index and the whole run crashed."""
+        busy = edgar.index_url(date(2026, 11, 28))
+        routes = {**self.routes(), busy: FakeResponse(503)}
+        logs, sleeps = [], []
+        c = self.client(routes, sleeps)
+        found = edgar.scan(c, [date(2026, 11, 28), self.DAY], {"accenture": "Accenture"}, log=logs.append)
+        self.assertEqual([f.company_key for f in found], ["accenture"])  # the next day still read
+        self.assertEqual(c.session.calls.count(busy), 2)  # tried twice
+        self.assertIn(edgar.RETRY_WAIT, sleeps)
+        self.assertIn("skipped, SEC busy (HTTP 503)", logs[0])
+
+    def test_503_once_then_ok(self):
+        class Flaky(FakeSession):
+            def get(self, url, timeout=None, stream=False):
+                self.calls.append(url)
+                if self.calls.count(url) == 1:
+                    return FakeResponse(503)
+                return self.routes.get(url, FakeResponse(404))
+
+        t = [0.0]
+        c = edgar.Client("Ziventra Test test@example.com", session=Flaky(self.routes()),
+                         sleep=lambda s: t.__setitem__(0, t[0] + s), clock=lambda: t[0])
+        found = edgar.scan(c, [self.DAY], {"accenture": "Accenture"}, log=lambda _: None)
+        self.assertEqual([f.signal_types for f in found], [["acquisition"]])
+
     def test_429_stops(self):
         c = self.client({edgar.index_url(self.DAY): FakeResponse(429)})
         with self.assertRaises(edgar.EdgarError):
@@ -189,3 +215,110 @@ class Cli(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+try:
+    import mongomock  # noqa: F401
+    from tests.test_mongo_radar import MongoTestCase
+    HAS_MONGOMOCK = True
+except ImportError:
+    MongoTestCase, HAS_MONGOMOCK = unittest.TestCase, False
+
+
+@unittest.skipUnless(HAS_MONGOMOCK, "mongomock not installed")
+class Store(MongoTestCase):
+    """Saving filings (Kratika, 1 Dec): behind EDGAR_STORE_ENABLED (default off), idempotent by accession number."""
+
+    def filing(self, acc="0001467373-26-000123", items=("2.01",), filed="2026-11-25", company="ACCENTURE PLC"):
+        f = edgar.Filing(form="8-K", company=company, cik="1467373", filed=filed,
+                         path=f"edgar/data/1467373/{acc}.txt", company_key=edgar.normalize_company(company),
+                         items=list(items))
+        f.signal_types = edgar.signal_types(f.items)
+        return f
+
+    def run_store(self, filings):
+        from unittest import mock
+
+        with mock.patch.dict("os.environ", {edgar.STORE_FLAG: "true"}):
+            return edgar.store(filings, today=date(2026, 11, 26), log=lambda *_: None)
+
+    def rows(self):
+        return list(self.c1["demand_signals"].find().sort("_id", 1))
+
+    def test_off_by_default(self):
+        from unittest import mock
+
+        with mock.patch.dict("os.environ", {edgar.STORE_FLAG: ""}):
+            with self.assertRaises(edgar.EdgarError):
+                edgar.store([self.filing()], log=lambda *_: None)
+        self.assertEqual(self.rows(), [])
+
+    def test_cli_store_refuses_while_off(self):
+        import contextlib
+        import io
+        from unittest import mock
+
+        err = io.StringIO()
+        with mock.patch.dict("os.environ", {edgar.STORE_FLAG: "false"}), contextlib.redirect_stderr(err):
+            code = edgar.main(["--date", "2026-11-25", "--company", "Accenture", "--store",
+                               "--user-agent", "Ziventra Test test@example.com"])
+        self.assertEqual(code, 2)
+        self.assertIn(edgar.STORE_FLAG, err.getvalue())
+
+    def test_saved_once_per_accession(self):
+        self.assertEqual(self.run_store([self.filing()]), {"new": 1, "updated": 0, "unchanged": 0})
+        self.assertEqual(self.run_store([self.filing()]), {"new": 0, "updated": 0, "unchanged": 1})
+        (row,) = self.rows()
+        self.assertEqual((row["signal_type"], row["company_key"], row["role_family"], row["source"]),
+                         ("acquisition", "accenture", None, "sec_edgar"))
+        self.assertEqual(row["evidence"]["accessions"], ["0001467373-26-000123"])
+        self.assertTrue(row["evidence"]["urls"][0].endswith("0001467373-26-000123-index.htm"))
+
+    def test_second_filing_same_day_joins_the_row(self):
+        self.run_store([self.filing()])
+        out = self.run_store([self.filing(acc="0001467373-26-000124")])
+        self.assertEqual(out, {"new": 0, "updated": 1, "unchanged": 0})
+        (row,) = self.rows()
+        self.assertEqual(sorted(row["evidence"]["accessions"]), ["0001467373-26-000123", "0001467373-26-000124"])
+
+    def test_one_row_per_signal_type_and_no_row_without_one(self):
+        self.run_store([self.filing(items=("1.01", "5.02", "9.01")), self.filing(acc="0001467373-26-000200",
+                                                                                 items=("2.02",))])
+        self.assertEqual(sorted(r["signal_type"] for r in self.rows()), ["leadership_change", "material_agreement"])
+
+    def test_daily_run_off_does_nothing(self):
+        from unittest import mock
+
+        with mock.patch.dict("os.environ", {edgar.STORE_FLAG: ""}):
+            self.assertEqual(edgar.run_daily(log=lambda *_: None), {"skipped": f"{edgar.STORE_FLAG} is off"})
+        with mock.patch.dict("os.environ", {edgar.STORE_FLAG: "true", "SEC_USER_AGENT": "nobody"}):
+            self.assertIn("SEC_USER_AGENT", edgar.run_daily(log=lambda *_: None)["skipped"])
+        self.assertEqual(self.rows(), [])
+
+    def test_daily_run_saves_and_never_raises(self):
+        from unittest import mock
+
+        self.c1["demand_companies"].insert_one({"_id": "accenture", "company": "Accenture"})
+        day = date(2026, 11, 25)
+        routes = {edgar.index_url(day): FakeResponse(text=INDEX),
+                  edgar.BASE + "edgar/data/1467373/0001467373-26-000123.txt": header_response(HEADER_ACN)}
+        client = edgar.Client("Ziventra Test test@example.com", session=FakeSession(routes), sleep=lambda s: None)
+        with mock.patch.dict("os.environ", {edgar.STORE_FLAG: "true"}):
+            out = edgar.run_daily(log=lambda *_: None, today=date(2026, 11, 26), client=client)
+            self.assertEqual((out["filings"], out["new"]), (1, 1))
+            boom = edgar.Client("Ziventra Test test@example.com", session=FakeSession({}), sleep=lambda s: None)
+            with mock.patch.object(edgar, "scan", side_effect=RuntimeError("network down")):
+                self.assertIn("network down", edgar.run_daily(log=lambda *_: None, client=boom)["error"])
+
+    def test_news_shows_on_every_trigger_of_the_company(self):
+        from app.routes import opportunities as api
+
+        today = datetime.now(timezone.utc).date()
+        f = self.filing(filed=today.isoformat())
+        self.run_store([f])
+        self.c1["demand_triggers"].insert_one({"_id": 1, "id": 1, "company_key": "accenture", "company": "Accenture",
+                                               "role_family": "salesforce", "status": "detected", "metrics": {}})
+        detail = api.get_opportunity(1)
+        news = [s for s in detail["signals"] if s["source"] == "sec_edgar"]
+        self.assertEqual([s["type"] for s in news], ["acquisition"])
+        self.assertEqual(news[0]["evidence"]["accessions"], ["0001467373-26-000123"])

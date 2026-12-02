@@ -811,7 +811,10 @@ class RateRules20(unittest.TestCase):
         veg = ("- Competitive compensation, including base (Pay Range: $18.50-$44) and 401K match\n"
                "Full-time credentialed VEGgies receive a $2,500/year travel stipend. "
                "Full-time uncredentialed VEGgies receive a $1,000/year travel stipend.")
-        self.assertIsNone(self.rate(veg))  # the pay range has no unit, the rest are stipends: no rate
+        # rules-24: the labelled range with no unit is hourly now ($18.50-44/hr, as the other VEG posts say); the
+        # $2,500 / $1,000 travel stipends are still never the rate
+        r = self.rate(veg)
+        self.assertEqual((r["min"], r["max"], r["period"]), (18.5, 44.0, "hour"))
         for text in ["$1,000/year relocation allowance", "Bonus: $10,000 per year", "Sign-on bonus of $5,000/year"]:
             self.assertIsNone(self.rate(text), text)
         for text, want in [("Sign-on bonus of $5,000/year. Pay $40/hr", (40.0, None, "hour")),
@@ -981,3 +984,133 @@ class RulesUpdate30Nov(unittest.TestCase):
         self.assertNotIn("terraform", found)  # "IaC" alone is not Terraform any more
         self.assertIn("iac", ontology.find_skills("infrastructure-as-code with Pulumi"))
         self.assertIn("terraform", ontology.find_skills("IaC with Terraform"))
+
+
+class RulesUpdate1Dec(unittest.TestCase):
+    """1 Dec (rules-24): Kratika's list after rules-23."""
+
+    def wm(self, text, title="Engineer"):
+        return extract(JobInput(title=title, company="X", description=text))["work_model"]["value"]
+
+    def eng(self, text, title="Consultant"):
+        return extract(JobInput(title=title, company="X", description=text))["engagement"]["value"]
+
+    def test_onsite_in_a_place(self):
+        for text in ["Onsite in Austin, TX.", "Location: On-site in San Jose, CA", "This job is onsite at our Dallas office.",
+                     "Work will be on-site at the main hospital.", "On site in New York City 5 days a week"]:
+            self.assertEqual(self.wm(text), "onsite", text)
+
+    def test_onsite_in_a_place_not_for_visits_or_lowercase_words(self):
+        for text in ["You may occasionally be onsite at our Austin office.", "Interviews onsite in Austin, TX.",
+                     "Training onsite in Chicago during week one.", "Support onsite in case of escalations."]:
+            self.assertIsNone(self.wm(text), text)
+        self.assertEqual(self.wm("Hybrid - 3 days onsite in Austin, TX."), "hybrid")  # hybrid still wins
+
+    def test_german_praktika_in_requirements_is_not_internship(self):
+        for text in ["Erste Erfahrungen durch Praktika im Consulting-Umfeld sind wünschenswert.",
+                     "Du hast idealerweise Praktika oder eine Werkstudententätigkeit im IT-Bereich absolviert.",
+                     "Abgeschlossenes Studium; Erfahrungen aus Praktika von Vorteil."]:
+            self.assertIsNone(self.eng(text), text)
+
+    def test_ey_consultant_351802(self):
+        """Kratika's example: a requirement line, not an internship."""
+        self.assertIsNone(self.eng("Erste relevante Praxiserfahrung in Form von Praktika für Consultants beziehungsweise "
+                                   "2–5 Jahre relevante Berufserfahrung für Senior Consultants",
+                                   title="(Senior) Consultant EY-Parthenon | Portfolio Strategy (w/m/d)"))
+
+    def test_hospital_manager_353095_onsite_comes_from_not_remote(self):
+        """Kratika's example: onsite is right, from "this is not a remote position"; "on the floor" alone gives nothing."""
+        line = "When on the floor, you're consistently available, accessible, and approachable; this is not a remote position"
+        self.assertEqual(self.wm(line, title="Hospital Manager - Calabasas, CA"), "onsite")
+        self.assertIsNone(self.wm("When on the floor, you're consistently available, accessible, and approachable."))
+
+    def test_real_praktikum_stays_internship(self):
+        self.assertEqual(self.eng("Wir bieten ein Praktikum für 6 Monate ab März."), "internship")
+        self.assertEqual(self.eng("Als Praktikant (m/w/d) unterstützt du unser Team."), "internship")
+        self.assertEqual(self.eng("Details below.", title="Praktikum Consulting (m/w/d)"), "internship")
+
+
+class Rules24Money(unittest.TestCase):
+    """1 Dec (rules-24, unparsed-money report on live data)."""
+
+    def rate(self, text):
+        from app.intel.rules import commercial_from_text
+
+        r = commercial_from_text(text)
+        return None if r is None else (r["min"], r["max"], r["currency"], r["period"])
+
+    def test_unit_glued_to_the_next_word(self):
+        self.assertEqual(self.rate("Pay Structure: $30.00 per hourWeekly Bonus: Additional $100 bonus"),
+                         (30.0, None, "USD", "hour"))
+        self.assertEqual(self.rate("Average Weekly Pay: $1,200 – $1,500 per weekPay Structure: Paid on all miles"),
+                         (1200.0, 1500.0, "USD", "week"))
+        self.assertIsNone(self.rate("$30 per hours of training"))  # lower case after the unit: still a word
+
+    def test_labelled_amount_without_a_unit_is_hourly(self):
+        for text, want in [("Pay Rate: $16.50", (16.5, None, "USD", "hour")),
+                           ("Compensation: $35 - $50\nWork Requirements: US Citizen", (35.0, 50.0, "USD", "hour")),
+                           ("Pay Range: $42.5 What's the Job?", (42.5, None, "USD", "hour")),
+                           ("Estimated Min Rate: $50.00 |  Estimated Max Rate: $65.00", (50.0, None, "USD", "hour"))]:
+            self.assertEqual(self.rate(text), want, text)
+
+    def test_no_guess_without_a_label_or_outside_the_band(self):
+        for text in ["We have $45 in snacks budget", "Salary: $1200", "Compensation: $250 referral bonus for every hire",
+                     "Rate: $9 cpm", "Pay: $45 per load", "Compensation: $35 - $50 per stop", "Pay: $5"]:
+            self.assertIsNone(self.rate(text), text)
+        self.assertEqual(self.rate("Salary: $85,000"), (85000.0, None, "USD", "year"))  # unchanged (rules-20)
+
+
+class Rules24SalaryLabelAndItalian(unittest.TestCase):
+    """1 Dec (Kratika): no hourly guess after "Salary:"; Italian RAL / annua lorda salaries."""
+
+    def rate(self, text):
+        from app.intel.rules import commercial_from_text
+
+        r = commercial_from_text(text)
+        return None if r is None else (r["min"], r["max"], r["currency"], r["period"])
+
+    def test_salary_label_is_not_an_hourly_guess(self):
+        for text in ["Salary: $120", "Salary Range: $35 - $50", "Salary: $16.50"]:
+            self.assertIsNone(self.rate(text), text)
+        self.assertEqual(self.rate("Pay Rate: $16.50"), (16.5, None, "USD", "hour"))  # other labels unchanged
+        self.assertEqual(self.rate("Salary: $85,000"), (85000.0, None, "USD", "year"))
+
+    def test_italian_ral(self):
+        for text, want in [("RAL 35.000 €", (35000.0, None, "EUR", "year")),
+                           ("RAL: 30.000-35.000 € a seconda dell'esperienza", (30000.0, 35000.0, "EUR", "year")),
+                           ("Retribuzione annua lorda da € 30.000 a € 40.000", (30000.0, 40000.0, "EUR", "year")),
+                           ("Offriamo tra 28.000 e 32.000 euro lordi annui", (28000.0, 32000.0, "EUR", "year")),
+                           ("RAL 30-35k, contratto a tempo indeterminato", (30000.0, 35000.0, "EUR", "year")),
+                           ("Inquadramento CCNL, RAL 45k + bonus", (45000.0, None, "EUR", "year"))]:
+            self.assertEqual(self.rate(text), want, text)
+
+    def test_not_italian_salary(self):
+        for text in ["Paint the frame in RAL 9010 white", "RAL 35 years of history",
+                     "Fatturato annuo lordo di 2.500.000 euro", "Retribuzione competitiva"]:
+            self.assertIsNone(self.rate(text), text)
+
+
+class Rules24PartTime(unittest.TestCase):
+    """1 Dec (rules-24): part-time was the biggest engagement error in eval-auto on live data (60 of the wrong ones)."""
+
+    def eng(self, text, title="Expert"):
+        return extract(JobInput(title=title, company="X", description=text))["engagement"]["value"]
+
+    def test_part_time_with_a_contract_word_is_a_contract(self):
+        for text in ["Volt is looking for a Lead Generation Specialist (Outbound) part-time contractor to help.",
+                     "Type:Contract / Part-time", "Type: Contract / Part-time",
+                     "Engagement: Part-time, project-based expert evaluation work"]:
+            self.assertEqual(self.eng(text), "contract", text)
+
+    def test_only_the_same_sentence_counts(self):
+        self.assertEqual(self.eng("Part-time role. Contract staff are not eligible for benefits."), "part_time")
+
+    def test_part_time_as_an_option_is_no_value(self):
+        for text in ["Perfect for those seeking part-time, flexible, or supplemental work",
+                     "Consistent availability from Monday through Friday. Part-time shifts available.",
+                     "We are open to conversations about part-time hours."]:
+            self.assertIsNone(self.eng(text), text)
+
+    def test_real_part_time_stays(self):
+        self.assertEqual(self.eng("This is a part-time position, 20 hours per week."), "part_time")
+        self.assertEqual(self.eng("Part-Time Team Members"), "part_time")

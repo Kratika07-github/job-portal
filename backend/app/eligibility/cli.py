@@ -185,6 +185,37 @@ def cmd_stats(_args) -> int:
     return 0
 
 
+def cmd_eval_sample(args) -> int:
+    from app.eligibility import evalset
+
+    evalset.sample(per=args.per, seed=args.seed, out=args.out)
+    print("Fill the column correct_label (E / L / R / U / LL / X or the full label), then: "
+          f"python -m app.eligibility.cli eval-score {args.out}. Job data: keep the files out of git, delete when done.")
+    return 0
+
+
+def cmd_eval_score(args) -> int:
+    from app.eligibility import evalset
+
+    out = evalset.score_file(args.csv, rerun=args.rerun)
+    if not out["checked"]:
+        print("No row has correct_label filled in yet.")
+        return 1
+    print(f"{out['checked']} checked jobs, {out['rules']}")
+    print(f"  accuracy: {out['accuracy_pct']}%   right sales decision (Eligible/Likely or not): {out['sales_decision_pct']}%")
+    print(f"  {'label given':<18} {'given':>6} {'right':>6} {'precision':>10}")
+    for label, p in out["per_label"].items():
+        print(f"  {label:<18} {p['given']:>6} {p['right']:>6} {p['precision_pct']:>9}%")
+    if out["mistakes"]:
+        print("\nmistakes (given -> correct):")
+        for m in out["mistakes"]:
+            print(f"  {m['count']:>4}  {m['given']} -> {m['correct']}")
+        print("\nexamples:")
+        for e in out["examples"]:
+            print(f"  #{e['job_id']} {e['title'][:60]}: {e['given']} -> {e['correct']}")
+    return 0
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="python -m app.eligibility.cli", description="Agent 3: Offshore Feasibility")
     sub = parser.add_subparsers(dest="cmd", required=True)
@@ -204,6 +235,13 @@ def main(argv: list[str] | None = None) -> int:
     rn.add_argument("--tech", action="store_true", help="only is_tech jobs")
     rn.add_argument("--source", help="only one source, e.g. greenhouse")
     sub.add_parser("stats", help="saved results: counts per classification")
+    es = sub.add_parser("eval-sample", help="evaluation set: a sample per label to check by hand (CSV, read only)")
+    es.add_argument("--per", type=int, default=20, help="jobs per label (default 20)")
+    es.add_argument("--seed", type=int, default=7)
+    es.add_argument("--out", default="agent3_eval.csv")
+    sc = sub.add_parser("eval-score", help="evaluation set: accuracy of the labels (or --rerun: of the current rules)")
+    sc.add_argument("csv")
+    sc.add_argument("--rerun", action="store_true", help="score the current rules on the saved jobs")
     cp = sub.add_parser("compare", help="saved labels vs the current rules, with examples (read only)")
     cp.add_argument("--limit", type=int, default=5000, help="newest N saved assessments (default 5000)")
     cp.add_argument("--all", action="store_true", help="every saved assessment")
@@ -211,7 +249,7 @@ def main(argv: list[str] | None = None) -> int:
     cp.add_argument("--out", default="compare.csv")
     args = parser.parse_args(argv)
     return {"sample": cmd_sample, "show": cmd_show, "scan": cmd_scan, "run": cmd_run, "stats": cmd_stats,
-            "compare": cmd_compare}[args.cmd](args)
+            "compare": cmd_compare, "eval-sample": cmd_eval_sample, "eval-score": cmd_eval_score}[args.cmd](args)
 
 
 if __name__ == "__main__":

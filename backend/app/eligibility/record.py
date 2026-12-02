@@ -22,9 +22,12 @@ def settings_fingerprint(biz: Business) -> str:
     return json.dumps(d, sort_keys=True, default=list)
 
 
-def assessment_hash(intel_input_hash: str | None, intel_rules_version: str | None, biz: Business) -> str:
-    """Same hash = same inputs (job text via Agent 2's hash, Agent 2 rules, Agent 3 version, settings): skip."""
+def assessment_hash(intel_input_hash: str | None, intel_rules_version: str | None, biz: Business, extra: str = "") -> str:
+    """Same hash = same inputs (job text via Agent 2's hash, Agent 2 rules, Agent 3 version, settings, the company's
+    answer in the eligibility memory): skip."""
     parts = [intel_input_hash or "", intel_rules_version or "", ASSESS_VERSION, settings_fingerprint(biz)]
+    if extra:  # only when there is one, so the hashes of jobs without a company answer do not change
+        parts.append(extra)
     return hashlib.sha256("\x1f".join(parts).encode()).hexdigest()
 
 
