@@ -36,6 +36,7 @@ class Classify(unittest.TestCase):
     def test_kinds_from_headlines(self):
         cases = {
             "Globex Selected by State of Ohio for Medicaid System Task Order": "contract_award",
+            "Inside information: IQM Quantum Computers Plc has received a new order for an IQM Radiance": "contract_award",
             "Initech to Acquire DataCo for $1.2 Billion": "acquisition",
             "Umbrella Completes Migration of Core Banking to the Cloud": "migration",
             "Hooli Opens New Delivery Center in Hyderabad, to Hire 2,000": "expansion",
@@ -134,6 +135,12 @@ class SixK(unittest.TestCase):
         self.assertEqual(by["wipro"].signals(), [("contract_award", "devops_cloud")])
         self.assertEqual(by["wipro"].headline, "Wipro Selected by European Bank for Multi-Year Cloud Transformation Engagement")
         self.assertEqual(by["infosys"].signals(), [("expansion", None)])
+
+    def test_cover_then_news_in_the_6k_itself(self):
+        cover = SIX_K_COVER.replace("<p>Indicate", "<p>Sea Containers, 18 Upper Ground</p><p>London SE1 9GL</p>"
+                                    "<p>(Address of principal executive office)</p><p>Indicate").replace("</body></html>", "")
+        out = release.classify(cover + "<p>WPP Wins Global Media Account of Acme Brands</p><p>LONDON, Dec. 1, 2026 -- text</p>")
+        self.assertEqual((out["headline"], out["kind"]), ("WPP Wins Global Media Account of Acme Brands", None))
 
     def test_cover_only_or_results_is_nothing(self):
         found = self.scan(six_k_bytes(SIX_K_COVER),

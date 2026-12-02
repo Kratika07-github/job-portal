@@ -44,7 +44,9 @@ KINDS = [(kind, re.compile(p, re.I)) for kind, p in (
                 r"|seed round|growth (?:equity|investment)|venture)\b|\bseries [a-f] (?:funding|round|financing)\b"),
     ("contract_award", r"\b(?:awarded|award of|wins?|won|selected (?:by|as|to)|secures?|secured|lands?|landed|chosen by)"
                        r"\b[^.]{0,80}\b(?:contract|task order|idiq|bpa|engagement|deal)\b"
-                       r"|\b(?:contract|task order) (?:award|win)\b"),
+                       r"|\b(?:contract|task order) (?:award|win)\b"
+                       r"|\b(?:receives?|received|wins?|won|secures?|secured|books?|booked)\b[^.]{0,40}\b(?:new )?"
+                       r"(?:order|purchase order|deal)s?\b"),
     ("acquisition", r"\b(?:acquires?|acquired|acquiring|acquisition|to acquire|merger|merge with|combine with)\b"),
     ("migration", r"\b(?:migrat\w+|moderniz\w+|modernis\w+|digital transformation|cloud transformation"
                   r"|move[sd]? to (?:the )?cloud|go-live|goes live)\b"),
@@ -79,7 +81,8 @@ BOILERPLATE = re.compile(
     r"|investor (?:contact|relations)|contacts?:|source:|logo|page \d|\(?nyse|\(?nasdaq|[\w.+-]+@[\w-]+\.\w"
     r"|\+?[\d(][\d\s().-]{7,}$|www\.|https?://"
     # a 6-K's cover page
-    r"|securities and exchange commission|washington,? d\.?c|form 6-k|report of foreign private issuer|pursuant to rule"
+    r"|securities and exchange commission|washington,? d\.?c|form 6-k|report of foreign (?:private )?issuer|pursuant to rule"
+    r"|(?:the |under the )?securities exchange act|inside information:?\s*$"
     r"|under the securities exchange act|for the month of|commission file number|\(?exact name|\(?translation of"
     r"|\(?address of|indicate by check mark|form 20-f|form 40-f|signatures?\b|yes\b|no\b|by:|name:|title:|date:)", re.I)
 DATELINE = re.compile(r"--\s*\(?(?:business wire|globe ?newswire|pr ?newswire|accesswire|marketwired)\)?\s*--"
@@ -99,6 +102,10 @@ def text_lines(raw: str) -> list[str]:
 
 def headline_and_lead(raw: str) -> tuple[str | None, str]:
     lines = text_lines(raw)
+    # a 6-K's cover page ends with the "Form 20-F / Form 40-F" check box: the news starts after it
+    cover = [i for i, ln in enumerate(lines[:80]) if re.search(r"form 40-f|form 20-f", ln, re.I)]
+    if cover:
+        lines = lines[cover[-1] + 1:]
     head, at = None, 0
     for i, ln in enumerate(lines[:40]):
         if DATELINE.search(ln):
