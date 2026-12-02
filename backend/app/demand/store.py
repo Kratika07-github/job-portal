@@ -95,7 +95,7 @@ def read_postings(db=None) -> list[ledger.Posting]:
     mdb = _mdb()
     intel = {d["_id"]: d for d in mdb["job_intel"].find(
         {"rules_version": RULES_VERSION, "is_tech": True, "cluster_key": {"$ne": None}},
-        {"cluster_key": 1, "role_family": 1, "positions_explicit": 1})}
+        {"cluster_key": 1, "role_family": 1, "positions_explicit": 1, "engagement": 1})}
     ids = list(intel)
     jobs, assessed = {}, {}
     for chunk in _chunks(ids):
@@ -115,7 +115,7 @@ def read_postings(db=None) -> list[ledger.Posting]:
                                   role_family=i.get("role_family"), positions_explicit=i.get("positions_explicit"),
                                   offshore_class=a.get("classification"), assessed_at=a.get("assessed_at"),
                                   url=j.get("job_url") or j.get("apply_url"), title=j.get("title"),
-                                  country=j.get("country")))
+                                  country=j.get("country"), engagement=i.get("engagement")))
     return out
 
 
@@ -139,7 +139,7 @@ def _upsert_ledger(db, openings: dict, today: date, now: datetime) -> tuple[int,
                              **_stored(ledger.merge(None, opening, today))})
             continue
         known = {k: row.get(k) for k in ("first_seen_on", "last_seen_on", "posting_count", "positions_explicit",
-                                         "sources", "offshore_class", "url", "title", "country")}
+                                         "sources", "offshore_class", "url", "title", "country", "engagement")}
         ops.append(UpdateOne({"_id": row["_id"]}, {"$set": {**_stored(ledger.merge(known, opening, today)),
                                                             "updated_at": now}}))
     if new_rows:

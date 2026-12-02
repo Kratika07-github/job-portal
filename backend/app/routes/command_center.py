@@ -4,6 +4,8 @@ Global Demand Command Center API (app/demand/command_center.py; plan section 9).
     GET /v1/command-center?days=30&role_family=&country=&source=&offshore=
         funnel (market signals -> unique openings -> offshore fits -> buyer-confirmed), per skill area and country,
         open opportunities, the top 10 of the queue (shaped like /v1/opportunities items), filter values
+    GET /v1/command-center/segments?days=90&by=role_family,client_type
+        the Demand Opportunity Matrix (app/demand/segments.py): openings, fits and sales results per segment
 """
 
 from __future__ import annotations
@@ -31,3 +33,21 @@ def overview(
     out = command_center.overview(days, role_family, country, source, offshore)
     out["queue"] = [_summary(t) for t in out["queue"]]
     return out
+
+
+@router.get("/v1/command-center/segments")
+def segments(
+    days: int = Query(default=90, ge=7, le=90),
+    by: str = Query(default="role_family,client_type", max_length=80,
+                    description="1-3 of role_family, country, client_type, engagement (comma-separated)"),
+) -> dict:
+    """Demand Opportunity Matrix (plan 5.1): openings, offshore fits and sales results per segment."""
+    from fastapi import HTTPException
+
+    from app.demand import segments as seg
+
+    dims = tuple(d.strip() for d in by.split(",") if d.strip())
+    bad = [d for d in dims if d not in seg.DIMENSIONS]
+    if bad or not dims or len(dims) > 3:
+        raise HTTPException(status_code=422, detail=f"by: 1-3 of {', '.join(seg.DIMENSIONS)}")
+    return seg.matrix(days, dims)

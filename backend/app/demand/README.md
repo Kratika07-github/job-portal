@@ -267,3 +267,22 @@ demand_recurrence), `source`, `fresh_days` (newest opening), `offshore` (fits | 
 days), `owner` (account owner), `country` (the company has an opening there in the ledger); `GET
 /v1/opportunities/owners` lists the owners. On the Opportunities page they are under "More filters".
 Tests: `tests/test_command_center.py`.
+
+## Segments: the Demand Opportunity Matrix (`segments.py`, plan 5.1 / 5.2, 2 Dec)
+
+On the **Command Center** page ("Segments: where demand and offers come from") and `GET
+/v1/command-center/segments?days=90&by=role_family,client_type` (`days` 7-90, `by` = 1 to 3 of `role_family`,
+`country`, `client_type`, `engagement`).
+
+| Dimension | From |
+| --- | --- |
+| Skill area | Agent 2 role family |
+| Country | ledger `country` (from 2 Dec) |
+| Client type | target lists' company type: End client / product, Staffing firm (Staffing Prime, Specialist Recruiting), Systems integrator, MSP / VMS; "Not on a target list" for the rest |
+| Engagement | ledger `engagement` (Agent 2: permanent, contract, contract to hire, ...; from 2 Dec) |
+
+Per segment: unique openings, offshore fits and fit rate, accounts (companies) and accounts with a fit; with skill
+area / client type only also our sales results in the period: companies contacted and replied (response rate),
+buyer-confirmed requirements, offers. Rates under 5 cases are shown as "—". Rows are sorted by offers, then
+requirements, then offshore fits (plan 5.2: not by posting volume). Sales records have no country or engagement, so
+those groupings leave the sales columns out rather than guess. Tests: `tests/test_segments.py`.

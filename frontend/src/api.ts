@@ -732,6 +732,37 @@ export const fetchAgentsHealth = () => request<AgentsHealth>("/v1/agents/health"
 
 export const fetchPipelineGap = () => request<PipelineGap>("/v1/forecast/pipeline-gap");
 
+/** Demand Opportunity Matrix (plan 5.1): per segment openings, fits and (skill area / client type only) sales. */
+export type SegmentDim = "role_family" | "country" | "client_type" | "engagement";
+export type SegmentRow = {
+  segment: Partial<Record<SegmentDim, string>>;
+  openings: number;
+  offshore_fits: number;
+  eligible: number;
+  accounts: number;
+  accounts_with_fits: number;
+  fit_rate: number | null;
+  contacted?: number;
+  replied?: number;
+  requirements?: number;
+  offers?: number;
+  response_rate?: number | null; // null = fewer than notes.min_n to show a rate
+  requirement_rate?: number | null;
+  offer_rate?: number | null;
+};
+export type Segments = {
+  days: number;
+  since: string;
+  by: SegmentDim[];
+  sales_by_ok: boolean;
+  rows: SegmentRow[];
+  totals: { openings: number; offshore_fits: number; eligible: number; requirements: number; offers: number; fit_rate: number | null };
+  client_types: Record<string, string>;
+  notes: { client_type_known_pct: number | null; engagement_known_pct: number | null; country_known_pct: number | null; min_n: number };
+};
+export const fetchSegments = (days: number, by: SegmentDim[]) =>
+  request<Segments>(`/v1/command-center/segments?days=${days}&by=${encodeURIComponent(by.join(","))}`);
+
 export type CommandCenterFilters = { days: number; roleFamily?: string; country?: string; source?: string; offshore?: string };
 export function fetchCommandCenter(f: CommandCenterFilters): Promise<CommandCenter> {
   const p = new URLSearchParams({ days: String(f.days) });

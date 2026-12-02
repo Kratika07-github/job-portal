@@ -1,7 +1,18 @@
 import { Link, useSearchParams } from "react-router-dom";
 import { keepPreviousData, useQuery } from "@tanstack/react-query";
 
-import { fetchCommandCenter, fetchPipelineGap, type CommandCenter as CC, type Opportunity, type PipelineGap } from "../api";
+import { useState } from "react";
+
+import {
+  fetchCommandCenter,
+  fetchPipelineGap,
+  fetchSegments,
+  type CommandCenter as CC,
+  type Opportunity,
+  type PipelineGap,
+  type SegmentDim,
+  type SegmentRow,
+} from "../api";
 import { Card, ErrorBox, Loading, PageHeader, SectionTitle } from "../components/ui";
 import { formatDate } from "../lib/format";
 import { FAMILY_LABELS, familyLabel } from "../lib/labels";
@@ -205,6 +216,8 @@ function Body({ d, filtered }: { d: CC; filtered: boolean }) {
           </table>
         </Card>
       </div>
+
+      <SegmentsCard />
 
       <Card className="flex flex-col gap-4">
         <div className="flex flex-wrap items-baseline justify-between gap-3">
@@ -471,5 +484,156 @@ function Big({ label, value, hint, tone }: { label: string; value: number; hint:
       <span className={`font-display text-[32px] font-semibold leading-none tabular-nums ${color}`}>{value}</span>
       <span className="text-xs text-muted">{hint}</span>
     </div>
+  );
+}
+
+const DIM_LABELS: Record<SegmentDim, string> = {
+  role_family: "Skill area",
+  country: "Country",
+  client_type: "Client type",
+  engagement: "Engagement",
+};
+const ENGAGEMENT_TEXT: Record<string, string> = {
+  permanent: "Permanent",
+  contract: "Contract",
+  contract_to_hire: "Contract to hire",
+  freelance: "Freelance",
+  part_time: "Part time",
+  internship: "Internship",
+};
+
+/** Plan 5.1 / 5.2: where verified demand and offers come from, per segment (not where most postings are). */
+function SegmentsCard() {
+  const [by, setBy] = useState<SegmentDim[]>(["role_family", "client_type"]);
+  const [days, setDays] = useState(90);
+  const q = useQuery({
+    queryKey: ["segments", { days, by }],
+    queryFn: () => fetchSegments(days, by),
+    placeholderData: keepPreviousData,
+  });
+  const d = q.data;
+  const toggle = (dim: SegmentDim) =>
+    setBy((cur) => (cur.includes(dim) ? (cur.length > 1 ? cur.filter((x) => x !== dim) : cur) : cur.length < 3 ? [...cur, dim] : cur));
+  const label = (dim: SegmentDim, v: string | undefined) => {
+    if (!v || v === "unknown") return <span className="text-muted">Not known</span>;
+    if (dim === "role_family") return familyLabel(v);
+    if (dim === "client_type") return d?.client_types[v] ?? v;
+    if (dim === "engagement") return ENGAGEMENT_TEXT[v] ?? v.replace(/_/g, " ");
+    return v;
+  };
+  const rate = (v: number | null | undefined) =>
+    v == null ? <span className="text-muted" title={`Shown from ${d?.notes.min_n ?? 5} on`}>—</span> : `${v}%`;
+  const sales = !!d?.sales_by_ok;
+
+  return (
+    <Card className="flex flex-col gap-4">
+      <div className="flex flex-wrap items-baseline justify-between gap-3">
+        <SectionTitle>Segments: where demand and offers come from</SectionTitle>
+        <label className="flex items-center gap-2 text-sm text-body">
+          Period
+          <select value={days} onChange={(e) => setDays(Number(e.target.value))} className="min-h-9 px-2 border border-[#D0D5DD] rounded-lg text-sm bg-white">
+            <option value={30}>Last 30 days</option>
+            <option value={90}>Last 90 days</option>
+          </select>
+        </label>
+      </div>
+      <fieldset className="m-0 p-0 border-0 flex flex-wrap items-center gap-2 text-sm">
+        <legend className="sr-only">Group by</legend>
+        <span className="text-muted mr-1">Group by (1–3):</span>
+        {(Object.keys(DIM_LABELS) as SegmentDim[]).map((dim) => {
+          const on = by.includes(dim);
+          return (
+            <button
+              key={dim}
+              type="button"
+              aria-pressed={on}
+              onClick={() => toggle(dim)}
+              disabled={!on && by.length >= 3}
+              className={`min-h-9 px-3 rounded-full border text-sm font-semibold disabled:opacity-40 ${
+                on ? "bg-brand-soft text-brand-dark border-brand" : "bg-white text-body border-[#D0D5DD]"
+              }`}
+            >
+              {DIM_LABELS[dim]}
+            </button>
+          );
+        })}
+      </fieldset>
+      {q.isError ? <ErrorBox error={q.error} /> : null}
+      {!d ? <Loading /> : null}
+      {d ? (
+        <>
+          <p className="m-0 text-xs text-muted">
+            Sorted by offers, then buyer-confirmed requirements, then offshore fits: plan 5.2 puts sales time where verified openings
+            and offers come from, not where most postings are.
+            {d.notes.client_type_known_pct != null && by.includes("client_type")
+              ? ` Client type comes from the target lists: known for ${d.notes.client_type_known_pct}% of openings.`
+              : ""}
+            {d.notes.engagement_known_pct != null && by.includes("engagement")
+              ? ` Engagement is stored from 2 Dec 2026: known for ${d.notes.engagement_known_pct}% of openings.`
+              : ""}
+            {d.notes.country_known_pct != null && by.includes("country") ? ` Country known for ${d.notes.country_known_pct}%.` : ""}
+            {!sales ? " Sales results are kept per company and skill area only, so they are not shown when grouping by country or engagement." : ""}
+          </p>
+          <div className="overflow-x-auto max-h-[520px] overflow-y-auto">
+            <table className="w-full min-w-[860px] border-collapse text-sm">
+              <thead className="sticky top-0 bg-white">
+                <tr className="text-left text-muted text-xs uppercase tracking-wide">
+                  {d.by.map((dim) => (
+                    <th key={dim} scope="col" className="py-2 pr-2 font-semibold">
+                      {DIM_LABELS[dim]}
+                    </th>
+                  ))}
+                  <th scope="col" className="p-2 font-semibold text-right">Openings</th>
+                  <th scope="col" className="p-2 font-semibold text-right">Offshore fits</th>
+                  <th scope="col" className="p-2 font-semibold text-right">Accounts</th>
+                  {sales ? (
+                    <>
+                      <th scope="col" className="p-2 font-semibold text-right" title="Companies we contacted · share that replied">Contacted · replied</th>
+                      <th scope="col" className="p-2 font-semibold text-right">Requirements</th>
+                      <th scope="col" className="py-2 pl-2 font-semibold text-right">Offers</th>
+                    </>
+                  ) : null}
+                </tr>
+              </thead>
+              <tbody>
+                {d.rows.length === 0 ? (
+                  <tr>
+                    <td colSpan={d.by.length + (sales ? 6 : 3)} className="py-3 text-muted">
+                      No openings or sales records in this period.
+                    </td>
+                  </tr>
+                ) : null}
+                {d.rows.map((r: SegmentRow) => (
+                  <tr key={d.by.map((dim) => r.segment[dim]).join("|")} className="border-t border-line-soft">
+                    {d.by.map((dim) => (
+                      <td key={dim} className="py-2 pr-2">
+                        {label(dim, r.segment[dim])}
+                      </td>
+                    ))}
+                    <td className="p-2 text-right tabular-nums">{n(r.openings)}</td>
+                    <td className="p-2 text-right tabular-nums">
+                      {n(r.offshore_fits)}
+                      <span className="text-xs text-muted"> {r.fit_rate == null ? "" : `(${r.fit_rate}%)`}</span>
+                    </td>
+                    <td className="p-2 text-right tabular-nums" title={`${r.accounts_with_fits} with an offshore fit`}>
+                      {n(r.accounts)}
+                    </td>
+                    {sales ? (
+                      <>
+                        <td className="p-2 text-right tabular-nums">
+                          {r.contacted ?? 0} · {rate(r.response_rate)}
+                        </td>
+                        <td className="p-2 text-right tabular-nums">{r.requirements ?? 0}</td>
+                        <td className="py-2 pl-2 text-right tabular-nums font-semibold">{r.offers ?? 0}</td>
+                      </>
+                    ) : null}
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </>
+      ) : null}
+    </Card>
   );
 }
