@@ -542,7 +542,10 @@ export type Opportunity = {
   relationship: { r: number; level: RelationshipLevel | null; basis_on: string | null; said_no_on: string | null } | null;
   account_owner: number | null; // user who logged the newest sales step / requirement
   // P: project evidence from news (SEC 8-K, later contracts / press releases); corroborated = hiring + news
-  project: { p: number; signals: { type: string; on: string; source: string | null; urls: string[]; points: number }[] } | null;
+  project: {
+    p: number;
+    signals: { type: string; on: string; source: string | null; urls: string[]; headline?: string | null; points: number }[];
+  } | null;
   corroborated: boolean;
   recurrence: { kind: RelationshipLevel; on: string; role_family: string | null }[];
 };
@@ -569,7 +572,7 @@ export type OpportunityDetail = Opportunity & {
     type: string;
     observed_on: string | null;
     metrics: Record<string, unknown> | null;
-    source?: string | null; // "sec_edgar" = company news (Agent 4 news trigger); else hiring velocity
+    source?: string | null; // "sec_edgar" / "usaspending" = company news (Agent 4 news); else hiring velocity
     evidence?: { accessions?: string[]; urls?: string[] } | null;
   }[];
   status_history: { from: string | null; to: string; by_user: number | null; at: string | null; note: string | null }[];

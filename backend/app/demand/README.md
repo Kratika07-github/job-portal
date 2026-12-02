@@ -319,3 +319,21 @@ python -m app.demand.usaspending --days 30 --store    # save (USASPENDING_ENABLE
 ```
 
 Tests: `tests/test_usaspending.py` (the response shape seen on 2 Dec; no network).
+
+## News from press releases in SEC 8-K filings (`release.py` + `edgar.py`, 2 Dec)
+
+PR Newswire's terms allow its material only "for your personal, noncommercial use" (Business Wire's could not be
+read), so press-release wires are not used without written permission. Instead, EDGAR reads the press release that
+companies attach to their 8-K (the EX-99 exhibit): for items 1.01, 2.01, 7.01 and 8.01 (never with 2.02 earnings),
+the same request goes on past the SEC header to the first EX-99 (at most 1.5 MB, then stops; no extra request).
+
+`release.classify(text)` takes the headline (skipping exhibit labels, logos, contacts) and decides from it, else from
+the first sentence: contract award, acquisition, migration, expansion, funding, partnership (major agreement), product
+launch, leadership change, or nothing. Earnings, dividends, buybacks, offerings, calls, meetings and guidance are
+never news for sales. One named skill area (SAP, Salesforce, ServiceNow, cloud, data, AI...) puts the signal on that
+area, else company-wide. The release's kind replaces the vaguer 1.01 / 2.01 kind (5.02 stays). The headline is saved
+(`metrics.headlines`) and shown in `why` and on the opportunity ('news: contract award: "..." (SEC 8-K, date)'). A
+filing saved before 2 Dec under its item only gets the headline added, never a second row.
+
+Same flag as EDGAR (EDGAR_STORE_ENABLED). Read-only check: `python -m app.demand.edgar --days 5` prints each
+filing's kinds and `release: <headline>`. Tests: `tests/test_edgar_release.py`.

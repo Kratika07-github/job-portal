@@ -27,7 +27,14 @@ and never raises, so it can be called after demand_daily once Kratika wires it.
 
 Saving (Kratika, 1 Dec: build it now, keep it OFF until sir approves news signals; not in the scheduler):
     EDGAR_STORE_ENABLED=true python -m app.demand.edgar --days 3 --store
-Each company x signal type x filing day is one demand_signals row (role_family None = company-wide: it corroborates
+Press releases (2 Dec): for 8-Ks with item 1.01, 2.01, 7.01 or 8.01 (and no 2.02 earnings), the same request keeps
+reading the filing to its first EX-99 exhibit (the press release; at most FILING_MAX_BYTES, no extra request) and
+`release.classify` reads its headline: contract award, expansion, acquisition, migration, product launch, funding,
+partnership, leadership change, or nothing (earnings, dividends, offerings and the like are never news for sales). The
+release's kind replaces the vaguer 1.01 / 2.01 kind; a release about one skill area (SAP, Salesforce, cloud...) is
+saved for that area. The headline is kept and shown on the card.
+
+Each company x signal type x skill area x filing day is one demand_signals row (role_family None = company-wide: it corroborates
 every trigger of that company). Its accession numbers are added with $addToSet, so running the same days again
 changes nothing (idempotent by accession). Only filings with a signal type are saved.
 """
@@ -45,6 +52,7 @@ from datetime import date, datetime, timedelta, timezone
 from typing import Callable, Iterable
 
 from app.companies.entities import company_key as company_key_of
+from app.demand import release
 
 normalize_company = company_key_of  # the name callers and tests know: the entity key (2 Dec)
 
@@ -54,6 +62,9 @@ STORE_FLAG = "EDGAR_STORE_ENABLED"  # default off: nothing is saved unless this 
 SIGNAL_SOURCE = "sec_edgar"
 MIN_INTERVAL = 0.125  # seconds between requests: 8 a second, under the SEC limit of 10
 HEADER_MAX_BYTES = 64_000
+FILING_MAX_BYTES = 1_500_000  # how far into a filing we look for the press release (it is the 2nd document, usually)
+RELEASE_BYTES = 40_000  # enough of the release for the headline and the first paragraphs
+RELEASE_ITEMS = {"1.01", "2.01", "7.01", "8.01"}
 RETRY_WAIT = 5.0  # seconds before the one retry after a 5xx / network error (SEC answered 503 on 1 Dec)  # the SEC header is a few KB; never read the whole filing
 TIMEOUT = 30
 
@@ -94,6 +105,18 @@ class Filing:
     company_key: str = ""
     items: list[str] = field(default_factory=list)  # "2.01", ...
     signal_types: list[str] = field(default_factory=list)
+    headline: str | None = None  # the press release's (EX-99), when read
+    release_kind: str | None = None
+    family: str | None = None  # skill area the release is about, else None (company-wide)
+
+    def signals(self) -> list[tuple[str, str | None]]:
+        """(signal type, skill area) to save: the release's kind replaces 1.01 / 2.01 (more specific); 5.02 stays."""
+        kinds = [(t, None) for t in self.signal_types]
+        if self.release_kind:
+            kinds = [(t, None) for t in self.signal_types
+                     if t not in ("material_agreement", "acquisition") and t != self.release_kind]
+            kinds.append((self.release_kind, self.family))
+        return kinds
 
     @property
     def accession(self) -> str | None:
@@ -165,6 +188,27 @@ def signal_types(items: Iterable[str]) -> list[str]:
     return [ITEM_TYPES[i] for i in items if i in ITEM_TYPES]
 
 
+def wants_release(items: Iterable[str]) -> bool:
+    items = set(items)
+    return bool(items & RELEASE_ITEMS) and "2.02" not in items  # an earnings 8-K's release is the earnings
+
+
+_EX99 = re.compile(rb"<TYPE>EX-99[^\n<]*")
+
+
+def release_from(raw: bytes) -> str | None:
+    """The first EX-99 document's text (still HTML or plain) from the bytes of a filing, else None."""
+    m = _EX99.search(raw)
+    if not m:
+        return None
+    start = raw.find(b"<TEXT>", m.end())
+    if start < 0:
+        return None
+    end = raw.find(b"</TEXT>", start)
+    chunk = raw[start + 6:end if end > 0 else start + 6 + RELEASE_BYTES]
+    return chunk[:RELEASE_BYTES].decode("utf-8", errors="replace")
+
+
 class Client:
     """requests.Session with the SEC User-Agent and the request spacing. `session` and `sleep` are for tests."""
 
@@ -219,15 +263,34 @@ class Client:
 
     def get_header(self, url: str) -> str:
         """Only the SEC header of a filing: streamed, stops at </SEC-HEADER> or HEADER_MAX_BYTES."""
+        return self.get_filing(url)[0]
+
+    def get_filing(self, url: str, want_release: Callable[[str], bool] = lambda header: False
+                   ) -> tuple[str, str | None]:
+        """(SEC header, first EX-99 text or None) in ONE streamed request. After the header, reading goes on only if
+        want_release(header), and stops once the release is read, or at FILING_MAX_BYTES."""
         r = self._get(url, stream=True)
         try:
             r.raise_for_status()
-            buf = b""
+            buf, header, release = b"", None, None
             for chunk in r.iter_content(chunk_size=8192):
                 buf += chunk
-                if b"</SEC-HEADER>" in buf or len(buf) >= HEADER_MAX_BYTES:
+                if header is None:
+                    if b"</SEC-HEADER>" not in buf and len(buf) < HEADER_MAX_BYTES:
+                        continue
+                    header = buf.split(b"</SEC-HEADER>")[0].decode("latin-1", errors="replace")
+                    if not want_release(header):
+                        break
+                m = _EX99.search(buf)
+                if m and (buf.find(b"</TEXT>", m.end()) > 0 or len(buf) - m.end() >= RELEASE_BYTES + 2000):
                     break
-            return buf.split(b"</SEC-HEADER>")[0].decode("latin-1", errors="replace")
+                if len(buf) >= FILING_MAX_BYTES:
+                    break
+            if header is None:
+                header = buf.split(b"</SEC-HEADER>")[0].decode("latin-1", errors="replace")
+            elif want_release(header):
+                release = release_from(buf)
+            return header, release
         finally:
             r.close()
 
@@ -264,12 +327,16 @@ def scan(client: Client, days: list[date], companies: dict[str, str], all_items:
         log(f"[edgar] {day}: {len(rows)} 8-K filings, {len(matched)} from tracked companies")
         for f in matched:
             try:
-                f.items = parse_items(client.get_header(BASE + f.path))
+                header, text = client.get_filing(BASE + f.path, lambda h: wants_release(parse_items(h)))
             except EdgarBusy as exc:
                 log(f"[edgar] {f.company}: filing skipped, {exc}")
                 continue
+            f.items = parse_items(header)
             f.signal_types = signal_types(f.items)
-            if all_items or f.signal_types:
+            if text:
+                news = release.classify(text)
+                f.headline, f.release_kind, f.family = news["headline"], news["kind"], news["family"]
+            if all_items or f.signals():
                 out.append(f)
     return out
 
@@ -316,13 +383,24 @@ def store(filings: list[Filing], today: date | None = None, log: Callable[[str],
         if not f.company_key or not acc:
             continue
         filed = date.fromisoformat(f.filed)
-        for kind in f.signal_types:
-            key = {"signal_type": kind, "company_key": f.company_key, "role_family": None, "observed_on": D(filed)}
+        for kind, family in f.signals():
+            if kind == f.release_kind and kind not in f.signal_types:
+                # saved before 2 Dec under its item (1.01 / 2.01) without the release: add the headline there, do not
+                # count the same filing twice
+                old = col.find_one({"evidence.accessions": acc, "company_key": f.company_key,
+                                    "signal_type": {"$in": ["material_agreement", "acquisition"]}}, {"_id": 1})
+                if old is not None:
+                    if f.headline:
+                        col.update_one({"_id": old["_id"]}, {"$addToSet": {"metrics.headlines": f.headline}})
+                    counts["unchanged"] += 1
+                    continue
+            key = {"signal_type": kind, "company_key": f.company_key, "role_family": family, "observed_on": D(filed)}
             row = col.find_one(key, {"evidence.accessions": 1})
             if row is None:
                 sid = ids.next_id(_mdb(), "demand_signals")
                 col.insert_one({"_id": sid, "id": sid, **key, "source": SIGNAL_SOURCE,
-                                "metrics": {"company": f.company, "cik": f.cik, "forms": [f.form], "items": f.items},
+                                "metrics": {"company": f.company, "cik": f.cik, "forms": [f.form], "items": f.items,
+                                            "headlines": [f.headline] if f.headline else []},
                                 "evidence": {"accessions": [acc], "urls": [f.url]},
                                 "credibility": 100.0, "freshness": score.freshness((today - filed).days),
                                 "created_at": datetime.now(timezone.utc)})
@@ -330,9 +408,11 @@ def store(filings: list[Filing], today: date | None = None, log: Callable[[str],
             elif acc in ((row.get("evidence") or {}).get("accessions") or []):
                 counts["unchanged"] += 1
             else:
-                col.update_one({"_id": row["_id"]}, {"$addToSet": {"evidence.accessions": acc, "evidence.urls": f.url,
-                                                                   "metrics.forms": f.form,
-                                                                   "metrics.items": {"$each": f.items}}})
+                add = {"evidence.accessions": acc, "evidence.urls": f.url, "metrics.forms": f.form,
+                       "metrics.items": {"$each": f.items}}
+                if f.headline:
+                    add["metrics.headlines"] = f.headline
+                col.update_one({"_id": row["_id"]}, {"$addToSet": add})
                 counts["updated"] += 1
     log(f"[edgar] saved: {counts['new']} new signals, {counts['updated']} with another filing, "
         f"{counts['unchanged']} already saved")
@@ -405,8 +485,10 @@ def main(argv: list[str] | None = None) -> int:
         return 1
 
     for f in found:
-        kinds = ", ".join(f.signal_types) or "-"
+        kinds = ", ".join(k + (f" [{fam}]" if fam else "") for k, fam in f.signals()) or "-"
         print(f"{f.filed}  {f.form:<6} {f.company[:40]:<40} items {','.join(f.items) or '-':<18} {kinds}")
+        if f.headline:
+            print(f"            release: {f.headline[:150]}")
         print(f"            {f.url}")
     print(f"[edgar] {len(found)} filings, {client.requests} requests to sec.gov")
     if args.store:

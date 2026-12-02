@@ -144,10 +144,16 @@ function ScoreCell({ o }: { o: Opportunity }) {
 }
 
 const NEWS_LABELS: Record<string, string> = {
-  acquisition: "Acquisition completed",
+  acquisition: "Acquisition",
   leadership_change: "Leadership change",
   material_agreement: "Major agreement signed",
+  contract_award: "Contract award",
+  migration: "Technology migration",
+  expansion: "Expansion",
+  product_launch: "Product launch",
+  funding: "Funding",
 };
+const NEWS_SOURCES: Record<string, string> = { sec_edgar: "SEC filing", usaspending: "US federal contract" };
 
 const fmt = (n: number | null | undefined) => (n == null ? "—" : String(Math.round(n * 10) / 10));
 
@@ -656,22 +662,29 @@ function OpportunityPanel({ id, user }: { id: number; user: User }) {
           <dd className="m-0">{formatDate(d.history_start)}</dd>
         </dl>
 
-        {d.signals.some((s) => s.source === "sec_edgar") ? (
+        {d.signals.some((s) => s.source && s.source in NEWS_SOURCES) ? (
           <div className="flex flex-col gap-1.5">
-            <span className="text-xs font-semibold uppercase tracking-wide text-muted">Company news (SEC filings)</span>
+            <span className="text-xs font-semibold uppercase tracking-wide text-muted">Company news</span>
             <ul className="m-0 pl-4 text-sm flex flex-col gap-1">
               {d.signals
-                .filter((s) => s.source === "sec_edgar")
-                .map((s, i) => (
-                  <li key={i}>
-                    {formatDate(s.observed_on)}: {NEWS_LABELS[s.type] ?? s.type.replace(/_/g, " ")}
-                    {(s.evidence?.urls ?? []).map((u, j) => (
-                      <a key={u} href={u} target="_blank" rel="noreferrer" className="text-brand ml-1.5 text-xs">
-                        filing{(s.evidence?.urls ?? []).length > 1 ? ` ${j + 1}` : ""} ↗
-                      </a>
-                    ))}
-                  </li>
-                ))}
+                .filter((s) => s.source && s.source in NEWS_SOURCES)
+                .map((s, i) => {
+                  const heads = (s.metrics?.headlines as string[] | undefined) ?? [];
+                  const urls = (s.evidence?.urls ?? []).slice(0, 3);
+                  return (
+                    <li key={i}>
+                      {formatDate(s.observed_on)}: {NEWS_LABELS[s.type] ?? s.type.replace(/_/g, " ")}
+                      <span className="text-muted"> ({NEWS_SOURCES[s.source ?? ""]})</span>
+                      {heads[0] ? <span>: “{heads[0]}”</span> : null}
+                      {urls.map((u, j) => (
+                        <a key={u} href={u} target="_blank" rel="noreferrer" className="text-brand ml-1.5 text-xs">
+                          {s.source === "usaspending" ? "award" : "filing"}
+                          {urls.length > 1 ? ` ${j + 1}` : ""} ↗
+                        </a>
+                      ))}
+                    </li>
+                  );
+                })}
             </ul>
           </div>
         ) : null}

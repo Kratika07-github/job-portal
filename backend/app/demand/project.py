@@ -73,8 +73,9 @@ def p_score(signals: list[dict], family: str | None, today: date) -> dict:
         strength = STRENGTH[kind] * f * (1.0 if fam == family and fam is not None else COMPANY_WIDE)
         rest *= 1.0 - strength / 100.0
         urls = ((s.get("evidence") or {}).get("urls") or [])[:2]
+        heads = [h for h in ((s.get("metrics") or {}).get("headlines") or []) if h]
         used.append({"type": kind, "on": on.isoformat(), "source": s.get("source"), "urls": urls,
-                     "points": round(strength, 1)})
+                     "headline": heads[0] if heads else None, "points": round(strength, 1)})
     used.sort(key=lambda u: (-u["points"], u["on"]))
     return {"p": round(100.0 * (1.0 - rest), 1) if used else 0.0, "signals": used[:5]}
 
@@ -84,14 +85,18 @@ def corroborated(signal_types, p: float) -> bool:
 
 
 def describe(project: dict) -> str | None:
-    """"news: major agreement signed (SEC 8-K, 2026-11-28)" for the card."""
+    """"news: major agreement signed (SEC 8-K, 2026-11-28)" for the card; with the press release's headline when read:
+    'news: contract award: "Acme wins $40M cloud contract" (SEC 8-K, 2026-11-28)'."""
     sig = (project or {}).get("signals") or []
     if not sig:
         return None
     top = sig[0]
     src = SOURCE_LABELS.get(top.get("source") or "", top.get("source") or "news")
     more = f" and {len(sig) - 1} more" if len(sig) > 1 else ""
-    return f"news: {LABELS.get(top['type'], top['type'])} ({src}, {top['on']}){more}"
+    what = LABELS.get(top["type"], top["type"])
+    if top.get("headline"):
+        what = f"{what}: \"{top['headline'][:120]}\""
+    return f"news: {what} ({src}, {top['on']}){more}"
 
 
 def load(company_keys, today: date) -> dict[str, list[dict]]:
@@ -107,7 +112,7 @@ def load(company_keys, today: date) -> dict[str, list[dict]]:
         for s in col.find({"company_key": {"$in": keys}, "signal_type": {"$in": list(STRENGTH)},
                            "observed_on": {"$gte": since}},
                           {"company_key": 1, "signal_type": 1, "role_family": 1, "observed_on": 1, "source": 1,
-                           "evidence.urls": 1}):
+                           "evidence.urls": 1, "metrics.headlines": 1}):
             out.setdefault(s["company_key"], []).append(s)
     return out
 
