@@ -10,7 +10,8 @@ a requirement.
     filters: contracts (award types A-D), IT services (NAICS 541511 / 541512 / 541519 / 541513 / 518210)
 
 The search's time period matches awards with ANY transaction in it (a modification of a 2017 contract too), so the
-results are sorted by Start Date (newest first) and only awards that START in the last LOOKBACK_DAYS days are kept;
+results are sorted by Start Date (newest first) and only awards that START in the last LOOKBACK_DAYS (30) days are kept (agencies report late; a
+shorter window would miss those for good);
 paging stops at the first page that goes older. Awards under MIN_AMOUNT dollars are skipped.
 
 Matching: the recipient name's entity key (app/companies/entities.py) must equal a company Agent 4 tracks
@@ -22,8 +23,8 @@ Saved in demand_signals (signal_type "contract_award", source "usaspending"): on
 start day; award ids added with $addToSet, so a re-run changes nothing. Off until USASPENDING_ENABLED=true (like
 EDGAR). Daily after a fetch (once a UTC day). At most MAX_PAGES requests a run, one a second.
 
-    python -m app.demand.usaspending --days 7            # read only: print what would be saved
-    python -m app.demand.usaspending --days 7 --store    # save (USASPENDING_ENABLED=true)
+    python -m app.demand.usaspending --days 30           # read only: print what would be saved
+    python -m app.demand.usaspending --days 30 --store    # save (USASPENDING_ENABLED=true)
 """
 
 from __future__ import annotations
@@ -39,7 +40,7 @@ AWARD_URL = "https://www.usaspending.gov/award/{}"
 NAICS = ["541511", "541512", "541513", "541519", "518210"]
 FIELDS = ["Award ID", "Recipient Name", "Recipient UEI", "Award Amount", "Start Date", "End Date", "Awarding Agency",
           "Description", "NAICS", "PSC", "generated_internal_id"]
-LOOKBACK_DAYS = 7
+LOOKBACK_DAYS = 30  # agencies report awards days to weeks late; a re-run saves nothing twice
 MIN_AMOUNT = 1_000_000.0
 PAGE_SIZE = 100
 MAX_PAGES = 20
@@ -80,7 +81,8 @@ def enabled() -> bool:
 def body(since: date, until: date, page: int) -> dict:
     return {"filters": {"award_type_codes": ["A", "B", "C", "D"],
                         "time_period": [{"start_date": since.isoformat(), "end_date": until.isoformat()}],
-                        "naics_codes": {"require": NAICS}},
+                        "naics_codes": {"require": NAICS},
+                        "award_amounts": [{"lower_bound": MIN_AMOUNT}]},  # fewer pages; parse() checks again
             "fields": FIELDS, "limit": PAGE_SIZE, "page": page, "sort": "Start Date", "order": "desc"}
 
 

@@ -28,6 +28,7 @@ class Pure(unittest.TestCase):
         b = us.body(date(2026, 11, 25), TODAY, 2)
         self.assertEqual((b["sort"], b["order"], b["page"]), ("Start Date", "desc", 2))
         self.assertEqual(b["filters"]["naics_codes"]["require"][0], "541511")
+        self.assertEqual(b["filters"]["award_amounts"], [{"lower_bound": us.MIN_AMOUNT}])
 
     def test_parse_keeps_new_and_big_awards_only(self):
         res = [row("ACCENTURE FEDERAL SERVICES LLC", 259955070.51, "2026-11-28", "VA SERVICENOW ITSM SUPPORT",

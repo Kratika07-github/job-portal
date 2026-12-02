@@ -306,7 +306,7 @@ Tests: `tests/test_demand_project.py`.
 
 Plan Tier 2 "public contract awards". Public and free, no key. Once a day after a fetch (only while
 `USASPENDING_ENABLED=true`, off by default): new IT services contracts (NAICS 541511/541512/541513/541519/518210)
-of $1M+ that START in the last 7 days, sorted newest first (the API's time filter also returns modifications of old
+of $1M+ that START in the last 30 days (agencies report late; a re-run saves nothing twice), sorted newest first (the API's time filter also returns modifications of old
 contracts, so older start dates are dropped and paging stops there; at most 20 pages, one a second, stops on 429).
 Kept only when the recipient's entity key is a company Agent 4 tracks. The description names the skill area when it
 is clear (ServiceNow, Salesforce, SAP, cloud, data...), else company-wide. Saved in `demand_signals` as
@@ -314,8 +314,8 @@ is clear (ServiceNow, Salesforce, SAP, cloud, data...), else company-wide. Saved
 nothing). The score's maximum is 100 while EDGAR or USAspending is on.
 
 ```
-python -m app.demand.usaspending --days 7            # read only: what would be saved
-python -m app.demand.usaspending --days 7 --store    # save (USASPENDING_ENABLED=true)
+python -m app.demand.usaspending --days 30            # read only: what would be saved
+python -m app.demand.usaspending --days 30 --store    # save (USASPENDING_ENABLED=true)
 ```
 
 Tests: `tests/test_usaspending.py` (the response shape seen on 2 Dec; no network).
