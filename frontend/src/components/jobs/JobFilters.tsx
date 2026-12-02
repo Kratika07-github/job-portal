@@ -54,7 +54,7 @@ function Drop({ text, value, active, children, wide = false }: {
         <Icon name="chevronDown" size={15} />
       </button>
       {open ? (
-        <div className={`absolute left-0 top-[calc(100%+6px)] z-40 ${wide ? "w-80" : "w-64"} max-h-80 overflow-y-auto p-1.5 rounded-2xl bg-white border border-line shadow-[var(--shadow-pop)] flex flex-col`}>
+        <div className={`fixed inset-x-3 bottom-3 max-h-[70vh] sm:absolute sm:inset-x-auto sm:bottom-auto sm:left-0 sm:top-[calc(100%+6px)] z-40 ${wide ? "sm:w-80" : "sm:w-64"} sm:max-h-80 overflow-y-auto p-1.5 rounded-2xl bg-white border border-line shadow-[var(--shadow-pop)] flex flex-col`}>
           {children(() => setOpen(false))}
         </div>
       ) : null}
@@ -90,7 +90,7 @@ function single(options: NameCount[] | undefined, labels: Record<string, string>
 }
 
 /** Horizontal filter bar for the Job Explorer: eligibility pills on top, compact dropdowns below. */
-export default function JobFilters({ f, update, facets, countries, typeCount, locInput, setLocInput, activeCount }: {
+export default function JobFilters({ f, update, facets, countries, typeCount, locInput, setLocInput, activeCount, showSource = false }: {
   f: JobFilterState;
   update: (changes: Record<string, string>) => void;
   facets: IntelFacets | undefined;
@@ -99,6 +99,7 @@ export default function JobFilters({ f, update, facets, countries, typeCount, lo
   locInput: string;
   setLocInput: (v: string) => void;
   activeCount: number;
+  showSource?: boolean; // the Source filter is for admins only
 }) {
   const eligCounts = new Map((facets?.eligibility ?? []).map((e) => [e.name, e.count]));
   const toggleElig = (name: string) => update({ elig: (f.elig.includes(name) ? f.elig.filter((x) => x !== name) : [...f.elig, name]).join(",") });
@@ -201,6 +202,7 @@ export default function JobFilters({ f, update, facets, countries, typeCount, lo
           )}
         </Drop>
 
+        {showSource ? (
         <Drop text="Source" value={f.source ? SOURCE_NAMES[f.source] ?? f.source : undefined} active={!!f.source}>
           {(close) => (
             <>
@@ -209,6 +211,7 @@ export default function JobFilters({ f, update, facets, countries, typeCount, lo
             </>
           )}
         </Drop>
+        ) : null}
 
         {activeCount ? (
           <button type="button" onClick={clearAll} className="inline-flex items-center gap-1.5 h-10 px-3 rounded-full border-0 bg-transparent text-[13px] font-semibold text-brand cursor-pointer hover:underline">

@@ -1,4 +1,4 @@
-﻿import type { ReactNode } from "react";
+import type { ReactNode } from "react";
 
 import { Badge, Card as KitCard, ErrorState, LoadingRows, PageHeader as KitPageHeader } from "./kit";
 
@@ -94,6 +94,6 @@ export function ErrorBox({ error }: { error: unknown }) {
   return <ErrorState error={error} />;
 }
 
-export function Loading({ label = "Loadingâ€¦" }: { label?: string }) {
+export function Loading({ label = "Loading…" }: { label?: string }) {
   return <LoadingRows rows={3} label={label} />;
 }

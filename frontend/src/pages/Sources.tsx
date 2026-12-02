@@ -3,9 +3,10 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 
 import { addAtsBoard, fetchAtsBoards, fetchAtsSummary, fetchSourceHealth, fetchStats, updateSource, type AtsBoard, type Source } from "../api";
 import {
-  Badge, Banner, Button, Card, CardHeader, ErrorState, inputCls, labelCls, LoadingRows, MiniStat, PageHeader, Segmented, selectCls, StatCard, tdCls, thCls,
+  Badge, Banner, Button, Card, CardHeader, ErrorState, inputCls, labelCls, LoadingRows, MiniStat, PageHeader, Pagination, Segmented, selectCls, StatCard, tdCls, thCls,
 } from "../components/kit";
 import { RankList } from "../components/kit/charts";
+import PagedRankList from "../components/kit/PagedRankList";
 import { sourceName, SourceBadge, StatusPill, SOURCE_NAMES } from "../components/ui";
 import { useSync } from "../hooks/useSync";
 import { formatDateTime, timeAgo } from "../lib/format";
@@ -100,6 +101,7 @@ function AddBoard() {
 
 export default function Sources() {
   const [tab, setTab] = useState<Tab>("sources");
+  const [boardPage, setBoardPage] = useState(1);
   const { sources, running, start, startError } = useSync();
   const health = useQuery({ queryKey: ["source-health"], queryFn: fetchSourceHealth, refetchInterval: 60_000 });
   const stats = useQuery({ queryKey: ["stats"], queryFn: fetchStats });
@@ -116,10 +118,9 @@ export default function Sources() {
         eyebrow="Admin"
         title="Sources"
         subtitle={sources.data ? (sources.data.scheduler_on ? "Automatic fetching is on" : "Automatic fetching is off: use Fetch latest jobs") : "Job sources, data quality and company ATS boards"}
-        actions={<Button variant="primary" icon="refresh" onClick={start} disabled={running} className={running ? "[&>svg]:animate-spin" : ""}>{running ? "Fetching…" : "Fetch latest jobs"}</Button>}
+        actions={<>{running ? <span role="status" className="inline-flex items-center gap-1.5 h-8 px-3 rounded-full bg-danger-soft text-danger text-xs font-semibold whitespace-nowrap"><span aria-hidden="true" className="w-1.5 h-1.5 rounded-full bg-danger animate-pulse" />Fetching all sources, page refreshes</span> : null}<Button variant="primary" icon="refresh" onClick={start} disabled={running} className={running ? "[&>svg]:animate-spin" : ""}>{running ? "Fetching…" : "Fetch latest jobs"}</Button></>}
       />
-      {running ? <Banner tone="brand" icon="refresh">Fetching jobs from all sources. This page refreshes every few seconds until it finishes.</Banner> : null}
-      {startError ? <ErrorState error={startError} /> : null}
+      {startError ? <ErrorState error={startError} compact /> : null}
 
       <section aria-label="Source numbers" className="grid grid-cols-2 lg:grid-cols-4 gap-4">
         <StatCard tone="dark" icon="database" label="Sources OK" loading={sources.isLoading} value={list.length ? `${ok} / ${list.length}` : "—"} hint={sources.data ? `${list.filter((x) => x.access_status !== "approved").length} paused or blocked` : undefined} />
@@ -152,9 +153,9 @@ export default function Sources() {
           {sources.isLoading ? <Card><LoadingRows rows={8} /></Card> : null}
           {list.length ? (
             <Card padded={false} className="overflow-hidden">
-              <div className="relative overflow-x-auto">
+              <div className="cu-scroll relative overflow-auto max-h-[440px]">
                 <table className="w-full min-w-[1040px] border-collapse text-sm">
-                  <thead><tr>
+                  <thead className="sticky top-0 z-[1]"><tr>
                     <th scope="col" className={thCls}>Source</th><th scope="col" className={thCls}>Method</th><th scope="col" className={thCls}>Last sync</th>
                     <th scope="col" className={thCls}>New / seen</th><th scope="col" className={thCls}>Failures</th><th scope="col" className={thCls}>Status</th><th scope="col" className={thCls}>Controls</th>
                   </tr></thead>
@@ -171,16 +172,16 @@ export default function Sources() {
           {stats.isError ? <ErrorState error={stats.error} onRetry={() => stats.refetch()} /> : null}
           {stats.isLoading ? <Card><LoadingRows rows={8} /></Card> : null}
           {stats.data ? (
-            <div className="grid grid-cols-1 xl:grid-cols-3 gap-4 items-start">
-              <Card className="flex flex-col gap-4">
+            <div className="grid grid-cols-1 xl:grid-cols-3 gap-4 items-stretch">
+              <Card className="flex flex-col gap-4 xl:h-[470px]">
                 <CardHeader title="Jobs by source" subtitle={`${stats.data.cross_source_duplicates.toLocaleString()} cross-source duplicates (same company + title)`} />
-                <RankList items={[...stats.data.by_source].sort((a, b) => b.count - a.count).map((b) => ({ key: b.source, label: b.display_name, value: b.count }))} />
+                <div className="cu-scroll max-h-[276px] xl:max-h-none flex-1 min-h-0 overflow-y-auto pr-2"><RankList items={[...stats.data.by_source].sort((a, b) => b.count - a.count).map((b) => ({ key: b.source, label: b.display_name, value: b.count }))} /></div>
               </Card>
-              <Card padded={false} className="xl:col-span-2 overflow-hidden">
+              <Card padded={false} className="xl:col-span-2 overflow-hidden flex flex-col xl:h-[470px]">
                 <div className="p-5 sm:p-6 pb-3"><CardHeader title="Field completeness by source" subtitle="Share of jobs where each field is filled · orange = under 50%" /></div>
-                <div className="relative overflow-x-auto">
+                <div className="cu-scroll relative overflow-auto max-h-[352px] xl:max-h-none flex-1 min-h-0">
                   <table className="w-full min-w-[820px] border-collapse text-sm">
-                    <thead><tr>
+                    <thead className="sticky top-0 z-[1]"><tr>
                       <th scope="col" className={thCls}>Source</th>
                       {fieldKeys.map((k) => <th key={k} scope="col" className={`${thCls} text-center`}>{FIELD_LABELS[k]}</th>)}
                     </tr></thead>
@@ -217,7 +218,7 @@ export default function Sources() {
               </div>
               <div>
                 <h3 className="m-0 mb-3 text-xs font-bold uppercase tracking-wide text-muted">Live boards by ATS</h3>
-                <RankList items={Object.entries(s.live_by_provider).sort((a, b) => b[1] - a[1]).map(([k, v]) => ({ key: k, label: SOURCE_NAMES[k] ?? k, value: v }))} empty="No live boards yet." />
+                <PagedRankList per={7} items={Object.entries(s.live_by_provider).sort((a, b) => b[1] - a[1]).map(([k, v]) => ({ key: k, label: SOURCE_NAMES[k] ?? k, value: v }))} empty="No live boards yet." />
               </div>
               <AddBoard />
             </Card>
@@ -228,14 +229,14 @@ export default function Sources() {
             {atsBoards.isError ? <div className="px-6 pb-6"><ErrorState error={atsBoards.error} compact onRetry={() => atsBoards.refetch()} /></div> : null}
             {atsBoards.data && atsBoards.data.length === 0 ? <p className="m-0 px-6 pb-6 text-sm text-muted">No boards found yet.</p> : null}
             {atsBoards.data && atsBoards.data.length ? (
-              <div className="relative overflow-x-auto">
-                <table className="w-full min-w-[820px] border-collapse text-sm">
+              <div className="relative">
+                <table className="w-full table-auto border-collapse text-sm">
                   <thead><tr>
                     <th scope="col" className={thCls}>Company</th><th scope="col" className={thCls}>ATS</th><th scope="col" className={thCls}>Board</th>
                     <th scope="col" className={`${thCls} text-right`}>Open jobs</th><th scope="col" className={thCls}>Status</th><th scope="col" className={thCls}>Last fetched</th>
                   </tr></thead>
                   <tbody>
-                    {atsBoards.data.map((b) => (
+                    {atsBoards.data.slice((boardPage - 1) * 7, boardPage * 7).map((b) => (
                       <tr key={b.id} className="align-top hover:bg-hover">
                         <td className={`${tdCls} font-semibold`}>{b.company_name}</td>
                         <td className={tdCls}><SourceBadge source={b.provider} /></td>
@@ -250,6 +251,7 @@ export default function Sources() {
                     ))}
                   </tbody>
                 </table>
+              <div className="px-5 py-4 border-t border-line-soft"><Pagination page={boardPage} pages={Math.ceil(atsBoards.data.length / 7)} onPage={setBoardPage} summary={`${atsBoards.data.length} boards`} /></div>
               </div>
             ) : null}
           </Card>

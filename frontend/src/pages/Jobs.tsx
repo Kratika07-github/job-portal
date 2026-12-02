@@ -1,8 +1,8 @@
 import { useEffect, useState } from "react";
 import { useSearchParams } from "react-router-dom";
-import { keepPreviousData, useQuery } from "@tanstack/react-query";
+import { keepPreviousData, useQuery, useQueryClient } from "@tanstack/react-query";
 
-import { fetchIntelFacets, fetchJobCountries, fetchJobs, fetchJobTypes } from "../api";
+import { fetchIntelFacets, fetchJobCountries, fetchJobs, fetchJobTypes, type User } from "../api";
 import JobPanel from "../components/JobPanel";
 import JobFilters, { POSTED, type JobFilterState } from "../components/jobs/JobFilters";
 import { JobCard, JobRow, JobTable } from "../components/jobs/JobResults";
@@ -10,7 +10,7 @@ import { Button, EmptyState, ErrorState, Icon, PageHeader, Pagination, Segmented
 import { sourceName } from "../components/ui";
 import { ENGAGEMENT_LABELS, JOB_TYPE_LABELS, label, ROLE_FAMILY_LABELS, SENIORITY_LABELS, WORKPLACE_LABELS } from "../lib/format";
 
-const PAGE_SIZE = 24; // divisible by 2 and 3 so card rows end full
+const PAGE_SIZE = 12; // 3 rows of 4 cards on a wide screen (also fills 2 and 3 columns)
 type View = "cards" | "table" | "split";
 
 /** True on screens wide enough for the list + detail view side by side. */
@@ -43,8 +43,10 @@ export default function Jobs() {
   const view: View = viewParam === "split" && !wide ? "cards" : viewParam;
   // Text inputs update the URL after a short pause, so we don't call the API on every key press.
   const [qInput, setQInput] = useState(q);
+  const [searchOpen, setSearchOpen] = useState(Boolean(q));
+  const isAdmin = Boolean((useQueryClient().getQueryData(["me"]) as User | null | undefined)?.is_admin);
   const [locInput, setLocInput] = useState(f.location);
-  useEffect(() => setQInput(q), [q]); // top-bar search navigates here with a new ?q=
+  useEffect(() => { setQInput(q); if (q) setSearchOpen(true); }, [q]); // top-bar search navigates here with a new ?q=
 
   const update = (changes: Record<string, string>) => {
     const next = new URLSearchParams(params);
@@ -115,29 +117,57 @@ export default function Jobs() {
         title="Job Explorer"
         subtitle={data ? `${data.total.toLocaleString()} jobs match \u00B7 newest first` : "Every collected job, read by AI for engagement, W2/C2C, citizenship and India eligibility"}
         actions={(
-          <Segmented<View>
-            label="Results view"
-            value={view}
-            onChange={(v) => update({ view: v === "cards" ? "" : v })}
-            options={[
-              { value: "cards", label: <><Icon name="grid" size={15} />Cards</> },
-              { value: "table", label: <><Icon name="list" size={15} />Table</> },
-              ...(wide ? [{ value: "split" as View, label: <><Icon name="layers" size={15} />Split</> }] : []),
-            ]}
-          />
+          <div className="flex items-center gap-2 flex-wrap justify-end">
+            <div className={`flex items-center h-11 rounded-full bg-white border transition-all duration-300 ease-out overflow-hidden ${searchOpen ? "w-[min(420px,calc(100vw-48px))] border-brand ring-2 ring-brand/20 pl-3.5 pr-1.5" : "w-11 border-line-strong justify-center"}`}>
+              <button
+                type="button"
+                aria-label={searchOpen ? "Search jobs" : "Open search"}
+                aria-expanded={searchOpen}
+                onClick={() => setSearchOpen(true)}
+                className="shrink-0 w-6 h-6 flex items-center justify-center border-0 bg-transparent p-0 cursor-pointer text-body"
+              >
+                <Icon name="search" size={18} />
+              </button>
+              {searchOpen ? (
+                <>
+                  <span className="sr-only">Search title, skills or company</span>
+                  <input
+                    type="search"
+                    autoFocus
+                    value={qInput}
+                    onChange={(e) => setQInput(e.target.value)}
+                    onKeyDown={(e) => { if (e.key === "Escape") { setQInput(""); setSearchOpen(false); } }}
+                    placeholder="Title, skill or company"
+                    className="flex-1 min-w-0 ml-2 border-0 outline-none bg-transparent text-sm text-ink placeholder:text-subtle"
+                  />
+                  <button
+                    type="button"
+                    aria-label="Close search"
+                    onClick={() => { setQInput(""); setSearchOpen(false); }}
+                    className="shrink-0 w-8 h-8 rounded-full flex items-center justify-center border-0 bg-transparent cursor-pointer text-muted hover:bg-hover hover:text-ink"
+                  >
+                    <Icon name="close" size={15} />
+                  </button>
+                </>
+              ) : null}
+            </div>
+            <Segmented<View>
+              label="Results view"
+              value={view}
+              onChange={(v) => update({ view: v === "cards" ? "" : v })}
+              options={[
+                { value: "cards", label: <><Icon name="grid" size={15} />Cards</> },
+                { value: "table", label: <><Icon name="list" size={15} />Table</> },
+                ...(wide ? [{ value: "split" as View, label: <><Icon name="layers" size={15} />Split</> }] : []),
+              ]}
+            />
+          </div>
         )}
       />
 
-      <label className="flex items-center gap-2.5 h-12 px-4 rounded-full bg-white border border-line-strong focus-within:border-brand focus-within:ring-2 focus-within:ring-brand/20">
-        <Icon name="search" size={18} className="text-muted" />
-        <span className="sr-only">Search title, skills or company</span>
-        <input type="search" value={qInput} onChange={(e) => setQInput(e.target.value)} placeholder="Search title, skills or company, e.g. Salesforce, data engineer"
-          className="flex-1 min-w-0 border-0 outline-none bg-transparent text-[15px] text-ink placeholder:text-subtle" />
-      </label>
-
       <JobFilters
         f={f} update={update} facets={facets.data} countries={countries.data} typeCount={typeCount}
-        locInput={locInput} setLocInput={setLocInput} activeCount={chips.length}
+        locInput={locInput} setLocInput={setLocInput} activeCount={chips.length} showSource={isAdmin}
       />
 
       <div className="flex flex-col gap-4">

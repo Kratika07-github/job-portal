@@ -1,1 +1,6 @@
 .theme-backup-*/
+
+# one-off UI scripts and their backups
+Switch-Theme-CopperInk.ps1
+Apply-*.ps1
+.theme-backup-*/

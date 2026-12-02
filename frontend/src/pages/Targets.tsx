@@ -27,7 +27,7 @@ const MATCH_LABEL: Record<Target["ats_match"], string> = {
 
 const TYPE_LABELS: Record<string, string> = { end_client: "End client", staffing_vendor: "Staffing vendor", system_integrator: "System integrator", msp: "MSP" };
 const typeLabel = (t: string | null) => (t ? TYPE_LABELS[t] ?? t.replace(/_/g, " ") : "—");
-const PAGE = 25;
+const PAGE = 7;
 type Sort = "jobs_7d" | "jobs_total" | "jobs_2d" | "name" | "contacts" | "priority";
 const SORTS: { value: Sort; label: string }[] = [
   { value: "jobs_7d", label: "Most jobs, last 7 days" }, { value: "jobs_2d", label: "Most jobs, last 2 days" },

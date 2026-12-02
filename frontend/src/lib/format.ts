@@ -1,13 +1,17 @@
+/** API times come from MongoDB as UTC without a zone ("2026-12-02T10:30:00"). Read those as UTC, not as local time. */
+export function parseApiDate(iso: string): Date {
+  return new Date(/T\d{2}:\d{2}/.test(iso) && !/(Z|[+-]\d{2}:?\d{2})$/i.test(iso) ? `${iso}Z` : iso);
+}
 export function formatDate(iso: string | null | undefined): string {
   if (!iso) return "—";
-  const d = new Date(iso);
+  const d = parseApiDate(iso);
   if (Number.isNaN(d.getTime())) return "—";
   return d.toLocaleDateString("en-IN", { day: "numeric", month: "short", year: "numeric" });
 }
 
 export function formatDateTime(iso: string | null | undefined): string {
   if (!iso) return "—";
-  const d = new Date(iso);
+  const d = parseApiDate(iso);
   if (Number.isNaN(d.getTime())) return "—";
   return d.toLocaleString("en-IN", { day: "numeric", month: "short", year: "numeric", hour: "2-digit", minute: "2-digit" });
 }
@@ -51,13 +55,13 @@ export function formatSalaryLong(min: number | null, max: number | null, currenc
 }
 
 export function locationText(location: string | null, countries: string | null): string {
-  return countries || location || "— not given";
+  return location || countries || "— not given";
 }
 
 /** "Today", "Yesterday", "3 days ago", "2 weeks ago", or the date for older posts. */
 export function timeAgo(iso: string | null | undefined): string {
   if (!iso) return "Date not given";
-  const d = new Date(iso);
+  const d = parseApiDate(iso);
   if (Number.isNaN(d.getTime())) return "Date not given";
   const hours = (Date.now() - d.getTime()) / 3_600_000;
   if (hours < 0) return formatDate(iso); // future date from a source: show the date, not "Just now"

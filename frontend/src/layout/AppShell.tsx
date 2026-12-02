@@ -1,10 +1,12 @@
-import { useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
-import { Link, NavLink, useLocation, useNavigate } from "react-router-dom";
+import { useEffect, useRef, useState, type ReactNode } from "react";
+import { Link, NavLink, useLocation } from "react-router-dom";
 
 import type { User } from "../api";
 import NotificationBell from "../components/NotificationBell";
+import SmartSearch from "../components/SmartSearch";
 import { Icon, type IconName } from "../components/kit";
-import { useSavedJobs } from "../lib/saved";
+import { displayName } from "../lib/name";
+import { setSavedJobsUser, useSavedJobs } from "../lib/saved";
 
 type NavItem = { to: string; label: string; icon: IconName; end?: boolean; badge?: string };
 
@@ -39,7 +41,7 @@ function Logo() {
       <span aria-hidden="true" className="w-8 h-8 rounded-[10px] bg-brand flex items-center justify-center">
         <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#FFFFFF" strokeWidth="2.6" strokeLinecap="round" strokeLinejoin="round"><path d="M5 5h14L5 19h14" /></svg>
       </span>
-      <span className="text-[18px] font-bold tracking-tight">Ziventra</span>
+      <span className="hidden min-[380px]:inline text-[18px] font-bold tracking-tight">Ziventra</span>
     </Link>
   );
 }
@@ -54,7 +56,7 @@ function PillNav({ items }: { items: NavItem[] }) {
           to={it.to}
           end={it.end}
           className={({ isActive }) =>
-            `flex items-center gap-1.5 h-9 px-4 rounded-full text-[13px] font-semibold no-underline whitespace-nowrap transition-colors ${
+            `flex items-center gap-1.5 h-9 px-3 2xl:px-4 rounded-full text-[13px] font-semibold no-underline whitespace-nowrap transition-colors ${
               isActive ? "bg-white text-ink" : "text-[#CFC7BD] hover:text-white hover:bg-forest-3"
             }`
           }
@@ -63,55 +65,6 @@ function PillNav({ items }: { items: NavItem[] }) {
           {it.badge ? <span className="min-w-5 px-1.5 rounded-full bg-brand text-white text-[11px] font-bold text-center tnum">{it.badge}</span> : null}
         </NavLink>
       ))}
-    </div>
-  );
-}
-
-function AdminMenu({ items }: { items: NavItem[] }) {
-  const [open, setOpen] = useState(false);
-  const ref = useRef<HTMLDivElement>(null);
-  const { pathname } = useLocation();
-  const active = items.some((it) => pathname.startsWith(it.to));
-  useEffect(() => setOpen(false), [pathname]);
-  useEffect(() => {
-    if (!open) return;
-    const away = (e: MouseEvent) => { if (ref.current && !ref.current.contains(e.target as Node)) setOpen(false); };
-    const esc = (e: KeyboardEvent) => e.key === "Escape" && setOpen(false);
-    document.addEventListener("mousedown", away);
-    document.addEventListener("keydown", esc);
-    return () => { document.removeEventListener("mousedown", away); document.removeEventListener("keydown", esc); };
-  }, [open]);
-  if (!items.length) return null;
-  return (
-    <div ref={ref} className="relative">
-      <button
-        type="button"
-        aria-expanded={open}
-        aria-haspopup="menu"
-        onClick={() => setOpen((v) => !v)}
-        className={`flex items-center gap-1 h-11 px-4 rounded-full text-[13px] font-semibold border cursor-pointer transition-colors ${
-          active ? "bg-white text-ink border-white" : "bg-forest-2 text-[#CFC7BD] border-forest-3 hover:text-white"
-        }`}
-      >
-        Admin <Icon name="chevronDown" size={15} />
-      </button>
-      {open ? (
-        <div role="menu" className="absolute right-0 top-[calc(100%+8px)] z-50 w-56 p-1.5 rounded-2xl bg-white border border-line shadow-[var(--shadow-pop)] flex flex-col">
-          {items.map((it) => (
-            <NavLink
-              key={it.to}
-              to={it.to}
-              role="menuitem"
-              className={({ isActive }) =>
-                `flex items-center gap-2.5 min-h-11 px-3 rounded-xl text-sm no-underline ${isActive ? "bg-brand-soft text-brand-dark font-semibold" : "text-body hover:bg-hover"}`
-              }
-            >
-              <Icon name={it.icon} size={17} />
-              {it.label}
-            </NavLink>
-          ))}
-        </div>
-      ) : null}
     </div>
   );
 }
@@ -131,7 +84,7 @@ function UserMenu({ user, onSignOut }: { user: User; onSignOut: () => void }) {
     <div ref={ref} className="relative">
       <button
         type="button"
-        aria-label={`Account: ${user.name || user.email}`}
+        aria-label={`Account: ${displayName(user)}`}
         aria-expanded={open}
         onClick={() => setOpen((v) => !v)}
         className="w-11 h-11 rounded-full bg-canvas text-ink border-0 flex items-center justify-center text-[13px] font-bold cursor-pointer hover:bg-white"
@@ -139,14 +92,18 @@ function UserMenu({ user, onSignOut }: { user: User; onSignOut: () => void }) {
         {initialsOf(user)}
       </button>
       {open ? (
-        <div className="absolute right-0 top-[calc(100%+8px)] z-50 w-72 p-2 rounded-2xl bg-white border border-line shadow-[var(--shadow-pop)] flex flex-col gap-1">
+        <div className="absolute right-0 top-[calc(100%+8px)] z-50 w-[min(18rem,calc(100vw-24px))] p-2 rounded-2xl bg-white border border-line shadow-[var(--shadow-pop)] flex flex-col gap-1">
           <div className="flex items-center gap-3 p-2.5 min-w-0">
             <span aria-hidden="true" className="shrink-0 w-10 h-10 rounded-full bg-forest text-white flex items-center justify-center text-sm font-bold">{initialsOf(user)}</span>
             <span className="flex flex-col min-w-0">
-              <span className="text-sm font-semibold text-ink truncate">{user.name || user.email.split("@")[0]}</span>
+              <span className="text-sm font-semibold text-ink truncate">{displayName(user)}</span>
               <span className="text-xs text-muted truncate" title={user.email}>{user.is_admin ? "Admin" : "Member"}{" \u00B7 "}{user.email}</span>
             </span>
           </div>
+          <Link to="/profile" onClick={() => setOpen(false)} className="flex items-center gap-2.5 min-h-11 px-3 rounded-xl text-sm font-medium text-body no-underline hover:bg-hover">
+            <Icon name="user" size={17} />
+            My profile
+          </Link>
           <button
             type="button"
             onClick={onSignOut}
@@ -158,32 +115,6 @@ function UserMenu({ user, onSignOut }: { user: User; onSignOut: () => void }) {
         </div>
       ) : null}
     </div>
-  );
-}
-
-function TopSearch({ onDone }: { onDone?: () => void }) {
-  const navigate = useNavigate();
-  const [q, setQ] = useState("");
-  const submit = (e: FormEvent) => {
-    e.preventDefault();
-    const v = q.trim();
-    navigate(v ? `/jobs?q=${encodeURIComponent(v)}` : "/jobs");
-    onDone?.();
-  };
-  return (
-    <form role="search" onSubmit={submit} className="w-full">
-      <label className="flex items-center gap-2.5 h-11 px-4 rounded-full bg-forest-2 border border-forest-3 focus-within:border-brand focus-within:ring-2 focus-within:ring-brand/30">
-        <Icon name="search" size={17} className="text-[#CFC7BD]" />
-        <span className="sr-only">Search jobs</span>
-        <input
-          type="search"
-          value={q}
-          onChange={(e) => setQ(e.target.value)}
-          placeholder="Search jobs, skills, companies"
-          className="flex-1 min-w-0 border-0 outline-none bg-transparent text-sm text-white placeholder:text-on-forest-muted"
-        />
-      </label>
-    </form>
   );
 }
 
@@ -211,14 +142,14 @@ function DrawerNav({ user, onSignOut, onClose }: { user: User; onSignOut: () => 
           <Icon name="close" size={18} />
         </button>
       </div>
-      <div className="px-1"><TopSearch onDone={onClose} /></div>
       {group("Workspace", workspace)}
       {admin.length ? group("Admin", admin) : null}
+      {group("You", [{ to: "/profile", label: "My profile", icon: "user" }])}
       <div className="mt-auto flex flex-col gap-2">
         <div className="flex items-center gap-3 p-3 rounded-2xl bg-forest-2 min-w-0">
           <span aria-hidden="true" className="shrink-0 w-10 h-10 rounded-full bg-canvas text-ink flex items-center justify-center text-sm font-bold">{initialsOf(user)}</span>
           <span className="flex flex-col min-w-0">
-            <span className="text-sm font-semibold text-white truncate">{user.name || user.email.split("@")[0]}</span>
+            <span className="text-sm font-semibold text-white truncate">{displayName(user)}</span>
             <span className="text-xs text-on-forest-muted truncate" title={user.email}>{user.is_admin ? "Admin" : "Member"}{" \u00B7 "}{user.email}</span>
           </span>
         </div>
@@ -233,10 +164,13 @@ function DrawerNav({ user, onSignOut, onClose }: { user: User; onSignOut: () => 
 
 /** Signed-in layout (Copper & Ink): ink frame, pill tab bar on top, content on a paper sheet. Drawer below xl. */
 export default function AppShell({ user, onSignOut, wide, children }: { user: User; onSignOut: () => void; wide: boolean; children: ReactNode }) {
+  setSavedJobsUser(user.id); // saved jobs are per user: switch the list before anything below reads it
   const [open, setOpen] = useState(false);
   const { pathname } = useLocation();
-  const { workspace, admin } = useNav(user);
-  useEffect(() => setOpen(false), [pathname]);
+  const { workspace } = useNav(user);
+  const [searching, setSearching] = useState(false);
+  const onDash = pathname === "/"; // the header search is shown on the dashboard only
+  useEffect(() => { setOpen(false); setSearching(false); }, [pathname]);
   useEffect(() => {
     if (!open) return;
     const esc = (e: KeyboardEvent) => e.key === "Escape" && setOpen(false);
@@ -251,7 +185,7 @@ export default function AppShell({ user, onSignOut, wide, children }: { user: Us
       </a>
 
       <header className="sticky top-0 z-30 bg-forest">
-        <div className="flex items-center gap-4 px-4 sm:px-6 h-[72px]">
+        <div className="flex items-center gap-2 sm:gap-4 px-3 sm:px-6 h-16 sm:h-[72px]">
           <button
             type="button"
             aria-label="Open menu"
@@ -265,8 +199,19 @@ export default function AppShell({ user, onSignOut, wide, children }: { user: Us
             <PillNav items={workspace} />
           </nav>
           <div className="ml-auto xl:ml-0 flex items-center gap-2">
-            <div className="hidden md:block w-[240px] 2xl:w-[300px]"><TopSearch /></div>
-            <div className="hidden xl:block"><AdminMenu items={admin} /></div>
+            {onDash ? (
+              <>
+                <div className="hidden md:block w-[260px] lg:w-[340px] xl:w-[210px] 2xl:w-[340px]"><SmartSearch user={user} /></div>
+                <button
+                  type="button"
+                  aria-label="Search"
+                  onClick={() => setSearching(true)}
+                  className="md:hidden w-11 h-11 rounded-full bg-forest-2 border border-forest-3 flex items-center justify-center cursor-pointer text-white"
+                >
+                  <Icon name="search" size={18} />
+                </button>
+              </>
+            ) : null}
             {user.is_admin ? <NotificationBell /> : null}
             <UserMenu user={user} onSignOut={onSignOut} />
           </div>
@@ -282,7 +227,19 @@ export default function AppShell({ user, onSignOut, wide, children }: { user: Us
         </div>
       ) : null}
 
-      <main id="main" className="flex-1 mx-2 sm:mx-3 mb-2 sm:mb-3 rounded-[24px] bg-canvas px-4 sm:px-6 lg:px-9 pt-7 pb-12">
+      {searching && onDash ? (
+        <div className="md:hidden fixed inset-0 z-50 bg-canvas flex flex-col" role="dialog" aria-modal="true" aria-label="Search">
+          <div className="flex items-center gap-2 p-3 bg-forest">
+            <div className="flex-1 min-w-0"><SmartSearch user={user} autoFocus onDone={() => setSearching(false)} /></div>
+            <button type="button" aria-label="Close search" onClick={() => setSearching(false)} className="w-11 h-11 shrink-0 rounded-full bg-forest-2 border border-forest-3 text-white flex items-center justify-center cursor-pointer">
+              <Icon name="close" size={18} />
+            </button>
+          </div>
+          <p className="m-0 px-4 py-3 text-sm text-muted">Search jobs, companies, recruiters, opportunities or any page.</p>
+        </div>
+      ) : null}
+
+      <main id="main" className="flex-1 min-w-0 mx-1.5 sm:mx-3 mb-1.5 sm:mb-3 rounded-[18px] sm:rounded-[24px] bg-canvas px-3 sm:px-6 lg:px-9 pt-5 sm:pt-7 pb-10 sm:pb-12">
         <div className={`${wide ? "max-w-[1480px]" : "max-w-[1280px]"} mx-auto flex flex-col gap-6`}>{children}</div>
       </main>
     </div>

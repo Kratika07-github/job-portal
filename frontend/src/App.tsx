@@ -5,6 +5,8 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { ApiError, fetchMe, logout, SIGNED_OUT_EVENT, type User } from "./api";
 
 import AppShell, { RequireAdmin } from "./layout/AppShell";
+import Profile from "./pages/Profile";
+import RecruiterProfile from "./pages/RecruiterProfile";
 import { ErrorState } from "./components/kit";
 import Dashboard from "./pages/Dashboard";
 import JobDetailPage from "./pages/JobDetail";
@@ -89,6 +91,8 @@ export default function App() {
         <Route path="/jobs" element={<Jobs />} />
         <Route path="/jobs/:id" element={<JobDetailPage />} />
         <Route path="/saved" element={<SavedJobs />} />
+        <Route path="/profile" element={<Profile user={user} onSignOut={signOut} />} />
+        <Route path="/recruiters/:targetId/:contactId" element={<RecruiterProfile />} />
         <Route path="/targets" element={<Targets />} />
         <Route path="/companies/:id" element={<CompanyDetail />} />
         <Route path="/opportunities" element={<Opportunities user={user} />} />

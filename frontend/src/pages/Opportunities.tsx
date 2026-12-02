@@ -26,7 +26,7 @@ import { OPP_STATUS } from "../lib/labels";
 
 // Agent 4 (Project Trigger Detective): companies whose hiring in one of our skill areas is high or speeding up.
 
-const PAGE_SIZE = 25;
+const PAGE_SIZE = 7;
 const MIN_HISTORY_DAYS = 28; // below this the queue shows hiring volume, not acceleration (backend settings)
 const familyLabel = (f: string) => label(ROLE_FAMILY_LABELS, f);
 const STATUS_LABELS = Object.fromEntries(Object.entries(OPP_STATUS).map(([k, v]) => [k, v.label])) as Record<OpportunityStatus, string>;
@@ -173,21 +173,22 @@ export default function Opportunities({ user }: { user: User }) {
         </Banner>
       ) : null}
 
+
+      <Card as="section" aria-label="Filters" className="flex flex-col gap-4">
       <div role="tablist" aria-label="Status" className="flex flex-wrap gap-2">
         {STATUS_TABS.map((t) => {
           const on = status === t.value;
           const n = t.value ? s?.triggers_by_status[t.value] : s ? openCount : undefined;
           return (
             <button key={t.value || "open"} type="button" role="tab" aria-selected={on} onClick={() => update({ status: t.value })}
-              className={`inline-flex items-center gap-2 min-h-10 px-3.5 rounded-xl text-[13px] font-semibold cursor-pointer border ${on ? "bg-forest text-white border-forest" : "bg-white text-body border-line-strong hover:border-brand"}`}>
+              className={`inline-flex items-center gap-2 min-h-10 px-4 rounded-full text-[13px] font-semibold cursor-pointer border ${on ? "bg-forest text-white border-forest" : "bg-white text-body border-line-strong hover:border-brand"}`}>
               {t.label}
               {n != null ? <span className={`px-1.5 rounded-md text-[11px] tnum ${on ? "bg-forest-3 text-lime" : "bg-[#F0ECE6] text-muted"}`}>{n}</span> : null}
             </button>
           );
         })}
       </div>
-
-      <Card as="section" aria-label="Filters" className="flex flex-wrap items-end gap-4">
+        <div className="flex flex-wrap items-end gap-4">
         <div className="flex-[2_1_200px] flex flex-col gap-1.5">
           <label htmlFor="oq" className={labelCls}>Search company</label>
           <input id="oq" type="search" value={companyInput} onChange={(e) => setCompanyInput(e.target.value)} placeholder="e.g. Accenture" className={inputCls} />
@@ -219,6 +220,7 @@ export default function Opportunities({ user }: { user: User }) {
           <input type="checkbox" checked={includeExcluded} onChange={(e) => update({ excluded: e.target.checked ? "1" : "" })} className="w-[18px] h-[18px] accent-[var(--color-brand)]" />
           Show excluded
         </label>
+        </div>
       </Card>
 
       {list.isError ? <ErrorState error={list.error} onRetry={() => list.refetch()} /> : null}

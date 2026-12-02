@@ -285,21 +285,21 @@ export function Banner({ tone = "info", icon, children, action }: { tone?: "info
 
 /* ---------- pagination ---------- */
 
-function pageList(page: number, pages: number): (number | "â€¦")[] {
+function pageList(page: number, pages: number): (number | "…")[] {
   if (pages <= 7) return Array.from({ length: pages }, (_, i) => i + 1);
-  const out: (number | "â€¦")[] = [1];
+  const out: (number | "…")[] = [1];
   const lo = Math.max(2, page - 1), hi = Math.min(pages - 1, page + 1);
-  if (lo > 2) out.push("â€¦");
+  if (lo > 2) out.push("…");
   for (let p = lo; p <= hi; p++) out.push(p);
-  if (hi < pages - 1) out.push("â€¦");
+  if (hi < pages - 1) out.push("…");
   out.push(pages);
   return out;
 }
 
 export function Pagination({ page, pages, onPage, summary }: { page: number; pages: number; onPage: (p: number) => void; summary?: ReactNode }) {
-  const btn = "min-w-10 min-h-10 px-2 rounded-xl text-sm font-semibold cursor-pointer border inline-flex items-center justify-center";
+  const btn = "min-w-10 min-h-10 px-2 rounded-full text-sm font-semibold cursor-pointer border inline-flex items-center justify-center";
   return (
-    <nav aria-label="Pagination" className="flex flex-wrap items-center justify-between gap-3 text-sm text-muted">
+    <nav aria-label="Pagination" className="flex flex-col-reverse items-center justify-center gap-2 text-sm text-muted">
       <span>{summary}</span>
       {pages > 1 ? (
         <div className="flex items-center gap-1.5">
@@ -307,7 +307,7 @@ export function Pagination({ page, pages, onPage, summary }: { page: number; pag
             <Icon name="chevronLeft" size={16} />
           </button>
           {pageList(page, pages).map((p, i) =>
-            p === "â€¦" ? <span key={`e${i}`} className="px-1">â€¦</span> : (
+            p === "…" ? <span key={`e${i}`} className="px-1">…</span> : (
               <button
                 key={p}
                 type="button"

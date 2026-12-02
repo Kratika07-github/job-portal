@@ -5,9 +5,10 @@ import { useQuery } from "@tanstack/react-query";
 import {
   fetchDemandStats, fetchIntelFacets, fetchJobs, fetchOpportunities, fetchStats, fetchTargets, type User,
 } from "../api";
-import { ButtonLink, ErrorState, Icon, LoadingRows } from "../components/kit";
+import { ErrorState, Icon, LoadingRows } from "../components/kit";
 import { formatDateTime, label as labelOf, locationText, ROLE_FAMILY_LABELS, timeAgo } from "../lib/format";
 import { ELIGIBILITY_ORDER, OPP_STATUS } from "../lib/labels";
+import { displayName } from "../lib/name";
 
 /*
  * Member dashboard, Copper & Ink option A ("Numbers first").
@@ -19,9 +20,9 @@ const DOT = " \u00B7 ";
 const DASH = "\u2014";
 const OPEN = ["detected", "corroborated", "prioritized", "buyer_qualification", "nurture"];
 
-function greeting(): string {
+export function greeting(): string {
   const h = new Date().getHours();
-  return h < 12 ? "Good morning" : h < 17 ? "Good afternoon" : "Good evening";
+  return h < 12 ? "Good Morning" : h < 17 ? "Good Afternoon" : "Good Evening";
 }
 
 const VERDICT_STYLE: Record<string, { bg: string; fg: string }> = {
@@ -33,22 +34,22 @@ const VERDICT_STYLE: Record<string, { bg: string; fg: string }> = {
   Restricted: { bg: "#FBE7E5", fg: "#A12A22" },
 };
 
-const fmt = (n: number | null | undefined) => (n == null ? DASH : n.toLocaleString("en-IN"));
+export const fmt = (n: number | null | undefined) => (n == null ? DASH : n.toLocaleString("en-IN"));
 
 /* ---------- big number tiles ---------- */
 
-function Kpi({ label, value, foot, to, tone, loading }: {
+export function Kpi({ label, value, foot, to, tone, loading }: {
   label: string; value: ReactNode; foot?: ReactNode; to: string; tone: "ink" | "copper" | "paper"; loading?: boolean;
 }) {
   const box = tone === "ink" ? "bg-forest text-white border-forest" : tone === "copper" ? "bg-brand text-white border-brand" : "bg-white text-ink border-line hover:border-brand";
   const soft = tone === "ink" ? "text-[#CFC7BD]" : tone === "copper" ? "text-brand-soft" : "text-muted";
   return (
-    <Link to={to} className={`flex flex-col gap-1.5 rounded-[20px] border px-[22px] py-[18px] no-underline transition-colors ${box}`}>
-      <span className={`text-[13px] font-semibold ${soft}`}>{label}</span>
+    <Link to={to} className={`flex flex-col gap-1.5 rounded-[20px] border px-4 py-3.5 sm:px-[22px] sm:py-[18px] no-underline min-w-0 transition-colors ${box}`}>
+      <span className={`text-xs sm:text-[13px] font-semibold truncate ${soft}`}>{label}</span>
       {loading ? <span className="skeleton block h-11 w-32 rounded-lg" /> : (
-        <span className="text-[44px] leading-none font-bold tracking-[-0.035em] tnum">{value}</span>
+        <span className="text-[28px] sm:text-[36px] xl:text-[44px] leading-none font-bold tracking-[-0.035em] tnum truncate">{value}</span>
       )}
-      <span className={`text-[13px] truncate ${soft}`}>{foot ?? "\u00A0"}</span>
+      <span className={`text-xs sm:text-[13px] truncate ${soft}`}>{foot ?? "\u00A0"}</span>
     </Link>
   );
 }
@@ -66,7 +67,7 @@ function KpiGrid() {
   return (
     <>
       {stats.isError ? <ErrorState error={stats.error} compact onRetry={() => stats.refetch()} /> : null}
-      <section aria-label="Key numbers" className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-3.5">
+      <section aria-label="Key numbers" className="grid grid-cols-2 xl:grid-cols-4 gap-2.5 sm:gap-3.5">
         <Kpi tone="ink" to="/jobs" label="Open jobs" loading={stats.isLoading}
           value={fmt(stats.data?.total_jobs)}
           foot={stats.data ? `at ${fmt(stats.data.unique_companies)} companies` : undefined} />
@@ -119,28 +120,32 @@ function VerdictStrip() {
   );
 }
 
-/* ---------- three short lists ---------- */
+/* ---------- three list cards: same card size, the list scrolls top to bottom inside ---------- */
 
-function ListCard({ title, link, linkText, loading, error, empty, children }: {
-  title: string; link: string; linkText: string; loading: boolean; error: unknown; empty: string | null; children: ReactNode;
+export function ListCard<T>({ title, link, linkText, loading, error, empty, items, row }: {
+  title: string; link: string; linkText: string; loading: boolean; error: unknown; empty: string | null;
+  items: T[]; row: (item: T) => ReactNode;
 }) {
   return (
-    <section className="bg-white border border-line rounded-[20px] px-5 pt-[18px] pb-2 flex flex-col min-h-0 overflow-hidden">
-      <div className="flex items-baseline justify-between gap-2 pb-2.5">
-        <h2 className="m-0 text-[15px] font-bold">{title}</h2>
+    <section aria-label={title} className="bg-white border border-line rounded-[20px] pl-4 sm:pl-5 pr-2 pt-4 sm:pt-[18px] pb-3 flex flex-col min-h-0 h-[392px] xl:h-auto overflow-hidden">
+      <div className="flex items-center justify-between gap-2 pb-2.5 pr-2 sm:pr-3">
+        <h2 className="m-0 text-[15px] font-bold truncate">{title}</h2>
         <Link to={link} className="inline-flex items-center gap-1 text-[13px] font-semibold text-brand no-underline hover:underline whitespace-nowrap">
           {linkText}<Icon name="arrowRight" size={14} />
         </Link>
       </div>
-      {loading ? <LoadingRows rows={4} /> : null}
+      {loading ? <div className="pr-3"><LoadingRows rows={4} /></div> : null}
       {error ? <ErrorState error={error} compact /> : null}
       {empty ? <p className="m-0 py-3 text-sm text-muted">{empty}</p> : null}
-      <ul className="m-0 p-0 list-none min-h-0 overflow-hidden">{children}</ul>
+      <ul tabIndex={0} aria-label={`${title}, scroll for more`} className="cu-scroll m-0 p-0 pr-2 list-none flex-1 min-h-0 overflow-y-scroll overscroll-contain focus:outline-none focus-visible:ring-2 focus-visible:ring-brand/30 rounded-lg">
+        {items.map(row)}
+      </ul>
+      {items.length ? <p className="m-0 pt-2 pr-3 text-[11px] text-muted text-right">Showing {items.length}</p> : null}
     </section>
   );
 }
 
-function Row({ to, mark, markCls, name, sub, right, rightCls }: {
+export function Row({ to, mark, markCls, name, sub, right, rightCls }: {
   to: string; mark: ReactNode; markCls: string; name: string; sub: string; right: ReactNode; rightCls: string;
 }) {
   return (
@@ -159,66 +164,66 @@ function Row({ to, mark, markCls, name, sub, right, rightCls }: {
 
 function BestFitJobs() {
   const q = useQuery({
-    queryKey: ["jobs", "dash-bestfit"],
-    queryFn: () => fetchJobs({ eligibility: "Eligible,Likely", postedDays: 2, unique: true, page: 1, pageSize: 6 }),
+    queryKey: ["jobs", "dash-bestfit-20"],
+    queryFn: () => fetchJobs({ eligibility: "Eligible,Likely", postedDays: 2, unique: true, page: 1, pageSize: 20 }),
   });
   const items = q.data?.items ?? [];
   return (
     <ListCard title="Best-fit jobs, last 2 days" link="/jobs?elig=Eligible%2CLikely&posted=2&unique=1"
       linkText={q.data ? `See all ${fmt(q.data.total)}` : "See all"}
       loading={q.isLoading} error={q.isError ? q.error : null}
-      empty={q.data && !items.length ? "No Eligible or Likely jobs in the last 2 days." : null}>
-      {items.slice(0, 5).map((j) => (
+      empty={q.data && !items.length ? "No Eligible or Likely jobs in the last 2 days." : null}
+      items={items}
+      row={(j) => (
         <Row key={j.id} to={`/jobs/${j.id}`}
           mark={(j.company ?? "?").trim().charAt(0).toUpperCase() || "?"} markCls="bg-forest text-white"
           name={j.title ?? "(no title)"}
           sub={`${j.company ?? "Company not given"}${DOT}${locationText(j.location_raw, j.countries_allowed)}${DOT}${timeAgo(j.posted_at)}`}
           right={j.eligibility ?? DASH}
           rightCls={j.eligibility === "Eligible" ? "bg-success-soft text-success" : "bg-teal-soft text-teal"} />
-      ))}
-    </ListCard>
+      )} />
   );
 }
 
 function TopOpportunities() {
-  const q = useQuery({ queryKey: ["opportunities", "dash-top"], queryFn: () => fetchOpportunities({ page: 1, pageSize: 5 }) });
+  const q = useQuery({ queryKey: ["opportunities", "dash-top-20"], queryFn: () => fetchOpportunities({ page: 1, pageSize: 20 }) });
   const items = q.data?.items ?? [];
   return (
-    <ListCard title="Top opportunities" link="/opportunities" linkText="Pipeline"
+    <ListCard title="Top opportunities" link="/opportunities" linkText={q.data ? `Pipeline ${fmt(q.data.total)}` : "Pipeline"}
       loading={q.isLoading} error={q.isError ? q.error : null}
-      empty={q.data && !items.length ? "No open opportunities yet." : null}>
-      {items.map((o) => (
+      empty={q.data && !items.length ? "No open opportunities yet." : null}
+      items={items}
+      row={(o) => (
         <Row key={o.id} to={`/opportunities?open=${o.id}`}
           mark={o.score != null ? o.score.toFixed(1) : DASH} markCls="bg-forest text-white text-xs"
           name={o.company ?? o.company_key}
           sub={`${labelOf(ROLE_FAMILY_LABELS, o.role_family)}${o.recent_openings != null ? `${DOT}${o.recent_openings} new in 14 days` : ""}`}
           right={OPP_STATUS[o.status]?.label ?? o.status} rightCls="bg-brand-soft text-brand-dark" />
-      ))}
-    </ListCard>
+      )} />
   );
 }
 
 function HiringCompanies() {
   const q = useQuery({ queryKey: ["targets", { hiring: true }], queryFn: () => fetchTargets({ hiring: true }) });
-  const top = [...(q.data ?? [])].sort((a, b) => b.jobs_7d - a.jobs_7d).slice(0, 5);
+  const top = [...(q.data ?? [])].sort((a, b) => b.jobs_7d - a.jobs_7d).slice(0, 20);
   return (
     <ListCard title="Hiring most this week" link="/targets?hiring=1" linkText="All companies"
       loading={q.isLoading} error={q.isError ? q.error : null}
-      empty={q.data && !top.length ? "No target company posted this week." : null}>
-      {top.map((t) => (
+      empty={q.data && !top.length ? "No target company posted this week." : null}
+      items={top}
+      row={(t) => (
         <Row key={t.id} to={`/companies/${t.id}`}
           mark={(t.name ?? "?").trim().charAt(0).toUpperCase() || "?"} markCls="bg-brand-soft text-brand-dark"
           name={t.name} sub={t.top_titles?.split(";")[0] ?? DASH}
           right={fmt(t.jobs_7d)} rightCls="text-ink !text-sm !px-0" />
-      ))}
-    </ListCard>
+      )} />
   );
 }
 
 /* ---------- page ---------- */
 
 function Greeting({ user }: { user: User }) {
-  const first = (user.name || user.email.split("@")[0]).split(/\s+/)[0];
+  const first = displayName(user).split(/\s+/)[0];
   const stats = useQuery({ queryKey: ["stats"], queryFn: fetchStats });
   const date = new Date().toLocaleDateString("en-IN", { weekday: "long", day: "numeric", month: "long", year: "numeric" });
   return (
@@ -229,10 +234,6 @@ function Greeting({ user }: { user: User }) {
         </span>
         <h1 className="m-0 text-[30px] sm:text-[34px] leading-[1.05] font-bold tracking-[-0.03em] text-ink">{greeting()}, {first}</h1>
       </div>
-      <div className="flex flex-wrap gap-2">
-        <ButtonLink to="/jobs?elig=Eligible%2CLikely" variant="dark" icon="search">Find deliverable jobs</ButtonLink>
-        <ButtonLink to="/opportunities" variant="secondary" icon="trend">Open pipeline</ButtonLink>
-      </div>
     </div>
   );
 }
@@ -240,11 +241,11 @@ function Greeting({ user }: { user: User }) {
 /** Member dashboard (also the admin "Market & pipeline" tab when embedded). Fits one screen on desktop. */
 export default function UserDashboard({ user, embedded = false }: { user: User; embedded?: boolean }) {
   return (
-    <div className={`flex flex-col gap-[18px] ${embedded ? "" : "xl:h-[calc(100vh-168px)] xl:min-h-[640px]"}`}>
+    <div className={`flex flex-col gap-[18px] ${embedded ? "xl:flex-1 xl:min-h-0" : "xl:h-[calc(100vh-168px)] xl:min-h-[640px]"}`}>
       {embedded ? null : <Greeting user={user} />}
       <KpiGrid />
       <VerdictStrip />
-      <div className="grid grid-cols-1 lg:grid-cols-2 xl:grid-cols-3 gap-3.5 xl:flex-1 xl:min-h-0">
+      <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-3.5 xl:flex-1 xl:min-h-0 md:[&>section:last-child]:col-span-2 xl:[&>section:last-child]:col-span-1">
         <BestFitJobs />
         <TopOpportunities />
         <HiringCompanies />

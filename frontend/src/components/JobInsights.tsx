@@ -88,7 +88,7 @@ export default function JobInsights({ insights: i, hasSalary }: { insights: Insi
 
       {skills.length || i.certifications.length ? (
         <div className="flex flex-col gap-1.5">
-          <h4 className="m-0 text-xs font-bold uppercase tracking-wide text-muted">Skills · dark = required</h4>
+          <h4 className="m-0 text-xs font-bold uppercase tracking-wide text-muted flex flex-wrap items-center gap-x-3 gap-y-1">Skills<span className="inline-flex items-center gap-1.5 normal-case tracking-normal font-semibold text-body"><span aria-hidden="true" className="w-3 h-3 rounded-[4px] bg-forest" />Required</span><span className="inline-flex items-center gap-1.5 normal-case tracking-normal font-semibold text-body"><span aria-hidden="true" className="w-3 h-3 rounded-[4px] bg-line-soft border border-line-strong" />Nice to have</span></h4>
           <div className="flex flex-wrap gap-1.5">
             {skills.map(({ s, must }) => (
               <span
