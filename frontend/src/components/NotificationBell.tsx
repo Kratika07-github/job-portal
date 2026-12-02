@@ -17,7 +17,7 @@ import {
 const LEVEL_DOT: Record<NotificationLevel, string> = {
   info: "bg-brand",
   warning: "bg-[#F79009]",
-  critical: "bg-[#F04438]",
+  critical: "bg-danger",
 };
 const LEVEL_TEXT: Record<NotificationLevel, string> = { info: "Info", warning: "Warning", critical: "Critical" };
 
@@ -108,7 +108,7 @@ export default function NotificationBell() {
           <path d="M13.73 21a2 2 0 0 1-3.46 0" />
         </svg>
         {unread > 0 ? (
-          <span aria-hidden="true" className="absolute top-1 right-1 min-w-[18px] h-[18px] px-1 rounded-full bg-[#F04438] text-white text-[11px] font-semibold leading-[18px] text-center">
+          <span aria-hidden="true" className="absolute top-1 right-1 min-w-[18px] h-[18px] px-1 rounded-full bg-danger text-white text-[11px] font-semibold leading-[18px] text-center">
             {unread > 99 ? "99+" : unread}
           </span>
         ) : null}
@@ -168,7 +168,7 @@ export default function NotificationBell() {
           ) : (
             <ul className="m-0 p-0 list-none overflow-y-auto">
               {list.isLoading ? <li className="px-4 py-6 text-sm text-muted">Loading…</li> : null}
-              {list.isError ? <li role="alert" className="px-4 py-6 text-sm text-[#B42318]">Could not load notifications.</li> : null}
+              {list.isError ? <li role="alert" className="px-4 py-6 text-sm text-danger">Could not load notifications.</li> : null}
               {data && !list.isError && data.items.length === 0 ? (
                 <li className="px-4 py-8 text-sm text-muted text-center">No notifications yet.</li>
               ) : null}

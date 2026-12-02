@@ -4,8 +4,8 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 
 import { ApiError, fetchMe, logout, SIGNED_OUT_EVENT, type User } from "./api";
 
-import NotificationBell from "./components/NotificationBell";
-import Sidebar from "./components/Sidebar";
+import AppShell, { RequireAdmin } from "./layout/AppShell";
+import { ErrorState } from "./components/kit";
 import Dashboard from "./pages/Dashboard";
 import JobDetailPage from "./pages/JobDetail";
 import Jobs from "./pages/Jobs";
@@ -15,13 +15,14 @@ import Outlook from "./pages/Outlook";
 import AdminUsers from "./pages/AdminUsers";
 import IntelReports from "./pages/IntelReports";
 import ResetPasswordPage from "./pages/ResetPassword";
+import SavedJobs from "./pages/SavedJobs";
 import Sources from "./pages/Sources";
 import Targets from "./pages/Targets";
 
 export default function App() {
   const { pathname } = useLocation();
   const navigate = useNavigate();
-  const wide = pathname === "/jobs"; // the jobs list + detail view needs the room
+  const wide = pathname === "/jobs" || pathname === "/opportunities"; // list + detail views need the room
   const queryClient = useQueryClient();
   const me = useQuery({
     queryKey: ["me"],
@@ -63,49 +64,48 @@ export default function App() {
   if (pathname === "/reset-password") return <ResetPasswordPage onDone={() => navigate("/", { replace: true })} />;
 
   if (me.isLoading) {
-    return <p className="m-0 p-10 text-sm text-muted">Loading…</p>;
+    return (
+      <div role="status" className="min-h-screen flex items-center justify-center gap-3 bg-canvas text-muted text-sm">
+        <span aria-hidden="true" className="w-3 h-3 rounded-[4px] bg-brand animate-pulse" />
+        Loading Ziventra…
+      </div>
+    );
   }
   if (me.isError) {
     return (
-      <p role="alert" className="m-10 p-4 rounded-lg bg-[#FEF3F2] border border-[#FECDCA] text-[#B42318] text-sm">
-        Could not reach the server: {me.error instanceof Error ? me.error.message : String(me.error)}. Is the backend running?
-      </p>
+      <div className="min-h-screen bg-canvas flex items-center justify-center p-6">
+        <div className="max-w-[560px] w-full"><ErrorState error={me.error} onRetry={() => me.refetch()} /></div>
+      </div>
     );
   }
   if (!me.data) return <LoginPage onSignedIn={signedIn} />;
 
+  const user = me.data;
   return (
-    <div className="min-h-screen bg-canvas text-ink flex flex-wrap items-stretch">
-      <Sidebar user={me.data} onSignOut={signOut} />
-      <main className="flex-[999_1_560px] min-w-0 box-border px-10 pt-8 pb-12">
-        <div className={`${wide ? "max-w-[1440px]" : "max-w-[1040px]"} mx-auto flex flex-col gap-6`}>
-          {me.data.is_admin ? (
-            // admins only: notification bell at the top right of every page
-            <div className="flex justify-end -mt-4 -mb-4">
-              <NotificationBell />
-            </div>
-          ) : null}
-          <Routes>
-            <Route path="/" element={<Dashboard user={me.data} />} />
-            <Route path="/jobs" element={<Jobs />} />
-            <Route path="/jobs/:id" element={<JobDetailPage />} />
-            <Route path="/targets" element={<Targets />} />
-            <Route path="/opportunities" element={<Opportunities user={me.data} />} />
-            <Route path="/outlook" element={<Outlook />} />
-            <Route path="/sources" element={me.data.is_admin ? <Sources /> : <AdminOnly />} />
-            <Route
-              path="/admin/users"
-              element={me.data.is_admin ? <AdminUsers me={me.data} /> : <AdminOnly />}
-            />
-            <Route path="/admin/intel-reports" element={me.data.is_admin ? <IntelReports /> : <AdminOnly />} />
-            <Route path="*" element={<p className="text-muted">Page not found.</p>} />
-          </Routes>
-        </div>
-      </main>
-    </div>
+    <AppShell user={user} onSignOut={signOut} wide={wide}>
+      <Routes>
+        <Route path="/" element={<Dashboard user={user} />} />
+        <Route path="/jobs" element={<Jobs />} />
+        <Route path="/jobs/:id" element={<JobDetailPage />} />
+        <Route path="/saved" element={<SavedJobs />} />
+        <Route path="/targets" element={<Targets />} />
+        <Route path="/opportunities" element={<Opportunities user={user} />} />
+        <Route path="/outlook" element={<Outlook />} />
+        <Route path="/sources" element={<RequireAdmin user={user}><Sources /></RequireAdmin>} />
+        <Route path="/admin/users" element={<RequireAdmin user={user}><AdminUsers me={user} /></RequireAdmin>} />
+        <Route path="/admin/intel-reports" element={<RequireAdmin user={user}><IntelReports /></RequireAdmin>} />
+        <Route path="*" element={<NotFound />} />
+      </Routes>
+    </AppShell>
   );
 }
 
-function AdminOnly() {
-  return <p className="m-0 p-4 rounded-lg bg-white border border-line text-sm text-muted">Only admins can open this page.</p>;
+function NotFound() {
+  return (
+    <div className="bg-white border border-line rounded-2xl p-8 flex flex-col items-start gap-2">
+      <h1 className="m-0 text-xl font-bold">Page not found</h1>
+      <p className="m-0 text-sm text-muted">The address may be wrong or the page has moved.</p>
+      <a href="/" className="text-sm font-semibold text-brand no-underline hover:underline">Back to dashboard</a>
+    </div>
+  );
 }
