@@ -223,7 +223,7 @@ R in the score now counts, from **our own records only**; the score's maximum is
 | a contact in the contact sheet (`vendor_contacts`) | 15 |
 | sales step contacted / reply / meeting | 20 / 40 / 55 |
 | sales step submitted / interview / placed | 70 / 85 / 100 |
-| a buyer-confirmed requirement | 75 |
+| a buyer-confirmed requirement (not once cancelled) | 75 |
 
 The strongest item counts: in full for 180 days, x0.75 up to a year, x0.5 after (a contact does not age). If the
 company said no to offshore (latest closed sales step lost for `no_offshore`, or the Agent 3 eligibility memory "no"),

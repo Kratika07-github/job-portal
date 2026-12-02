@@ -74,9 +74,9 @@ class Triggers(base.Triggers):
             "_id": oid, "id": oid, "company_key": key, "stage": stage, "role_family": family, "by_user": by_user,
             "happened_on": datetime(day.year, day.month, day.day, tzinfo=timezone.utc), "lost_reason": reason})
 
-    def requirement(self, key, day, family="salesforce"):
+    def requirement(self, key, day, family="salesforce", status="confirmed"):
         self.c1["requirements"].insert_one({"_id": 1, "company_key": key, "role_family": family, "created_by": 4,
-                                            "status": "confirmed",
+                                            "status": status,
                                             "confirmed_at": datetime(day.year, day.month, day.day, tzinfo=timezone.utc)})
 
     def one_opening(self, key="oldco", family="salesforce"):
@@ -130,6 +130,16 @@ class Triggers(base.Triggers):
         self.score()  # again: no second bell
         self.assertEqual(self.c1["notifications"].count_documents({"kind": "opportunity.recurrence"}), 1)
         self.assertEqual(self.c1["demand_signals"].count_documents({"signal_type": "demand_recurrence"}), 1)
+
+    def test_a_cancelled_requirement_counts_for_nothing(self):
+        self.one_opening()
+        self.requirement("oldco", base.T - timedelta(days=60), status="cancelled")  # confirmed, then cancelled
+        self.score()
+        self.assertEqual(self.triggers(), [])  # no Trigger E
+        self.design_example()
+        self.c1["requirements"].update_one({"_id": 1}, {"$set": {"company_key": "acme"}})
+        self.score()
+        self.assertEqual(self.triggers()[0]["r"], 0.0)  # no R either
 
     def test_trigger_e_needs_the_same_skill_area(self):
         self.one_opening(family="salesforce")

@@ -6,7 +6,7 @@ R (0-100) = what Ziventra already has with the company, from our own records onl
     contact in the contact sheet (vendor_contacts)          15
     sales step contacted / reply / meeting                  20 / 40 / 55
     sales step submitted / interview / placed               70 / 85 / 100
-    a buyer-confirmed requirement (app/demand/requirements)  75
+    a buyer-confirmed requirement (app/demand/requirements)  75   (not once it is cancelled)
 
 The strongest item counts, weighed by age: full for RECENT_DAYS, then AGED_FACTOR, after OLD_DAYS OLD_FACTOR (a contact
 in the sheet does not age). A "no" stops it: when the company's latest closed sales step is lost for no_offshore, or
@@ -34,6 +34,7 @@ LABELS = {"contact": "contact in our sheet", "contacted": "we contacted them", "
           "meeting": "meeting held", "submitted": "profiles submitted", "requirement": "buyer-confirmed requirement",
           "interview": "interview", "placed": "placement"}
 PAST_DEMAND = ("requirement", "submitted", "interview", "placed")  # what Trigger E rests on
+NOT_COUNTED = ("cancelled", "rejected")  # requirement statuses that never count (2 Dec: a cancelled test entry did)
 
 
 def _day(value) -> date | None:
@@ -138,8 +139,9 @@ def load(company_keys, today: date) -> dict[str, dict]:
         rec["items"].append({"kind": r["stage"], "on": on, "role_family": r.get("role_family"),
                              "by_user": r.get("by_user")})
 
-    # buyer-confirmed requirements (confirmed at some point; a rejected one never counted)
-    for q in mdb["requirements"].find({"company_key": {"$in": keys}, "confirmed_at": {"$ne": None}},
+    # buyer-confirmed requirements (confirmed at some point, not cancelled since: a wrong entry or work that stopped)
+    for q in mdb["requirements"].find({"company_key": {"$in": keys}, "confirmed_at": {"$ne": None},
+                                       "status": {"$nin": list(NOT_COUNTED)}},
                                       {"company_key": 1, "confirmed_at": 1, "role_family": 1, "created_by": 1}):
         out[q["company_key"]]["items"].append({"kind": "requirement", "on": _day(q["confirmed_at"]),
                                                "role_family": q.get("role_family"), "by_user": q.get("created_by")})
@@ -161,7 +163,8 @@ def past_demand_companies(today: date) -> set[str]:
     from app.mongo import router as storage
 
     since = datetime(today.year, today.month, today.day) - timedelta(days=settings.RECURRENCE_DAYS)
-    keys = {q["company_key"] for q in _mdb()["requirements"].find({"confirmed_at": {"$gte": since}}, {"company_key": 1})}
+    keys = {q["company_key"] for q in _mdb()["requirements"].find(
+        {"confirmed_at": {"$gte": since}, "status": {"$nin": list(NOT_COUNTED)}}, {"company_key": 1})}
     for col in storage.collections_for_read(outcomes.COLLECTION):
         keys |= {r["company_key"] for r in col.find({"stage": {"$in": ["submitted", "interview", "placed"]},
                                                      "happened_on": {"$gte": since}}, {"company_key": 1})}

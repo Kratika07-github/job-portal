@@ -501,7 +501,7 @@ def summary(today: date | None = None) -> dict:
         if s == "filled":
             filled["requirements"] += 1
             filled["positions"] += r.get("positions") or 0
-        if r.get("confirmed_at"):
+        if r.get("confirmed_at") and s != "cancelled":  # a cancelled one (wrong entry, work stopped) is not counted
             month = r["confirmed_at"].strftime("%Y-%m")
             by_month[month] = by_month.get(month, 0) + 1
     this_month = today.strftime("%Y-%m")

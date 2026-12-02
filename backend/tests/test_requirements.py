@@ -209,6 +209,14 @@ class StoreAndApi(MongoTestCase):
         self.assertTrue(d["counts_as_confirmed"])  # filled after a confirm still counts
         self.assertEqual(d["buyer_contact"]["name"], "QA Person")
 
+    def test_a_cancelled_requirement_leaves_the_counts(self):
+        rid = self.add(india_delivery="yes", vendor_accepted="yes", positions=2)["id"]
+        self.status(rid, "confirmed")
+        self.assertEqual(self.api.requirements_summary()["confirmed_this_month"], 1)
+        self.status(rid, "cancelled", note="test entry")
+        s = self.api.requirements_summary()
+        self.assertEqual((s["confirmed_this_month"], s["buyer_confirmed"]["requirements"]), (0, 0))
+
     def test_reject_needs_a_reason_and_is_final(self):
         rid = self.add(vendor_accepted="no")["id"]
         self.assertIn("reject it", self.http_error(self.status, rid, "confirmed").detail)
