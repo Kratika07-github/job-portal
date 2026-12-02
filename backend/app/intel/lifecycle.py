@@ -6,9 +6,10 @@ Job lifecycle as seen by Agent 2 (job_intel.lifecycle_state), with a short histo
                  and the object was rebuilt; any earlier classification no longer holds
     classified   Agent 03 (offshore eligibility) assessed it: Agent 03 calls mark_classified()
     active       classified, and Agent 1 has seen the job again since then (jobs.last_seen_at is newer)
-
-expired / archived are left out on purpose: jobs are deleted by the cleanup after a few days and the job_intel row
-goes with them (the cleanup deletes it with the job, app/mongo/radar.py). They can be added if Agent 1 starts writing job.expired or retention grows.
+    expired      the board no longer lists it (job index, app/ingest/job_index.py: job.expired; 2 Dec). That is NOT
+                 "filled": it may be filled, paused, removed or moved (plan 2.4). Seen again later -> active.
+    archived     the cleanup removed it from the live data (after the S3 archive when that is on); the job_intel
+                 row goes with the job, so this state is kept on the job index row (archived_at), not here.
 
 All pure transitions are in next_state(); the database helpers only apply them.
 """
@@ -17,7 +18,7 @@ from __future__ import annotations
 
 from datetime import datetime, timezone
 
-STATES = ("normalized", "updated", "classified", "active")
+STATES = ("normalized", "updated", "classified", "active", "expired")
 HISTORY_MAX = 20
 
 # event -> {from_state: to_state}; None = any state (also a new row)
@@ -25,7 +26,8 @@ TRANSITIONS: dict[str, dict] = {
     "extracted": {None: "normalized"},                      # first build
     "rebuilt": {s: "updated" for s in STATES},              # JD changed: back to "needs classification"
     "classified": {"normalized": "classified", "updated": "classified", "classified": "classified", "active": "classified"},
-    "seen_again": {"classified": "active", "active": "active"},
+    "seen_again": {"classified": "active", "active": "active", "expired": "active"},
+    "expired": {s: "expired" for s in ("normalized", "updated", "classified", "active")},
 }
 
 
@@ -90,14 +92,24 @@ def mark_classified(db, job_ids: list[int], reason: str = "agent03") -> int:
     return _apply(recs, "classified", reason, now)
 
 
+def mark_expired(job_ids: list[int], reason: str = "no longer listed by the board") -> int:
+    """For the job index: these jobs' boards stopped listing them (still stored until the cleanup)."""
+    from app.mongo import jobsread
+
+    now = datetime.now(timezone.utc)
+    recs = [r for r in jobsread.intel_by_ids(sorted(set(job_ids))).values()
+            if next_state(r.lifecycle_state, "expired") is not None]
+    return _apply(recs, "expired", reason, now)
+
+
 def refresh_active(db, job_ids: list[int] | None = None, log=print) -> int:
-    """classified -> active when Agent 1 has seen the job again after the classification (jobs.last_seen_at).
-    job_ids: only these jobs (process_ids); None = every classified job."""
+    """classified / expired -> active when Agent 1 has seen the job again after it was classified or expired
+    (jobs.last_seen_at). job_ids: only these jobs (process_ids); None = every classified or expired job."""
     from app.mongo.client import main_db
     from app.mongo.web import intel_doc
 
     mdb = main_db()
-    flt: dict = {"lifecycle_state": "classified"}
+    flt: dict = {"lifecycle_state": {"$in": ["classified", "expired"]}}
     if job_ids is not None:
         flt["_id"] = {"$in": list(job_ids)}
     recs = [intel_doc(d) for d in mdb["job_intel"].find(flt)]
@@ -111,10 +123,10 @@ def refresh_active(db, job_ids: list[int] | None = None, log=print) -> int:
     now = datetime.now(timezone.utc)
     move = []
     for rec in recs:
-        since, last_seen = last_time(rec.data, "classified"), _aware(seen.get(rec.job_id))
+        since, last_seen = last_time(rec.data, rec.lifecycle_state), _aware(seen.get(rec.job_id))
         if since is not None and last_seen is not None and last_seen > since:
             move.append(rec)
     n = _apply(move, "active", "seen again by Agent 1", now)
     if n:
-        log(f"[intel] lifecycle: {n} classified -> active")
+        log(f"[intel] lifecycle: {n} classified / expired -> active")
     return n

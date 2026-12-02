@@ -321,10 +321,11 @@ class Triggers(DemandStoreBase):
             rows.append(d)
         return rows
 
-    def events(self):
+    def events(self, kind="opportunity.prioritized"):
+        """job_events of one kind (since 2 Dec Agent 4 also writes opportunity.hypothesized and signal.detected)."""
         from app.mongo.docs import Doc
 
-        return [Doc(e) for e in self.c1["job_events"].find().sort("_id", 1)]
+        return [Doc(e) for e in self.c1["job_events"].find({"event_type": kind}).sort("_id", 1)]
 
     def history(self):
         return [(h["from_status"], h["to_status"]) for h in self.store.trigger_history(self.triggers()[0].id)]

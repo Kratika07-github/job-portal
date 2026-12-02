@@ -95,10 +95,12 @@ right), with examples in the CSV and the extraction speed on real JDs. The telli
 | `normalized` | first build by Agent 2 |
 | `updated` | rebuilt because the JD changed (hash or job.changed event) or the rules version changed; a classification no longer holds |
 | `classified` | Agent 03 assessed it: `from app.intel.lifecycle import mark_classified; mark_classified(db, job_ids)` |
-| `active` | classified, and `jobs.last_seen_at` is newer than the classification (Agent 1 still sees it) |
+| `active` | classified (or expired), and `jobs.last_seen_at` is newer than that (Agent 1 still sees it) |
+| `expired` | (2 Dec) the board no longer lists it: the job index closed it and wrote `job.expired`. Not "filled": it may be filled, paused, removed or moved (plan 2.4) |
+| archived | (2 Dec) the cleanup removed the job (after the S3 archive when on); the `job_intel` row goes with it, so the job index row keeps `archived_at` |
 
-`expired` / `archived` are not used: the jobs cleanup deletes old jobs and the `job_intel` row goes with them
-(ON DELETE CASCADE). They can be added if Agent 1 writes `job.expired` or retention grows.
+Only the full-list sources (Greenhouse, Lever, Ashby, Personio, ...) are in the job index, so only their jobs can
+become `expired`; jobs of the other sources go from active straight to the cleanup.
 
 ## What is extracted
 

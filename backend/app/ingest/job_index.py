@@ -78,7 +78,8 @@ def _doc(source: str, j: dict, now: datetime) -> dict:
     return {"_id": key(source, sid), "source": source, "board": board_of(sid), "sid": sid, "job_id": j.get("_id"),
             "company": (j.get("company") or "")[:120] or None, "is_tech": None, "role_family": None,
             "posted_at": j.get("posted_at"), "first_seen_at": j.get("first_seen_at") or now,
-            "last_listed_at": now, "status": "open", "closed_at": None, "open_days": None}
+            "last_listed_at": now, "status": "open", "closed_at": None, "open_days": None,
+            "archived_at": None}
 
 
 def add_jobs(source: str, sids: list[str], now: datetime) -> int:
@@ -161,6 +162,14 @@ def update_listings(source: str, listings: dict[str, set[str]], unchanged: list[
         from app.mongo import radar
 
         out["events"] = radar.write_events(events, log=log)
+    ids = [r["job_id"] for r in closing if r.get("job_id") is not None]
+    if ids:  # Agent 2 lifecycle: expired (never "filled": the board just stopped listing it)
+        try:
+            from app.intel.lifecycle import mark_expired
+
+            out["expired_state"] = mark_expired(ids)
+        except Exception as exc:
+            log(f"[job-index] lifecycle not updated: {exc}")
     return out
 
 

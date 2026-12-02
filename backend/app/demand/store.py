@@ -416,6 +416,7 @@ def update_triggers(db, today: date, signals: list[dict], now: datetime) -> dict
     companies = {c["_id"]: c for c in mdb["demand_companies"].find({"_id": {"$in": keys}})}
     existing = {(t["company_key"], t["role_family"]): t for t in col.find({"company_key": {"$in": keys}})}
     counts = {"triggers_new": 0, "triggers_updated": 0, "prioritized": 0, "excluded": 0}
+    events: list[dict] = []  # opportunity.hypothesized / signal.detected (plan 7), written once at the end
     for s in signals:
         key, family = s["company_key"], s["role_family"]
         values = _scored(s, companies.get(key))
@@ -429,11 +430,15 @@ def update_triggers(db, today: date, signals: list[dict], now: datetime) -> dict
                      "auto: hiring velocity signal" if "hiring_velocity" in values["signal_types"]
                      else "auto: past client hiring again (Trigger E)")
             counts["triggers_new"] += 1
+            events.append(_trigger_event("opportunity.hypothesized", trig, values, today))
         else:
             counts["triggers_updated"] += 1
         change = {**values, "last_scored_at": now}
         if values["excluded_reason"]:
             counts["excluded"] += 1
+        for t in values["signal_types"]:  # a signal kind this trigger did not have yet
+            if t not in (trig.get("signal_types") or []):
+                events.append(_trigger_event("signal.detected", trig, values, today, signal_type=t))
         recurring = "demand_recurrence" in values["signal_types"]
         if recurring and "demand_recurrence" not in (trig.get("signal_types") or []):
             _recurrence_bell(trig, values)  # new for this trigger: past client hiring again
@@ -460,7 +465,26 @@ def update_triggers(db, today: date, signals: list[dict], now: datetime) -> dict
     if stale:
         col.update_many({"_id": {"$in": stale}}, {"$set": {"signal_active": False}})
     counts["signal_inactive"] = len(stale)
+    if events:
+        from app.mongo import radar
+
+        counts["events"] = radar.write_events(events)
     return counts
+
+
+def _trigger_event(kind: str, trig: dict, values: dict, today: date, signal_type: str | None = None) -> dict:
+    """opportunity.hypothesized (a new trigger) / signal.detected (a signal kind new on a trigger): plan section 7."""
+    m = values["metrics"]
+    key = f"agent4:{kind}:{trig['_id']}" + (f":{signal_type}" if signal_type else "")
+    return {"event_type": kind, "source": settings.EVENT_SOURCE, "source_job_id": None, "job_id": None,
+            "company": values["company"],
+            "payload": {"trigger_id": trig["_id"], "company_key": trig["company_key"], "role_family": trig["role_family"],
+                        "signal_type": signal_type, "signal_types": values["signal_types"], "score": values["score"],
+                        "h": values["h"], "f": values["f"], "c": values["c"], "r": values["r"],
+                        "recent_openings": m.get("recent"), "velocity": m.get("velocity"), "observed_on": today.isoformat(),
+                        "next_workflow": "offshore_eligibility" if kind == "signal.detected" else "buyer_qualification"},
+            "run_id": None, "correlation_id": f"trigger:{trig['_id']}", "idempotency_key": key,
+            "producer_version": settings.VERSION}
 
 
 def _recurrence_bell(trig: dict, values: dict) -> None:
@@ -485,7 +509,8 @@ def _prioritized_event(db, trig: dict, today: date) -> None:
                     "score": trig["score"], "h": trig["h"], "f": trig["f"], "c": trig["c"],
                     "demand_kind": trig["demand_kind"], "target_id": trig["target_id"], "why": trig["why"],
                     "r": trig.get("r"), "signal_types": trig.get("signal_types"), "f_provisional": True},
-        "run_id": None, "idempotency_key": f"agent4:opportunity.prioritized:{trig['_id']}:{today.isoformat()}",
+        "run_id": None, "correlation_id": f"trigger:{trig['_id']}",
+        "idempotency_key": f"agent4:opportunity.prioritized:{trig['_id']}:{today.isoformat()}",
         "producer_version": settings.VERSION}])
 
 

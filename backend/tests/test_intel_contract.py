@@ -197,9 +197,15 @@ class Lifecycle(unittest.TestCase):
         self.assertEqual(lifecycle.next_state(None, "extracted"), "normalized")
         for s in lifecycle.STATES:
             self.assertEqual(lifecycle.next_state(s, "rebuilt"), "updated")
-            self.assertEqual(lifecycle.next_state(s, "classified"), "classified")
+            if s != "expired":  # a job no longer listed is not re-classified (2 Dec)
+                self.assertEqual(lifecycle.next_state(s, "classified"), "classified")
         self.assertEqual(lifecycle.next_state("classified", "seen_again"), "active")
         self.assertIsNone(lifecycle.next_state("normalized", "seen_again"))  # never active before classified
+        # expired (2 Dec): the board stopped listing it; seen again -> active
+        for s in ("normalized", "updated", "classified", "active"):
+            self.assertEqual(lifecycle.next_state(s, "expired"), "expired")
+        self.assertIsNone(lifecycle.next_state("expired", "classified"))
+        self.assertEqual(lifecycle.next_state("expired", "seen_again"), "active")
 
     def test_history_is_kept_short(self):
         data = {}

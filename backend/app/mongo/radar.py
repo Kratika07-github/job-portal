@@ -313,6 +313,9 @@ def delete_old_skipped(keep_days: int, now: datetime) -> int:
 
 # ---------------------------------------------------------------- events
 
+SCHEMA_VERSION = "1.0"  # job_events schema (bump when a payload changes shape)
+
+
 def write_events(evts: list[dict], job_ids: dict[str, int] | None = None, log=print) -> int:
     """Insert events; one already written (same idempotency key) is skipped. Never raises."""
     from app.ingest.events import PRODUCER
@@ -324,6 +327,9 @@ def write_events(evts: list[dict], job_ids: dict[str, int] | None = None, log=pr
         now = datetime.now(timezone.utc)
         first = ids.next_id(_main(), "job_events", len(evts))
         docs = [{**e, "_id": first + i, "id": first + i,
+                 # plan 7: every event carries a schema version and a correlation id (the fetch run when there is one)
+                 "schema_version": e.get("schema_version") or SCHEMA_VERSION,
+                 "correlation_id": e.get("correlation_id") or (f"run:{e['run_id']}" if e.get("run_id") else None),
                  "job_id": e["job_id"] if e.get("job_id") is not None else (job_ids or {}).get(e.get("source_job_id") or ""),
                  "producer_version": e.get("producer_version") or PRODUCER, "created_at": now}
                 for i, e in enumerate(evts)]
@@ -366,7 +372,14 @@ def delete_jobs(ids: list[int]) -> int:
     """Delete these jobs with their description, Agent 2 intel and Agent 3 assessment."""
     main = _main()
     deleted = 0
+    now = datetime.now(timezone.utc)
     for chunk in _chunks(list(ids)):
+        try:  # lifecycle "archived": the job index row outlives the job (plan 2.4)
+            from app.ingest import job_index
+
+            job_index._col().update_many({"job_id": {"$in": chunk}, "archived_at": None}, {"$set": {"archived_at": now}})
+        except Exception:
+            pass
         deleted += main["jobs"].delete_many({"_id": {"$in": chunk}}).deleted_count
         for col in router.collections_for_read("job_texts"):
             col.delete_many({"_id": {"$in": chunk}})

@@ -179,6 +179,19 @@ def run_weekly(today: date | None = None, log=print) -> dict:
         return _find_week(week) or doc
     log(f"[forecast] week {week}: {doc['status']} ({doc['ready_weeks']} complete weeks, "
         f"backtest {doc['backtest']['points']} points)")
+    try:  # plan section 7: forecast.updated (one per week)
+        from app.mongo import radar
+
+        radar.write_events([{
+            "event_type": "forecast.updated", "source": "agent5", "source_job_id": None, "job_id": None, "company": None,
+            "payload": {"week": week, "status": doc["status"], "ready_weeks": doc["ready_weeks"],
+                        "families": len(doc.get("families") or []),
+                        "next_4_weeks": round(sum((f.get("total") or 0) for f in (doc.get("families") or [])), 1)
+                                        if doc["status"] == "live" else None},
+            "run_id": None, "correlation_id": f"forecast:{week}", "idempotency_key": f"forecast.updated:{week}",
+            "producer_version": "agent5/forecast-v1"}], log=log)
+    except Exception as exc:
+        log(f"[forecast] event not written: {exc}")
     _bell(before, doc, log)
     return doc
 

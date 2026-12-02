@@ -11,8 +11,18 @@ page read without it, not a real edit. Only jobs the source sends again can chan
 the feeds and the job boards resend every job; Workday, SmartRecruiters and the careers sites read only new
 jobs, so changes to their stored jobs are not seen.
 
-Every event has an idempotency key (writing it twice is a no-op), the fetch run as correlation ID,
-the producer version and a timestamp. Events are kept EVENTS_KEEP_DAYS days (default 14).
+Every event has an idempotency key (writing it twice is a no-op), a correlation ID (the fetch run, or the
+trigger / requirement / forecast week it is about), the producer version, schema_version ("1.0") and a timestamp.
+
+Other producers (plan section 7), same collection:
+  job.expired               job index: a full-list board stopped listing the job (app/ingest/job_index.py)
+  offshore.assessed         Agent 3: first label or a changed label (app/eligibility/record.py)
+  opportunity.hypothesized  Agent 4: a new trigger (company x skill area) (app/demand/store.py)
+  signal.detected           Agent 4: a signal kind new on a trigger: hiring_velocity, demand_recurrence (store.py)
+  opportunity.prioritized   Agent 4: a trigger prioritized, once a day at most
+  requirement.confirmed     an admin confirmed a buyer requirement (app/demand/requirements.py)
+  forecast.updated          Agent 5: the weekly forecast saved (app/forecast/forecast.py)
+signal.correlated is not written yet (no multi-signal correlation until news signals are approved). Events are kept EVENTS_KEEP_DAYS days (default 14).
 Stored in MongoDB (collection job_events, history: may spread over both clusters, app/mongo/router.py).
 
   python -m app.ingest.events                     # counts per type and source, last 24 hours
