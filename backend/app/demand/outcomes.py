@@ -5,11 +5,13 @@ the record until a CRM exists, and Agent 5's training data.
 
     validate(values, today) -> clean values or raises OutcomeError        pure, no database
     add(values, user_id) -> the stored record (+ suggest_status)          writes one record (+ the trigger's summary)
-    for_trigger(trigger_id) / for_company(company_key) -> records, oldest first
+    for_trigger(trigger_id) / for_requirement(id) / for_company(company_key) -> records, oldest first
     summary() -> counts per stage, per skill area, per month
     export_rows() -> every record as flat rows (CSV export, admin only)
 
 Rules:
+  - requirement_id (optional, 2 Dec) ties a step to a buyer-confirmed requirement (app/demand/requirements.py);
+    it must be the same company as the trigger.
   - company_key is required; trigger_id and job_ids are optional (Kratika a: outreach from the Jobs page's contact
     buttons may have no Agent 4 trigger). Given only job_ids or a trigger, the company comes from them.
   - Stages can be skipped; placed / lost close the track and a new "contacted" reopens it.
@@ -53,6 +55,20 @@ def _day(value) -> date:
         raise OutcomeError(f"happened_on must be a date (YYYY-MM-DD), got {value!r}") from exc
 
 
+def clean_rate(rate, error=None) -> dict:
+    """{amount, currency, unit} checked and normalised (also used by app/demand/requirements.py)."""
+    error = error or OutcomeError
+    try:
+        amount = float(rate.get("amount"))
+    except (TypeError, ValueError, AttributeError) as exc:
+        raise error("rate needs amount, currency and unit") from exc
+    currency = str(rate.get("currency") or "").upper()
+    unit = rate.get("unit")
+    if amount <= 0 or not re.fullmatch(r"[A-Z]{3}", currency) or unit not in RATE_UNITS:
+        raise error(f"rate: amount > 0, a 3-letter currency, unit one of {', '.join(RATE_UNITS)}")
+    return {"amount": amount, "currency": currency, "unit": unit}
+
+
 def validate(values: dict, today: date) -> dict:
     """Check one step and return its clean fields (without ids, company or signal). Pure: no database."""
     stage = values.get("stage")
@@ -85,15 +101,7 @@ def validate(values: dict, today: date) -> dict:
 
     rate = values.get("rate")
     if rate is not None:
-        try:
-            amount = float(rate.get("amount"))
-        except (TypeError, ValueError, AttributeError) as exc:
-            raise OutcomeError("rate needs amount, currency and unit") from exc
-        currency = str(rate.get("currency") or "").upper()
-        unit = rate.get("unit")
-        if amount <= 0 or not re.fullmatch(r"[A-Z]{3}", currency) or unit not in RATE_UNITS:
-            raise OutcomeError(f"rate: amount > 0, a 3-letter currency, unit one of {', '.join(RATE_UNITS)}")
-        out["rate"] = {"amount": amount, "currency": currency, "unit": unit}
+        out["rate"] = clean_rate(rate)
 
     job_ids = values.get("job_ids")
     if job_ids:
@@ -107,7 +115,13 @@ def validate(values: dict, today: date) -> dict:
             raise OutcomeError("contact_id must be a vendor contact id")
         out["contact_id"] = contact_id
 
-    note = (values.get("note") or "").strip()
+    requirement_id = values.get("requirement_id")
+    if requirement_id is not None:
+        if isinstance(requirement_id, bool) or not isinstance(requirement_id, int) or requirement_id <= 0:
+            raise OutcomeError("requirement_id must be a requirement id")
+        out["requirement_id"] = requirement_id
+
+    note =(values.get("note") or "").strip()
     if len(note) > NOTE_MAX:
         raise OutcomeError(f"note is at most {NOTE_MAX} characters")
     if note:
@@ -177,6 +191,14 @@ def add(values: dict, user_id: int | None, today: date | None = None) -> dict:
         if company_key and company_key != trigger["company_key"]:
             raise OutcomeError("company_key does not match the opportunity's company")
         company_key, company = trigger["company_key"], trigger.get("company")
+    requirement = None
+    if "requirement_id" in clean:  # a step on a buyer-confirmed requirement (app/demand/requirements.py)
+        requirement = mdb["requirements"].find_one({"_id": clean["requirement_id"]})
+        if requirement is None:
+            raise OutcomeError("requirement_id: no such requirement")
+        if company_key and company_key != requirement["company_key"]:
+            raise OutcomeError("requirement_id: the requirement is for another company")
+        company_key, company = requirement["company_key"], company or requirement.get("company")
     if not company_key and clean.get("job_ids"):
         company_key, company = _company_from_jobs(clean["job_ids"])
     if not company_key:
@@ -187,7 +209,9 @@ def add(values: dict, user_id: int | None, today: date | None = None) -> dict:
     now = datetime.now(timezone.utc)
     oid = ids.next_id(mdb, COLLECTION)
     record = {"_id": oid, "id": oid, "trigger_id": trigger["_id"] if trigger else None, "company_key": company_key,
-              "company": company or company_key, "role_family": trigger.get("role_family") if trigger else None,
+              "company": company or company_key,
+              "role_family": (trigger.get("role_family") if trigger
+                              else requirement.get("role_family") if requirement else None),
               **clean, "happened_on": _D(clean["happened_on"]),
               # the signal as it was when the step happened (Kratika d): Agent 5 learns from this, not today's score
               "signal": ({k: trigger.get(k) for k in SIGNAL_FIELDS}
@@ -229,6 +253,10 @@ def for_trigger(trigger_id: int) -> list[dict]:
     return [_out(r) for r in _find({"trigger_id": trigger_id})]
 
 
+def for_requirement(requirement_id: int) -> list[dict]:
+    return [_out(r) for r in _find({"requirement_id": requirement_id})]
+
+
 def for_company(company_key: str) -> list[dict]:
     return [_out(r) for r in _find({"company_key": normalize_company(company_key)})]
 
@@ -254,7 +282,7 @@ def summary() -> dict:
             "lost_reasons": lost}
 
 
-EXPORT_COLUMNS = ("id", "happened_on", "stage", "company_key", "company", "trigger_id", "role_family", "channel",
+EXPORT_COLUMNS = ("id", "happened_on", "stage", "company_key", "company", "trigger_id", "requirement_id", "role_family", "channel",
                   "contact_id", "job_ids", "candidates", "rate_amount", "rate_currency", "rate_unit", "lost_reason",
                   "note", "signal_score", "signal_status", "by_user", "at", "external_id")
 
@@ -272,7 +300,7 @@ def export_rows() -> list[dict]:
         rate, sig = r.get("rate") or {}, r.get("signal") or {}
         rows.append({"id": r["id"], "happened_on": r["happened_on"], "stage": r["stage"],
                      "company_key": r["company_key"], "company": r.get("company"), "trigger_id": r.get("trigger_id"),
-                     "role_family": r.get("role_family"), "channel": r.get("channel"),
+                     "requirement_id": r.get("requirement_id"), "role_family": r.get("role_family"), "channel": r.get("channel"),
                      "contact_id": r.get("contact_id"), "job_ids": " ".join(str(j) for j in r.get("job_ids") or []),
                      "candidates": r.get("candidates"), "rate_amount": rate.get("amount"),
                      "rate_currency": rate.get("currency"), "rate_unit": rate.get("unit"),

@@ -178,3 +178,38 @@ With 20+ judged opportunities (good = buyer_qualification / confirmed or a reply
 or lost for no_offshore / not_a_fit) it suggests thresholds. Nothing is applied by itself: a person changes
 `settings.py`. Bell (`agent4.tuning`) when it is first ready and when a suggestion appears.
 `GET /v1/demand/tuning` (admins), `python -m app.demand.cli tuning [--save]`, `DEMAND_TUNING_ENABLED=false` turns it off.
+
+## Confirmed Requirements (`app/demand/requirements.py`, 2 Dec)
+
+The plan's third object (after Hiring Signal and Opportunity Hypothesis): what an **authorized buyer told us** they
+need and accepted. Only a person enters one; no agent ever makes one.
+
+| Who | Can |
+| --- | --- |
+| any signed-in user (sales) | add a requirement (status `pending_review`), correct it while pending, move a confirmed one to sourcing / submitted / on hold / filled |
+| admin | confirm, reject (with a reason), cancel (with a reason), correct a confirmed one |
+
+- Facts: role title, skill area, must-have / nice-to-have skills (ontology ids; others in `other_skills`), positions
+  (`null` = the buyer gave no number, never counted as 1), engagement model, rate, start date, duration, delivery
+  conditions, who confirmed it (contact from the contact sheet or a name), how and when, linked jobs, note.
+- India delivery and vendor acceptance are two separate answers (yes / no / unknown). **Confirm needs both "yes"**;
+  a "no" is a rejection.
+- Confirming writes one `requirement.confirmed` event to `job_events` (idempotency key per requirement,
+  `schema_version` 1.0, producer `requirements/1.0`). Adding one rings the admins' bell (kind `requirement`).
+- Agent 4's trigger status is never changed: after a confirm the page offers "Confirm opportunity too?".
+- Sales steps (`opportunity_outcomes`) take an optional `requirement_id`, so submissions, interviews and placements
+  are counted per requirement.
+- Collection `requirements` (live, cluster 1); each document keeps its own `history`. No delete.
+
+| Method and path | Returns |
+| --- | --- |
+| `POST /v1/requirements` | new requirement (company from `trigger_id`, else `company`, else `job_ids`) |
+| `GET /v1/requirements` | list; `status` = one status, `open`, `active` or empty (all); `role_family`, `company`, `trigger_id`, paged |
+| `GET /v1/requirements/summary` | buyer-confirmed requirements and positions (known / not given), pending, filled, per skill area, per month |
+| `GET /v1/requirements/skill-options` | ontology skills for the form |
+| `GET /v1/requirements/{id}` | facts, buyer contact, history, its sales steps, `allowed_steps` for this user |
+| `PATCH /v1/requirements/{id}` | correct facts (422 rule, 403 not admin after confirm, 409 final) |
+| `POST /v1/requirements/{id}/status` | `{status, note}` (403 admin-only step, 409 not allowed now, 422 reason missing) |
+
+Page: **Requirements** (sidebar, `frontend/src/pages/Requirements.tsx`), plus "Buyer requirements" on each opportunity
+and "Buyer-confirmed openings" on the admin dashboard. Tests: `tests/test_requirements.py`.

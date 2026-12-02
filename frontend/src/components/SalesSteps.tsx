@@ -6,6 +6,7 @@ import {
   changeOpportunityStatus,
   fetchOpportunityContacts,
   fetchOpportunityOutcomes,
+  fetchRequirements,
   type LostReason,
   type OpportunityStatus,
   type OutcomeIn,
@@ -65,6 +66,11 @@ export default function SalesSteps({ id, jobs }: { id: number; jobs: StepJob[] }
     queryFn: () => fetchOpportunityContacts(id),
     staleTime: 5 * 60_000,
   });
+  const reqs = useQuery({
+    queryKey: ["requirements", { triggerId: id }],
+    queryFn: () => fetchRequirements({ triggerId: id, page: 1, pageSize: 50 }),
+  });
+  const [requirementId, setRequirementId] = useState("");
   const [stage, setStage] = useState<SalesStage>("contacted");
   const [day, setDay] = useState(today());
   const [channel, setChannel] = useState<SalesChannel | "">("email");
@@ -84,6 +90,7 @@ export default function SalesSteps({ id, jobs }: { id: number; jobs: StepJob[] }
     qc.invalidateQueries({ queryKey: ["opportunities"] });
     qc.invalidateQueries({ queryKey: ["demand-stats"] });
     qc.invalidateQueries({ queryKey: ["outcome-summary"] });
+    qc.invalidateQueries({ queryKey: ["requirement"] });
   };
 
   const add = useMutation({
@@ -94,6 +101,7 @@ export default function SalesSteps({ id, jobs }: { id: number; jobs: StepJob[] }
       setAmount("");
       setReason("");
       setJobIds([]);
+      setRequirementId("");
       setSuggest(out.suggest_status);
       refresh();
     },
@@ -110,12 +118,16 @@ export default function SalesSteps({ id, jobs }: { id: number; jobs: StepJob[] }
   const withChannel = stage === "contacted" || stage === "reply";
   const withContact = stage === "contacted" || stage === "reply" || stage === "meeting";
   const withJobs = stage === "submitted" || stage === "interview" || stage === "placed";
+  // a step on a buyer-confirmed requirement (only the ones still open)
+  const openReqs = (reqs.data?.items ?? []).filter((r) => r.counts_as_confirmed && r.status !== "filled");
+  const withRequirement = (withJobs || stage === "lost") && openReqs.length > 0;
 
   const submit = () => {
     const body: OutcomeIn = { stage, happened_on: day };
     if (withChannel && channel) body.channel = channel;
     if (withContact && contactId) body.contact_id = Number(contactId);
     if (withJobs && jobIds.length) body.job_ids = jobIds;
+    if (withRequirement && requirementId) body.requirement_id = Number(requirementId);
     if (stage === "submitted" && candidates) body.candidates = Number(candidates);
     if (stage === "placed" && amount) body.rate = { amount: Number(amount), currency: currency.trim().toUpperCase(), unit };
     if (stage === "lost" && reason) body.lost_reason = reason;
@@ -153,6 +165,7 @@ export default function SalesSteps({ id, jobs }: { id: number; jobs: StepJob[] }
               {s.rate ? ` · ${s.rate.currency} ${s.rate.amount}/${s.rate.unit}` : ""}
               {s.lost_reason ? ` · ${LOST_LABELS[s.lost_reason] ?? s.lost_reason}` : ""}
               {s.job_ids?.length ? ` · ${s.job_ids.length} opening${s.job_ids.length === 1 ? "" : "s"}` : ""}
+              {s.requirement_id ? ` · ${reqs.data?.items.find((r) => r.id === s.requirement_id)?.title ?? `requirement ${s.requirement_id}`}` : ""}
               {s.note ? <span className="text-muted"> · {s.note}</span> : null}
             </li>
           ))}
@@ -226,6 +239,21 @@ export default function SalesSteps({ id, jobs }: { id: number; jobs: StepJob[] }
               {(contacts.data ?? []).map((c) => (
                 <option key={c.id} value={c.id}>
                   {[c.name, c.title, c.role].filter(Boolean).join(" · ") || `Contact ${c.id}`}
+                </option>
+              ))}
+            </select>
+          </label>
+        ) : null}
+
+        {withRequirement ? (
+          <label className="flex flex-col gap-1 text-xs text-body">
+            For requirement (optional)
+            <select value={requirementId} onChange={(e) => setRequirementId(e.target.value)} className={field}>
+              <option value="">—</option>
+              {openReqs.map((r) => (
+                <option key={r.id} value={r.id}>
+                  {r.title}
+                  {r.positions != null ? ` (${r.positions})` : ""}
                 </option>
               ))}
             </select>

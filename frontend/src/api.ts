@@ -629,6 +629,7 @@ export type Outcome = {
   happened_on: string;
   channel?: SalesChannel;
   contact_id?: number;
+  requirement_id?: number; // a step on a buyer-confirmed requirement
   job_ids?: number[];
   candidates?: number; // profiles sent: a count, never names
   rate?: { amount: number; currency: string; unit: "hour" | "day" | "week" | "month" | "year" };
@@ -644,6 +645,7 @@ export type OutcomeIn = {
   happened_on?: string;
   channel?: SalesChannel;
   contact_id?: number;
+  requirement_id?: number;
   job_ids?: number[];
   candidates?: number;
   rate?: { amount: number; currency: string; unit: "hour" | "day" | "week" | "month" | "year" };
@@ -667,6 +669,126 @@ export type OutcomeSummary = {
 export const fetchOutcomeSummary = () => request<OutcomeSummary>("/v1/outcomes/summary");
 /** Admin only: every sales step as CSV (a link, so the browser downloads it with the sign-in cookie). */
 export const outcomesCsvUrl = () => `${API_BASE}/v1/outcomes/export.csv`;
+
+// ---------------------------------------------------------------- confirmed requirements (what a buyer told us)
+
+/** pending_review until an admin confirms; confirmed / sourcing / submitted / on_hold count as buyer-confirmed. */
+export type RequirementStatus =
+  | "pending_review"
+  | "confirmed"
+  | "sourcing"
+  | "submitted"
+  | "on_hold"
+  | "filled"
+  | "cancelled"
+  | "rejected";
+export type BuyerAnswer = "yes" | "no" | "unknown";
+export type EngagementModel =
+  | "offshore_subcontract"
+  | "staff_augmentation"
+  | "contract"
+  | "contract_to_hire"
+  | "fixed_scope_project"
+  | "permanent_placement"
+  | "other";
+export type RequirementChannel = "email" | "linkedin" | "phone" | "vendor_portal" | "meeting" | "referral" | "other";
+type Rate = { amount: number; currency: string; unit: "hour" | "day" | "week" | "month" | "year" };
+
+/** The buyer's facts: what was not said stays null / "unknown" (positions null = not given, never 1). */
+export type RequirementFacts = {
+  title?: string;
+  role_family?: string | null;
+  skills_mandatory?: string[];
+  skills_preferred?: string[];
+  other_skills?: string[];
+  positions?: number | null;
+  engagement_model?: EngagementModel | null;
+  india_delivery?: BuyerAnswer;
+  vendor_accepted?: BuyerAnswer;
+  rate?: Rate | null;
+  start_date?: string | null;
+  duration_months?: number | null;
+  delivery_note?: string | null;
+  buyer_contact_id?: number | null;
+  buyer_name?: string | null;
+  buyer_role?: string | null;
+  confirmed_via?: RequirementChannel | null;
+  buyer_said_on?: string | null;
+  job_ids?: number[];
+  note?: string | null;
+};
+export type RequirementIn = RequirementFacts & {
+  title: string;
+  trigger_id?: number;
+  company?: string;
+  company_key?: string;
+};
+
+export type Requirement = Required<Omit<RequirementFacts, "rate">> & {
+  id: number;
+  rate: Rate | null;
+  company_key: string;
+  company: string;
+  trigger_id: number | null;
+  status: RequirementStatus;
+  created_by: number | null;
+  created_at: string;
+  updated_at: string | null;
+  confirmed_by: number | null;
+  confirmed_at: string | null;
+  status_changed_at: string | null;
+  counts_as_confirmed: boolean;
+  confirm_blocker: string | null; // why an admin cannot confirm it yet (pending only)
+  signal: { score: number | null; status: string | null } | null;
+};
+export type RequirementDetail = Requirement & {
+  history: { action: string; by_user: number | null; at: string | null; from?: string; to?: string; note?: string; fields?: string[] }[];
+  buyer_contact: { id: number; name: string | null; title: string | null; role: string | null; vendor: string | null } | null;
+  outcomes: Outcome[];
+  allowed_steps: RequirementStatus[];
+};
+export type RequirementList = { items: Requirement[]; total: number; page: number; page_size: number; pages: number };
+export type RequirementSummary = {
+  by_status: Record<RequirementStatus, number>;
+  pending_review: number;
+  buyer_confirmed: { requirements: number; positions_known: number; positions_unknown: number };
+  filled: { requirements: number; positions: number };
+  by_role_family: Record<string, { requirements: number; positions_known: number }>;
+  confirmed_by_month: Record<string, number>;
+  confirmed_this_month: number;
+};
+export type SkillOption = { id: string; label: string; platform: string; spec: string | null; synonyms: string[] };
+
+export type RequirementFilters = {
+  status?: string; // "" = all, "open", "active" or one status
+  roleFamily?: string;
+  company?: string;
+  triggerId?: number;
+  page: number;
+  pageSize: number;
+};
+export function fetchRequirements(f: RequirementFilters): Promise<RequirementList> {
+  const p = new URLSearchParams();
+  if (f.status) p.set("status", f.status);
+  if (f.roleFamily) p.set("role_family", f.roleFamily);
+  if (f.company) p.set("company", f.company);
+  if (f.triggerId != null) p.set("trigger_id", String(f.triggerId));
+  p.set("page", String(f.page));
+  p.set("page_size", String(f.pageSize));
+  return request<RequirementList>(`/v1/requirements?${p.toString()}`);
+}
+export const fetchRequirement = (id: number) => request<RequirementDetail>(`/v1/requirements/${id}`);
+export const fetchRequirementSummary = () => request<RequirementSummary>("/v1/requirements/summary");
+export const fetchSkillOptions = () => request<SkillOption[]>("/v1/requirements/skill-options");
+export const addRequirement = (body: RequirementIn) => request<Requirement>("/v1/requirements", postJson(body));
+export const editRequirement = (id: number, body: RequirementFacts) =>
+  request<Requirement>(`/v1/requirements/${id}`, { ...postJson(body), method: "PATCH" });
+/** suggest_trigger_status = "confirmed" after a confirm when the opportunity is being qualified: the page asks. */
+export const changeRequirementStatus = (id: number, status: RequirementStatus, note: string) =>
+  request<Requirement & { suggest_trigger_status: OpportunityStatus | null }>(
+    `/v1/requirements/${id}/status`,
+    postJson({ status, note: note || null }),
+  );
 
 // ---------------------------------------------------------------- Agent 5: demand outlook (read only)
 

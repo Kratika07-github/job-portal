@@ -35,6 +35,7 @@ KINDS = {
     "agent2.report": "Weekly Agent 2 reports",
     "agent5.forecast": "Agent 5 demand forecast (live / held back)",
     "agent4.tuning": "Agent 4 tuning report (ready / suggested thresholds)",
+    "requirement": "New buyer requirements to review",
 }
 
 

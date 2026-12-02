@@ -1,6 +1,6 @@
 import { useQuery } from "@tanstack/react-query";
 
-import { fetchAdminUsers, fetchStats, fetchTargetSummary, type User } from "../api";
+import { fetchAdminUsers, fetchRequirementSummary, fetchStats, fetchTargetSummary, type User } from "../api";
 import FetchButton from "../components/FetchButton";
 import { RankedBars, StatCard } from "../components/stats";
 import { Card, ErrorBox, Loading, PageHeader, SectionTitle, StatusPill } from "../components/ui";
@@ -37,6 +37,8 @@ function AdminDashboard() {
   const stats = useQuery({ queryKey: ["stats"], queryFn: fetchStats });
   const users = useQuery({ queryKey: ["admin-users"], queryFn: fetchAdminUsers });
   const targets = useQuery({ queryKey: ["target-summary"], queryFn: fetchTargetSummary });
+  const reqs = useQuery({ queryKey: ["requirement-summary"], queryFn: fetchRequirementSummary });
+  const rq = reqs.data;
   const { sources, running, start, startError } = useSync();
 
   const s = stats.data;
@@ -73,6 +75,21 @@ function AdminDashboard() {
             <StatCard label="Unique companies" value={s.unique_companies} hint="input for ATS discovery" />
             <StatCard label="Active sources" value={s.active_sources} hint="enabled in the registry" />
             <StatCard label="Cross-source duplicates" value={s.cross_source_duplicates} hint="same company + title" />
+          </section>
+
+          <section aria-label="Buyer requirements" className="grid grid-cols-[repeat(auto-fit,minmax(200px,1fr))] gap-4">
+            <StatCard
+              label="Buyer-confirmed openings"
+              value={rq ? rq.buyer_confirmed.positions_known : "—"}
+              hint={
+                rq
+                  ? `${rq.buyer_confirmed.requirements} confirmed requirements${rq.buyer_confirmed.positions_unknown ? `, ${rq.buyer_confirmed.positions_unknown} without a number` : ""}`
+                  : "from confirmed requirements"
+              }
+            />
+            <StatCard label="Requirements to review" value={rq?.pending_review ?? "—"} hint="added by sales, waiting for an admin" />
+            <StatCard label="Confirmed this month" value={rq?.confirmed_this_month ?? "—"} hint="requirements an admin confirmed" />
+            <StatCard label="Filled" value={rq?.filled.requirements ?? "—"} hint={rq ? `${rq.filled.positions} positions` : "requirements"} />
           </section>
 
           <section aria-label="Users and targets" className="grid grid-cols-[repeat(auto-fit,minmax(200px,1fr))] gap-4">

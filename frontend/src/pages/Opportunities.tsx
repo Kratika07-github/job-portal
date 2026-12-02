@@ -10,35 +10,24 @@ import {
   fetchOpportunities,
   fetchOpportunity,
   fetchOpportunityEvidence,
+  fetchRequirements,
   outcomesCsvUrl,
   type Opportunity,
   type OpportunityStatus,
   type User,
 } from "../api";
+import RequirementForm from "../components/RequirementForm";
 import SalesSteps, { SALES_LABELS, SALES_STAGES } from "../components/SalesSteps";
+import { RequirementStatusBadge } from "./Requirements";
 import { Card, Chip, ErrorBox, Loading, PageHeader, SourceBadge } from "../components/ui";
 import { formatDate, formatDateTime } from "../lib/format";
+import { FAMILY_LABELS, familyLabel } from "../lib/labels";
 
 // Agent 4 (Project Trigger Detective): companies whose hiring in one of our skill areas is high or speeding up.
 
 const PAGE_SIZE = 25;
 const MIN_HISTORY_DAYS = 28; // below this the queue shows hiring volume, not acceleration (backend settings)
 
-const FAMILY_LABELS: Record<string, string> = {
-  salesforce: "Salesforce",
-  servicenow: "ServiceNow",
-  sap: "SAP",
-  microsoft_dynamics_power: "Dynamics / Power Platform",
-  enterprise_apps: "Enterprise apps",
-  data_engineering: "Data engineering",
-  data_science_ai: "Data science / AI",
-  devops_cloud: "DevOps / cloud",
-  qa_testing: "QA / testing",
-  security: "Security",
-  software_engineering: "Software engineering",
-  it_support_infra: "IT support / infra",
-};
-const familyLabel = (f: string) => FAMILY_LABELS[f] ?? f.replace(/_/g, " ");
 
 const STATUS_LABELS: Record<OpportunityStatus, string> = {
   detected: "Detected",
@@ -448,6 +437,9 @@ function OpportunityPanel({ id, user }: { id: number; user: User }) {
   if (detail.isLoading) return <Loading />;
   if (detail.isError) return <ErrorBox error={detail.error} />;
   if (!d) return null;
+  const stepJobs = (evidence.data?.openings ?? [])
+    .filter((op) => op.jobs[0])
+    .map((op) => ({ id: op.jobs[0].id, title: op.title ?? op.jobs[0].title }));
 
   return (
     <div className="grid gap-5 lg:grid-cols-[minmax(0,3fr)_minmax(0,2fr)]">
@@ -514,12 +506,9 @@ function OpportunityPanel({ id, user }: { id: number; user: User }) {
       <div className="flex flex-col gap-4 min-w-0">
         <StatusChanger id={d.id} status={d.status} user={user} />
 
-        <SalesSteps
-          id={d.id}
-          jobs={(evidence.data?.openings ?? [])
-            .filter((op) => op.jobs[0])
-            .map((op) => ({ id: op.jobs[0].id, title: op.title ?? op.jobs[0].title }))}
-        />
+        <SalesSteps id={d.id} jobs={stepJobs} />
+
+        <RequirementsBox id={d.id} roleFamily={d.role_family} jobs={stepJobs} />
 
         <dl className="m-0 grid grid-cols-[auto_1fr] gap-x-3 gap-y-1.5 text-sm">
           <dt className="text-muted">Score</dt>
@@ -585,6 +574,67 @@ function OpportunityPanel({ id, user }: { id: number; user: User }) {
           </div>
         ) : null}
       </div>
+    </div>
+  );
+}
+
+/** Requirements a buyer gave for this opportunity, and the form to add one (an admin confirms it later). */
+function RequirementsBox({ id, roleFamily, jobs }: { id: number; roleFamily: string; jobs: { id: number; title: string | null }[] }) {
+  const [adding, setAdding] = useState(false);
+  const [saved, setSaved] = useState(false);
+  const reqs = useQuery({
+    queryKey: ["requirements", { triggerId: id }],
+    queryFn: () => fetchRequirements({ triggerId: id, page: 1, pageSize: 50 }),
+  });
+  return (
+    <div className="flex flex-col gap-2 p-3 rounded-lg border border-line bg-white">
+      <div className="flex items-center justify-between gap-2">
+        <span className="text-xs font-semibold uppercase tracking-wide text-muted">Buyer requirements</span>
+        {!adding ? (
+          <button
+            type="button"
+            onClick={() => {
+              setAdding(true);
+              setSaved(false);
+            }}
+            className="min-h-9 px-3 rounded-lg text-sm font-semibold bg-white border border-[#D0D5DD]"
+          >
+            Add requirement
+          </button>
+        ) : null}
+      </div>
+      {reqs.isError ? <ErrorBox error={reqs.error} /> : null}
+      {reqs.data && reqs.data.items.length === 0 && !adding ? (
+        <p className="m-0 text-xs text-muted">None yet. Add one when the buyer tells you what they need.</p>
+      ) : null}
+      {reqs.data && reqs.data.items.length > 0 ? (
+        <ul className="m-0 p-0 list-none flex flex-col gap-1.5 text-sm">
+          {reqs.data.items.map((r) => (
+            <li key={r.id} className="flex flex-wrap items-center gap-2">
+              <Link to={`/requirements?status=all&open=${r.id}`} className="text-brand font-semibold">
+                {r.title}
+              </Link>
+              <span className="text-xs text-muted">{r.positions == null ? "positions not given" : `${r.positions} positions`}</span>
+              <RequirementStatusBadge status={r.status} />
+            </li>
+          ))}
+        </ul>
+      ) : null}
+      {saved ? <p role="status" className="m-0 text-xs text-[#11692F]">Saved. It is waiting for an admin to review it.</p> : null}
+      {adding ? (
+        <div className="pt-2 border-t border-line-soft">
+          <RequirementForm
+            triggerId={id}
+            defaultRoleFamily={roleFamily}
+            jobs={jobs}
+            onDone={() => {
+              setAdding(false);
+              setSaved(true);
+            }}
+            onCancel={() => setAdding(false)}
+          />
+        </div>
+      ) : null}
     </div>
   );
 }
