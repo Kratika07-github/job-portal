@@ -37,7 +37,7 @@ export function KpiRow() {
         <StatCard icon="globe" label="Eligible or Likely from India" loading={facets.isLoading} to="/jobs?elig=Eligible%2CLikely"
           value={good != null ? good.toLocaleString() : "—"} hint={assessed ? `${Math.round(((good ?? 0) / assessed) * 100)}% of ${assessed.toLocaleString()} assessed jobs` : "Agent 3 assessment"} />
         <StatCard icon="trend" label="Open opportunities" loading={demand.isLoading} to="/opportunities"
-          value={open != null ? open.toLocaleString() : "—"} hint={byStatus ? `${byStatus.prioritized ?? 0} prioritized · ${byStatus.buyer_qualification ?? 0} in buyer qualification` : undefined} />
+          value={open != null ? open.toLocaleString() : "—"} hint={byStatus ? `${byStatus.prioritized ?? 0} prioritized · ${byStatus.buyer_qualification ?? 0} qualifying` : undefined} />
       </section>
     </>
   );

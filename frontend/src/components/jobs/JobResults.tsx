@@ -61,7 +61,7 @@ export function JobCard({ j }: { j: JobSummary }) {
 /** Dense table for scanning many jobs. */
 export function JobTable({ items }: { items: JobSummary[] }) {
   return (
-    <div className="bg-white border border-line rounded-2xl shadow-[var(--shadow-card)] overflow-x-auto">
+    <div className="bg-white border border-line rounded-2xl shadow-[var(--shadow-card)] relative overflow-x-auto">
       <table className="w-full min-w-[1040px] border-collapse text-sm">
         <thead>
           <tr>

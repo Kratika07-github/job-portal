@@ -179,7 +179,7 @@ export default function Targets() {
 
       {rows.length > 0 ? (
         <Card padded={false} className="overflow-hidden">
-          <div className="overflow-x-auto">
+          <div className="relative overflow-x-auto">
             <table className="w-full min-w-[1040px] border-collapse text-sm">
               <thead>
                 <tr>
@@ -204,7 +204,7 @@ export default function Targets() {
                             <Link to={`/companies/${t.id}`} className="font-bold text-ink no-underline hover:text-brand">{t.name}</Link>
                             <div className="text-xs text-muted">
                               {typeLabel(t.company_type)}{t.industry ? ` · ${t.industry}` : ""}
-                              {t.website ? <> · <a href={t.website} target="_blank" rel="noreferrer" className="text-brand">website</a></> : null}
+                              {t.website ? <> · <a href={t.website} target="_blank" rel="noreferrer" className="text-brand underline underline-offset-2">website</a></> : null}
                             </div>
                           </div>
                         </div>

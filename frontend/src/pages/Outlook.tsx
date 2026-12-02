@@ -88,7 +88,7 @@ export default function Outlook() {
         {trends.isError ? <div className="px-6 pb-6"><ErrorState error={trends.error} onRetry={() => trends.refetch()} /></div> : null}
         {t && rows.length === 0 ? <p className="m-0 px-6 pb-6 text-sm text-muted">No complete week recorded yet.</p> : null}
         {rows.length ? (
-          <div className="overflow-x-auto">
+          <div className="relative overflow-x-auto">
             <table className="w-full min-w-[880px] border-collapse text-sm">
               <thead>
                 <tr>
@@ -147,7 +147,7 @@ export default function Outlook() {
                 key: r.role_family, label: r.label, median: r.enough ? r.median_days : null, p75: r.enough ? r.p75_days : null,
                 note: r.note ?? `only ${r.closed} closed`,
               }))} />
-              <div className="overflow-x-auto">
+              <div className="relative overflow-x-auto">
                 <table className="w-full text-sm border-collapse">
                   <thead>
                     <tr>

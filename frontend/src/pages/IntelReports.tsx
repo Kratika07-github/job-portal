@@ -104,7 +104,7 @@ function DataTable({ part, table, reportId }: { part?: IntelReportPart; table: (
           </a>
         ) : null}
       </div>
-      <div className="overflow-x-auto">
+      <div className="relative overflow-x-auto">
         <table className="w-full min-w-[640px] border-collapse text-sm">
           <thead>
             <tr className="text-left text-muted text-xs uppercase tracking-wide">
@@ -282,7 +282,7 @@ export default function IntelReports() {
                     "Post is silent" = nothing to read.
                   </p>
                 </div>
-                <div className="overflow-x-auto">
+                <div className="relative overflow-x-auto">
                   <table className="w-full min-w-[520px] border-collapse text-sm">
                     <thead>
                       <tr className="text-left text-muted text-xs uppercase tracking-wide">

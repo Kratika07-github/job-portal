@@ -235,7 +235,7 @@ export default function Opportunities({ user }: { user: User }) {
       {list.data && list.data.items.length > 0 ? (
         <Card padded={false} className="overflow-hidden">
           <p className="m-0 px-5 pt-4 pb-3 text-xs text-muted">{list.data.total.toLocaleString()} opportunities · best score first · open a row for evidence, next steps and sales tracking</p>
-          <div className="overflow-x-auto">
+          <div className="relative overflow-x-auto">
             <table className="w-full min-w-[1040px] border-collapse text-sm">
               <thead>
                 <tr>

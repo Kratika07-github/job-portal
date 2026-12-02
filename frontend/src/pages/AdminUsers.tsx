@@ -120,7 +120,7 @@ export default function AdminUsers({ me }: { me: User }) {
               </div>
             </div>
 
-            <div className="overflow-x-auto">
+            <div className="relative overflow-x-auto">
               <table className="w-full min-w-[760px] border-collapse text-sm">
                 <thead>
                   <tr className="text-left text-muted text-xs uppercase tracking-wide">

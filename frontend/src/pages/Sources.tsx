@@ -152,7 +152,7 @@ export default function Sources() {
           {sources.isLoading ? <Card><LoadingRows rows={8} /></Card> : null}
           {list.length ? (
             <Card padded={false} className="overflow-hidden">
-              <div className="overflow-x-auto">
+              <div className="relative overflow-x-auto">
                 <table className="w-full min-w-[1040px] border-collapse text-sm">
                   <thead><tr>
                     <th scope="col" className={thCls}>Source</th><th scope="col" className={thCls}>Method</th><th scope="col" className={thCls}>Last sync</th>
@@ -178,7 +178,7 @@ export default function Sources() {
               </Card>
               <Card padded={false} className="xl:col-span-2 overflow-hidden">
                 <div className="p-5 sm:p-6 pb-3"><CardHeader title="Field completeness by source" subtitle="Share of jobs where each field is filled · orange = under 50%" /></div>
-                <div className="overflow-x-auto">
+                <div className="relative overflow-x-auto">
                   <table className="w-full min-w-[820px] border-collapse text-sm">
                     <thead><tr>
                       <th scope="col" className={thCls}>Source</th>
@@ -228,7 +228,7 @@ export default function Sources() {
             {atsBoards.isError ? <div className="px-6 pb-6"><ErrorState error={atsBoards.error} compact onRetry={() => atsBoards.refetch()} /></div> : null}
             {atsBoards.data && atsBoards.data.length === 0 ? <p className="m-0 px-6 pb-6 text-sm text-muted">No boards found yet.</p> : null}
             {atsBoards.data && atsBoards.data.length ? (
-              <div className="overflow-x-auto">
+              <div className="relative overflow-x-auto">
                 <table className="w-full min-w-[820px] border-collapse text-sm">
                   <thead><tr>
                     <th scope="col" className={thCls}>Company</th><th scope="col" className={thCls}>ATS</th><th scope="col" className={thCls}>Board</th>

@@ -103,7 +103,7 @@ function Platform({ sources }: { sources: ReturnType<typeof useSync>["sources"] 
           {sources.isError ? <div className="px-6 pb-6"><ErrorState error={sources.error} compact /></div> : null}
           {sources.isLoading ? <div className="px-6 pb-6"><LoadingRows rows={5} /></div> : null}
           {list.length ? (
-            <div className="overflow-x-auto">
+            <div className="relative overflow-x-auto">
               <table className="w-full min-w-[560px] border-collapse text-sm">
                 <thead><tr>
                   <th scope="col" className={thCls}>Source</th><th scope="col" className={thCls}>Last sync</th>
