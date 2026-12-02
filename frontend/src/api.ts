@@ -730,6 +730,28 @@ export type AgentsHealth = {
 };
 export const fetchAgentsHealth = () => request<AgentsHealth>("/v1/agents/health");
 
+/** Audit log (admins): who changed what, when; newest first. */
+export type AuditEntry = {
+  id: number;
+  at: string;
+  action: string;
+  user_id: number | null;
+  user_email: string | null;
+  user_name: string | null;
+  entity_type: string | null;
+  entity_id: string | null;
+  changes: Record<string, [unknown, unknown]> | null;
+  note: string | null;
+};
+export type AuditPage = { items: AuditEntry[]; total: number; page: number; page_size: number; pages: number; actions: string[] };
+export function fetchAudit(f: { action?: string; entityType?: string; entityId?: string; page: number }): Promise<AuditPage> {
+  const p = new URLSearchParams({ page: String(f.page), page_size: "50" });
+  if (f.action) p.set("action", f.action);
+  if (f.entityType) p.set("entity_type", f.entityType);
+  if (f.entityId) p.set("entity_id", f.entityId);
+  return request<AuditPage>(`/v1/admin/audit?${p.toString()}`);
+}
+
 export const fetchPipelineGap = () => request<PipelineGap>("/v1/forecast/pipeline-gap");
 
 /** Demand Opportunity Matrix (plan 5.1): per segment openings, fits and (skill area / client type only) sales. */

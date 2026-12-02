@@ -318,6 +318,12 @@ def create(values: dict, user, today: date | None = None) -> dict:
         "positions not given"
     notify.notify("requirement", f"Requirement to review: {doc['company']}", f"{doc['title']} · {size}",
                   link=f"/requirements?open={rid}")
+    from app import audit
+
+    audit.record("requirement.created", user, "requirement", rid,
+                 changes={"company": [None, doc["company"]], "title": [None, doc.get("title")],
+                          "positions": [None, doc.get("positions")]}, note=f"from opportunity {doc['trigger_id']}"
+                 if doc.get("trigger_id") else None)
     return public(doc)
 
 
@@ -360,7 +366,11 @@ def update(rid: int, values: dict, user, today: date | None = None) -> dict:
                                                "history": history[-HISTORY_MAX:]}})
     if res.modified_count != 1:
         raise StatusError("the requirement was changed a moment ago: reload and try again")
-    return public(_get_raw(rid))
+    from app import audit
+
+    after = _get_raw(rid)
+    audit.record("requirement.edited", user, "requirement", rid, changes=audit.diff(doc, after, changed))
+    return public(after)
 
 
 def _event(doc: dict) -> dict:
@@ -406,6 +416,10 @@ def change_status(rid: int, to: str, note: str | None, user) -> dict:
     doc = _get_raw(rid)
 
     _remember(doc, to, user)
+    from app import audit
+
+    audit.record("requirement.status", user, "requirement", rid, changes={"status": [history[-1]["from"], to]},
+                 note=note)
     suggest = None
     if to == "confirmed":
         from app.mongo import radar

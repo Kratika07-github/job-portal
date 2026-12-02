@@ -276,6 +276,10 @@ def change_status(trigger_id: int, body: StatusChange, user=Depends(auth.require
     if res.modified_count != 1:
         raise HTTPException(status_code=409, detail="The status was changed a moment ago: reload and try again")
     store._history(t["_id"], t["status"], body.status, user.id, now, (body.note or "").strip() or None)
+    from app import audit
+
+    audit.record("opportunity.status", user, "opportunity", t["_id"], changes={"status": [t["status"], body.status]},
+                 note=(body.note or "").strip() or f"{t.get('company')} · {t.get('role_family')}")
     return _summary(_get(trigger_id))
 
 
@@ -351,9 +355,15 @@ def _add_outcome(values: dict, user) -> dict:
     from app.demand import outcomes
 
     try:
-        return outcomes.add(values, user.id)
+        out = outcomes.add(values, user.id)
     except outcomes.OutcomeError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
+    from app import audit
+
+    audit.record("sales_step.added", user, "sales_step", out["id"],
+                 changes={k: [None, out.get(k)] for k in ("stage", "company", "trigger_id", "requirement_id")
+                          if out.get(k) is not None}, note=out.get("note"))
+    return out
 
 
 @router.get("/v1/opportunities/{trigger_id}/outcomes")

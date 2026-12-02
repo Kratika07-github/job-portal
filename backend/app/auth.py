@@ -212,7 +212,14 @@ def signup(body: SignupIn, response: Response) -> UserOut:
         raise taken
     _start_session(user, response)
     _notify("user.created", f"New account: {name or email}", email, link="/admin/users")
+    _audit("user.signup", user, "user", user.id)
     return _out(user)
+
+
+def _audit(action: str, user=None, entity_type=None, entity_id=None, **kw) -> None:
+    from app import audit
+
+    audit.record(action, user, entity_type, entity_id, **kw)
 
 
 def _notify(kind: str, title: str, message: str = "", **kw) -> None:
@@ -229,6 +236,8 @@ def login(body: LoginIn, response: Response) -> UserOut:
     user = find_user(email=email)
     if user is None or not check_password(body.password or "", user.password_hash or ""):
         _failed(email)
+        _audit("user.login_failed", None, "user", user.id if user else None, email=email,
+               note=None if user else "no account with this email")
         if _too_many(email):  # this wrong password started the 15-minute block
             _notify("user.blocked", f"Sign-in blocked: {email}",
                     f"{MAX_FAILS} wrong passwords" + ("" if user else " (no account with this email)")
@@ -238,6 +247,7 @@ def login(body: LoginIn, response: Response) -> UserOut:
     _start_session(user, response)
     _notify("user.login", f"{user.name or user.email} signed in", ("Admin · " if user.is_admin else "") + user.email,
             link="/admin/users")
+    _audit("user.login", user, "user", user.id)
     return _out(user)
 
 
@@ -335,4 +345,5 @@ def reset_password(body: ResetIn) -> dict:
     with _fails_lock:
         _fails.pop(user.email, None)  # a fresh password starts with a clean wrong-password count
     _notify("user.password_reset", f"Password changed: {user.name or user.email}", user.email, link="/admin/users")
+    _audit("user.password_reset", user, "user", user.id, note="with an emailed reset link")
     return {"ok": True, "message": "Password changed. Sign in with the new password."}

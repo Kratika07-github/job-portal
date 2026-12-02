@@ -409,6 +409,15 @@ agent that stops quietly is seen:
 After every fetch the admins get a bell (kind `agents`) for an agent at Warning or Problem, once a day per agent and
 level. Tests: `tests/test_agents_health.py`.
 
+## Audit log (`backend/app/audit.py`, admins: sidebar "Audit log")
+
+Who changed what, and when (plan section 8). Every change is one row in `audit_log` (history collection, append-only):
+sign-ups, sign-ins and wrong passwords, password resets, requirements (added, corrected with before / after,
+status), opportunity status, sales steps, company answers about India delivery (with the scope), Source Registry
+changes, boards added, fetches and reports started by hand. Read-only requests are not logged; passwords and tokens
+never are. Writing the log never blocks the change itself. `GET /v1/admin/audit?action=requirement&entity_id=12`
+(admins; `action` matches a prefix). Tests: `tests/test_audit.py`.
+
 ## API
 
 | Method | Path | Purpose |

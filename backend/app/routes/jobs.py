@@ -145,4 +145,10 @@ def set_company_eligibility(job_id: int, body: CompanyAnswer, user=Depends(auth.
                             role_family=family if scope == "skill_area" else None,
                             job_ids=[job_id] if scope == "jobs" else None)
     counts = memory.reassess_company(job.company)
+    from app import audit
+
+    audit.record("eligibility.answer", user, "company", memory.key_of(job.company),
+                 changes={"answer": [None, body.answer], "scope": [None, body.scope],
+                          "skill_area": [None, family if scope == "skill_area" else None]},
+                 note=(body.note or "").strip() or f"from job {job_id}" + ("" if body.answer else " (removed)"))
     return {"company_memory": memory.public(doc, job_id, family), **counts}

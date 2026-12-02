@@ -43,9 +43,12 @@ def status() -> dict:
 
 
 @router.post("/run", status_code=202)
-def run_now() -> dict:
+def run_now(user=Depends(require_admin)) -> dict:
     if weekly.running():
         raise HTTPException(status_code=409, detail="The reports are already running")
+    from app import audit
+
+    audit.record("reports.started", user, "intel_reports", None, note="Agent 2 weekly reports, by hand")
     threading.Thread(target=weekly.run_weekly, kwargs={"trigger": "button"}, name="intel-reports", daemon=True).start()
     return {"started": True, "message": "Running the six reports (about 5 minutes)."}
 

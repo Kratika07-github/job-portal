@@ -89,6 +89,12 @@ export default function Sidebar({ user, onSignOut }: { user: User; onSignOut: ()
             </svg>
             Agents health
           </NavLink>
+          <NavLink to="/admin/audit" className={linkClass}>
+            <svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+              <path d="M14 3H6a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V9z" /><path d="M14 3v6h6" /><path d="M8 13h8M8 17h5" />
+            </svg>
+            Audit log
+          </NavLink>
           <NavLink to="/admin/intel-reports" className={linkClass}>
             <svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
               <path d="M3 3v18h18" /><path d="M7 15l4-4 3 3 5-6" />

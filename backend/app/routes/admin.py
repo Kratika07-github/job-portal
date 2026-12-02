@@ -3,13 +3,14 @@ Admin pages (admins only: users.is_admin; others get 403).
 
   GET /v1/admin/users  -> every user: name, email, admin or not, joined, last sign-in, last active.
                           Never a password or its hash.
+  GET /v1/admin/audit  -> the audit log (app/audit.py): who changed what, when; filters action, entity, user
 """
 
 from __future__ import annotations
 
 from datetime import datetime
 
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Depends, Query
 from pydantic import BaseModel
 
 from app.auth import require_admin
@@ -37,3 +38,23 @@ def list_users() -> list[AdminUserOut]:
                      created_at=u["created_at"], last_login_at=u.get("last_login_at"), last_seen_at=u.get("last_seen_at"))
         for u in users
     ]
+
+
+@router.get("/audit")
+def audit_log(action: str | None = Query(default=None, max_length=60, pattern=r"^[a-z_.]+$"),
+              entity_type: str | None = Query(default=None, max_length=40),
+              entity_id: str | None = Query(default=None, max_length=200),
+              user_id: int | None = None,
+              page: int = Query(default=1, ge=1), page_size: int = Query(default=50, ge=1, le=200)) -> dict:
+    """Admins: the audit log (app/audit.py), newest first. action "requirement" matches every requirement.* action."""
+    from app import audit
+    from app.mongo.client import main_db
+
+    out = audit.query(action, entity_type, entity_id, user_id, page, page_size)
+    users = {u["_id"]: u for u in main_db()["users"].find({"_id": {"$in": list({i["user_id"] for i in out["items"]
+                                                                              if i.get("user_id") is not None})}},
+                                                      {"name": 1, "email": 1})}
+    for i in out["items"]:
+        u = users.get(i.get("user_id"))
+        i["user_name"] = (u.get("name") or u.get("email")) if u else None
+    return out

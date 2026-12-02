@@ -56,11 +56,14 @@ def _background_sync() -> None:
 
 
 @router.post("/sync", response_model=SyncStarted, status_code=202)
-def start_sync(background: BackgroundTasks) -> SyncStarted:
+def start_sync(background: BackgroundTasks, user=Depends(require_admin)) -> SyncStarted:
     """Start fetching all enabled sources in the background. Poll GET /v1/sources for progress."""
     if is_sync_running():
         raise HTTPException(status_code=409, detail="A sync is already running")
     background.add_task(_background_sync)
+    from app import audit
+
+    audit.record("fetch.started", user, "sources", "all", note="Fetch latest jobs button")
     return SyncStarted(started=True, message="Sync started. Poll GET /v1/sources for status.")
 
 
@@ -84,16 +87,21 @@ class SourceUpdate(BaseModel):
 
 
 @router.patch("/{name}", response_model=SourceOut, dependencies=[Depends(require_admin)])
-def update_source(name: str, body: SourceUpdate) -> SourceOut:
+def update_source(name: str, body: SourceUpdate, user=Depends(require_admin)) -> SourceOut:
     """Admins: set a source's priority or access status (paused / blocked sources are not fetched)."""
     from pymongo import ReturnDocument
 
     change = {k: v for k, v in (("priority", body.priority), ("access_status", body.access_status)) if v is not None}
     col = _db()["sources"]
+    before = col.find_one({"name": name}) or {}
     src = (col.find_one_and_update({"name": name}, {"$set": change}, return_document=ReturnDocument.AFTER)
            if change else col.find_one({"name": name}))
     if src is None:
         raise HTTPException(status_code=404, detail="No such source")
+    if change:
+        from app import audit
+
+        audit.record("source.updated", user, "source", name, changes=audit.diff(before, src, list(change)))
     return to_model(SourceOut, src)
 
 
@@ -104,7 +112,7 @@ class BoardIn(BaseModel):
 
 
 @router.post("", status_code=201, dependencies=[Depends(require_admin)])
-def add_board(body: BoardIn) -> dict:
+def add_board(body: BoardIn, user=Depends(require_admin)) -> dict:
     """
     Admins: add one company board to a source that has boards (Greenhouse, Lever, Ashby, Workday, Personio,
     Teamtailor, ...), e.g. {"provider": "greenhouse", "slug": "stripe"}. The board is checked first (one request,
@@ -152,4 +160,8 @@ def add_board(body: BoardIn) -> dict:
         boards.insert_one(board)
     except DuplicateKeyError:  # added a moment ago by someone else
         raise HTTPException(status_code=409, detail=f"{provider}/{slug} is already in the registry") from None
+    from app import audit
+
+    audit.record("source.board_added", user, "board", f"{provider}:{slug}",
+                 changes={"status": [None, board["status"]], "enabled": [None, found]}, note=body.company_name)
     return {"provider": provider, "slug": slug, "open_jobs": open_jobs, "status": board["status"], "enabled": found}
