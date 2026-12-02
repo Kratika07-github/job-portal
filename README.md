@@ -375,6 +375,24 @@ python -m app.ingest.cli recruitee                                # fetch
 
 Target names shorter than 4 letters (GTT, TCS) are never confirmed by name alone, on any ATS.
 
+## Agent 3 eligibility memory: what companies told us (`backend/app/eligibility/memory.py`)
+
+On a job page, "What the company told us" records a company's answer about delivery from India. Since 2 Dec each
+answer has a **scope** and an **expiry** (plan 3.4: a yes for one project is not a yes for every role):
+
+| Scope | Applies to |
+| --- | --- |
+| Every job of this company | all its jobs |
+| Only <skill area> roles | its jobs in that Agent 2 role family |
+| Only this job / a requirement | those jobs (a buyer-confirmed requirement with India delivery "yes" adds this by itself; cancelling or rejecting the requirement removes it) |
+
+A job uses the most specific answer that is still valid. A "yes" is valid 180 days, a "no" 365 days; after that it no
+longer changes the label and the job page says "ask the company again". Once a day after a fetch, jobs of companies
+whose answer just expired are re-checked, and admins get a bell 14 days before a company-wide or skill-area answer
+expires. Answers saved before 2 Dec count as company-wide, from the day they were given.
+`POST /v1/jobs/{id}/company-eligibility` takes `scope` = `company` | `skill_area` | `job`.
+Tests: `tests/test_eligibility_memory_scopes.py`.
+
 ## API
 
 | Method | Path | Purpose |

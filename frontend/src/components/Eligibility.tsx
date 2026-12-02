@@ -1,8 +1,9 @@
 import { useState } from "react";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 
-import { setCompanyEligibility, type CompanyMemory, type JobEligibility } from "../api";
+import { setCompanyEligibility, type AnswerScope, type CompanyMemory, type JobEligibility, type MemoryScope } from "../api";
 import { ELIGIBILITY, formatDate } from "../lib/format";
+import { familyLabel } from "../lib/labels";
 
 /**
  * Agent 3 (Offshore Feasibility): can Ziventra supply this job from India? The label, why, the lines of the post
@@ -55,12 +56,31 @@ function Lines({ lines }: { lines: string[] }) {
   );
 }
 
-function CompanyAnswer({ jobId, memory }: { jobId: number; memory: CompanyMemory | null | undefined }) {
+const SCOPE_TEXT = (a: { scope: MemoryScope | null; role_family: string | null; requirement_id: number | null }) =>
+  a.scope === "skill_area"
+    ? `only ${familyLabel(a.role_family ?? "")} roles`
+    : a.scope === "jobs"
+      ? a.requirement_id
+        ? `requirement ${a.requirement_id} only`
+        : "this job only"
+      : "every job of this company";
+
+function CompanyAnswer({
+  jobId,
+  memory,
+  roleFamily,
+}: {
+  jobId: number;
+  memory: CompanyMemory | null | undefined;
+  roleFamily?: string | null;
+}) {
   const qc = useQueryClient();
   const [open, setOpen] = useState(false);
   const [note, setNote] = useState("");
+  const [scope, setScope] = useState<AnswerScope>("company");
   const m = useMutation({
-    mutationFn: (answer: "yes" | "no" | null) => setCompanyEligibility(jobId, answer, note),
+    mutationFn: ({ answer, scope: sc }: { answer: "yes" | "no" | null; scope: AnswerScope }) =>
+      setCompanyEligibility(jobId, answer, note, sc),
     onSuccess: () => {
       setOpen(false);
       setNote("");
@@ -69,28 +89,76 @@ function CompanyAnswer({ jobId, memory }: { jobId: number; memory: CompanyMemory
     },
   });
   const btn = "min-h-9 px-3 rounded-lg border text-sm font-semibold cursor-pointer disabled:opacity-60";
+  const shown = memory?.answer ? memory : null;
+  // the shown answer can be forgotten here unless a requirement gave it (cancel the requirement instead)
+  const forgetScope: AnswerScope | null =
+    shown && shown.source !== "requirement" ? (shown.scope === "jobs" ? "job" : (shown.scope ?? "company")) : null;
+  const others = (memory?.answers ?? []).filter(
+    (a) => !(shown && a.scope === shown.scope && a.role_family === shown.role_family && a.at === shown.at),
+  );
   return (
     <div className="rounded-lg border border-line px-4 py-3 flex flex-col gap-2">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <h4 className="m-0 text-xs font-semibold text-muted">What the company told us</h4>
         {!open ? (
           <button type="button" onClick={() => setOpen(true)} className="text-xs font-semibold text-brand bg-transparent border-0 p-0 cursor-pointer">
-            {memory ? "change" : "record an answer"}
+            {shown ? "change" : "record an answer"}
           </button>
         ) : null}
       </div>
-      {memory ? (
-        <p className="m-0 text-sm text-body">
-          {memory.answer === "yes" ? "India delivery is OK" : "No delivery from India"}
-          {memory.at ? ` · ${formatDate(memory.at)}` : ""}
-          {memory.note ? ` · ${memory.note}` : ""}
-          <span className="text-xs text-muted"> (applies to every job of this company)</span>
-        </p>
+      {shown ? (
+        <div className="flex flex-col gap-1">
+          <p className="m-0 text-sm text-body">
+            {shown.answer === "yes" ? "India delivery is OK" : "No delivery from India"}
+            {shown.at ? ` · ${formatDate(shown.at)}` : ""}
+            {shown.note ? ` · ${shown.note}` : ""}
+            <span className="text-xs text-muted"> ({SCOPE_TEXT(shown)})</span>
+          </p>
+          {shown.expired ? (
+            <p className="m-0 text-xs font-semibold text-[#9A3412]">
+              Expired on {formatDate(shown.expires_on)}: no longer used for the label. Ask the company again.
+            </p>
+          ) : shown.expires_on ? (
+            <p className="m-0 text-xs text-muted">Valid until {formatDate(shown.expires_on)}, then ask again.</p>
+          ) : null}
+        </div>
       ) : !open ? (
-        <p className="m-0 text-xs text-muted">Nothing yet. After talking to the company, record their answer here.</p>
+        <p className="m-0 text-xs text-muted">
+          {others.length ? "No answer covers this job." : "Nothing yet. After talking to the company, record their answer here."}
+        </p>
+      ) : null}
+      {others.length ? (
+        <details className="text-xs text-muted">
+          <summary className="cursor-pointer">Other answers from this company ({others.length})</summary>
+          <ul className="m-0 mt-1 pl-4 flex flex-col gap-0.5">
+            {others.map((a) => (
+              <li key={`${a.id}-${a.scope}`}>
+                {a.answer === "yes" ? "India OK" : "No India"} · {SCOPE_TEXT(a)} · {formatDate(a.at)}
+                {a.expired ? " · expired" : a.expires_on ? ` · until ${formatDate(a.expires_on)}` : ""}
+              </li>
+            ))}
+          </ul>
+        </details>
       ) : null}
       {open ? (
         <div className="flex flex-col gap-2">
+          <fieldset className="m-0 p-0 border-0 flex flex-wrap gap-x-4 gap-y-1 text-sm text-body">
+            <legend className="mb-1 text-xs text-muted">The answer is for</legend>
+            <label className="flex items-center gap-1.5">
+              <input type="radio" name={`scope-${jobId}`} checked={scope === "company"} onChange={() => setScope("company")} />
+              Every job of this company
+            </label>
+            {roleFamily ? (
+              <label className="flex items-center gap-1.5">
+                <input type="radio" name={`scope-${jobId}`} checked={scope === "skill_area"} onChange={() => setScope("skill_area")} />
+                Only {familyLabel(roleFamily)} roles
+              </label>
+            ) : null}
+            <label className="flex items-center gap-1.5">
+              <input type="radio" name={`scope-${jobId}`} checked={scope === "job"} onChange={() => setScope("job")} />
+              Only this job
+            </label>
+          </fieldset>
           <input
             value={note}
             onChange={(ev) => setNote(ev.target.value)}
@@ -99,21 +167,27 @@ function CompanyAnswer({ jobId, memory }: { jobId: number; memory: CompanyMemory
             className="min-h-9 px-3 border border-[#D0D5DD] rounded-lg text-sm"
           />
           <div className="flex flex-wrap gap-2">
-            <button type="button" disabled={m.isPending} onClick={() => m.mutate("yes")} className={`${btn} border-[#11692F] text-[#11692F] bg-white`}>
+            <button type="button" disabled={m.isPending} onClick={() => m.mutate({ answer: "yes", scope })} className={`${btn} border-[#11692F] text-[#11692F] bg-white`}>
               India delivery OK
             </button>
-            <button type="button" disabled={m.isPending} onClick={() => m.mutate("no")} className={`${btn} border-[#B42318] text-[#B42318] bg-white`}>
+            <button type="button" disabled={m.isPending} onClick={() => m.mutate({ answer: "no", scope })} className={`${btn} border-[#B42318] text-[#B42318] bg-white`}>
               No India delivery
             </button>
-            {memory ? (
-              <button type="button" disabled={m.isPending} onClick={() => m.mutate(null)} className={`${btn} border-[#D0D5DD] text-body bg-white`}>
-                Forget the answer
+            {forgetScope ? (
+              <button
+                type="button"
+                disabled={m.isPending}
+                onClick={() => m.mutate({ answer: null, scope: forgetScope })}
+                className={`${btn} border-[#D0D5DD] text-body bg-white`}
+              >
+                Forget the answer shown
               </button>
             ) : null}
             <button type="button" onClick={() => setOpen(false)} className="text-sm text-muted bg-transparent border-0 cursor-pointer">
               Cancel
             </button>
           </div>
+          <p className="m-0 text-xs text-muted">A “yes” is used for 6 months, a “no” for a year; then the company is asked again.</p>
           {m.error ? <p className="m-0 text-xs text-[#B42318]">Not saved: {String((m.error as Error).message)}</p> : null}
         </div>
       ) : null}
@@ -122,7 +196,15 @@ function CompanyAnswer({ jobId, memory }: { jobId: number; memory: CompanyMemory
   );
 }
 
-export default function EligibilityBlock({ e, jobId }: { e: JobEligibility | null | undefined; jobId?: number }) {
+export default function EligibilityBlock({
+  e,
+  jobId,
+  roleFamily,
+}: {
+  e: JobEligibility | null | undefined;
+  jobId?: number;
+  roleFamily?: string | null; // Agent 2's skill area: offered as an answer scope
+}) {
   if (!e) return null;
   const style = ELIGIBILITY[e.label];
   return (
@@ -177,7 +259,7 @@ export default function EligibilityBlock({ e, jobId }: { e: JobEligibility | nul
         </div>
       ) : null}
 
-      {jobId ? <CompanyAnswer jobId={jobId} memory={e.company_memory} /> : null}
+      {jobId ? <CompanyAnswer jobId={jobId} memory={e.company_memory} roleFamily={roleFamily} /> : null}
 
       {e.question ? (
         <div className="rounded-lg bg-[#EEF2FF] px-4 py-3 flex flex-col gap-1">

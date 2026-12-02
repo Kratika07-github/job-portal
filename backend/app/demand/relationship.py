@@ -148,8 +148,9 @@ def load(company_keys, today: date) -> dict[str, dict]:
 
     # Agent 3 eligibility memory: the company told us "no delivery from India"
     for k, doc in memory.get_many(keys).items():
-        if doc and doc.get("answer") == "no":
-            out[k]["said_no_on"] = out[k]["said_no_on"] or _day(doc.get("at")) or today
+        no_on = memory.said_no(doc, today)  # a valid company-wide "no" (a skill-area one does not cap R)
+        if no_on:
+            out[k]["said_no_on"] = out[k]["said_no_on"] or no_on
 
     for rec in out.values():  # account owner: whoever logged the newest step / requirement
         dated = [it for it in rec["items"] if it.get("on") and it.get("by_user") is not None]

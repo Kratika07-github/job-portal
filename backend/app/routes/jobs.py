@@ -111,7 +111,8 @@ def get_job(job_id: int) -> JobDetail:
     if detail is not None:
         from app.eligibility import memory
 
-        detail["company_memory"] = memory.public(memory.get(job.company))
+        family = rec.get("role_family") if rec is not None else None
+        detail["company_memory"] = memory.public(memory.get(job.company), job_id, family)
         out.eligibility = detail["label"]
         out.eligibility_detail = JobEligibility(**detail)
     return out
@@ -120,21 +121,28 @@ def get_job(job_id: int) -> JobDetail:
 class CompanyAnswer(BaseModel):
     answer: Literal["yes", "no"] | None = Field(None, description="yes = India OK, no = no India, empty = forget")
     note: str | None = Field(None, max_length=500)
+    scope: Literal["company", "skill_area", "job"] = Field(
+        "company", description="company = every job; skill_area = this job's skill area only; job = this job only")
 
 
 @router.post("/{job_id}/company-eligibility")
 def set_company_eligibility(job_id: int, body: CompanyAnswer, user=Depends(auth.require_user)) -> dict:
-    """Agent 3 eligibility memory: save what this job's company told us about delivery from India, then re-assess
-    every stored job of that company at once (any signed-in user; the answer and who gave it are kept)."""
-    from app.eligibility import memory, store
+    """Agent 3 eligibility memory: save what this job's company told us about delivery from India, for the whole
+    company, this job's skill area or this job only, then re-assess every stored job of that company at once (any
+    signed-in user; the answer, who gave it and when it expires are kept)."""
+    from app.eligibility import memory
 
-    job, _, _ = web.get_job(job_id)
+    job, rec, _ = web.get_job(job_id)
     if job is None:
         raise HTTPException(status_code=404, detail="Job not found")
     if not memory.key_of(job.company):
         raise HTTPException(status_code=422, detail="This job has no company name")
-    doc = memory.set_answer(job.company, body.answer, body.note, getattr(user, "id", None))
-    ids = memory.jobs_of(job.company)
-    counts = store.assess_ids(None, ids, log=lambda *_: None) if ids else {}
-    return {"company_memory": memory.public(doc), "jobs": len(ids),
-            "changed": counts.get("classification_changed", 0), "by_class": counts.get("by_class", {})}
+    family = rec.get("role_family") if rec is not None else None
+    if body.scope == "skill_area" and not family:
+        raise HTTPException(status_code=422, detail="This job has no skill area yet (Agent 2 has not read it)")
+    scope = {"company": "company", "skill_area": "skill_area", "job": "jobs"}[body.scope]
+    doc = memory.set_answer(job.company, body.answer, body.note, getattr(user, "id", None), scope=scope,
+                            role_family=family if scope == "skill_area" else None,
+                            job_ids=[job_id] if scope == "jobs" else None)
+    counts = memory.reassess_company(job.company)
+    return {"company_memory": memory.public(doc, job_id, family), **counts}

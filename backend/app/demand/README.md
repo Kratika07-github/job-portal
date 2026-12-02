@@ -226,7 +226,7 @@ R in the score now counts, from **our own records only**; the score's maximum is
 | a buyer-confirmed requirement (not once cancelled) | 75 |
 
 The strongest item counts: in full for 180 days, x0.75 up to a year, x0.5 after (a contact does not age). If the
-company said no to offshore (latest closed sales step lost for `no_offshore`, or the Agent 3 eligibility memory "no"),
+company said no to offshore (latest closed sales step lost for `no_offshore`, or a valid company-wide "no" in the Agent 3 eligibility memory),
 R is at most 15; contacting them again or a placement after that lifts it.
 
 **Trigger E** (plan 4.1, "existing partner demand recurrence"): a company with past demand in the last 365 days (a

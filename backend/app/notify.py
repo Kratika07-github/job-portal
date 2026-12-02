@@ -37,6 +37,7 @@ KINDS = {
     "agent5.forecast": "Agent 5 demand forecast (live / held back)",
     "agent4.tuning": "Agent 4 tuning report (ready / suggested thresholds)",
     "requirement": "New buyer requirements to review",
+    "eligibility.expiring": "Company answers about India delivery expiring (ask again)",
 }
 
 

@@ -78,12 +78,38 @@ export type EligibilityCheck = {
   notes: string[];
 };
 
+/** One answer a company gave about delivery from India, for a scope, until it expires. */
+export type MemoryScope = "company" | "skill_area" | "jobs";
+export type CompanyMemoryAnswer = {
+  id: string | null;
+  answer: "yes" | "no"; // yes = the company takes delivery from India
+  scope: MemoryScope;
+  role_family: string | null;
+  job_ids: number[];
+  requirement_id: number | null; // set when it came from a buyer-confirmed requirement
+  source: "manual" | "requirement";
+  note: string | null;
+  by_user: number | null;
+  at: string | null;
+  expires_on: string | null;
+  expired: boolean;
+};
+
+/** For one job: the answer that applies (or the expired one to ask about again; answer null = none covers it). */
 export type CompanyMemory = {
   company: string | null;
-  answer: "yes" | "no"; // yes = the company takes delivery from India
+  answer: "yes" | "no" | null;
+  scope: MemoryScope | null;
+  role_family: string | null;
+  requirement_id: number | null;
+  source: "manual" | "requirement" | null;
   note: string | null;
   at: string | null;
   by_user: number | null;
+  expires_on: string | null;
+  expired: boolean;
+  applies: boolean; // valid and covers this job: it changed the label
+  answers: CompanyMemoryAnswer[];
 };
 
 export type JobEligibility = {
@@ -869,9 +895,11 @@ export const fetchOutlookTrends = (weeks = 12) => request<OutlookTrends>(`/v1/ou
 export const fetchOutlookForecast = () => request<OutlookForecast>("/v1/outlook/forecast");
 export const fetchTimeToFill = () => request<TimeToFill>("/v1/outlook/time-to-fill");
 
-/** Agent 3 eligibility memory: what this job's company told us about delivery from India (null = forget). */
-export const setCompanyEligibility = (jobId: number, answer: "yes" | "no" | null, note: string) =>
+/** Agent 3 eligibility memory: what this job's company told us about delivery from India (null = forget), for the
+ * whole company, this job's skill area or this job only. */
+export type AnswerScope = "company" | "skill_area" | "job";
+export const setCompanyEligibility = (jobId: number, answer: "yes" | "no" | null, note: string, scope: AnswerScope = "company") =>
   request<{ company_memory: CompanyMemory | null; jobs: number; changed: number }>(
     `/v1/jobs/${jobId}/company-eligibility`,
-    postJson({ answer, note: note || null }),
+    postJson({ answer, note: note || null, scope }),
   );

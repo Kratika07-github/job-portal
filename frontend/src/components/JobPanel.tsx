@@ -77,7 +77,7 @@ export default function JobPanel({ id }: { id: number }) {
         </div>
       </header>
 
-      <EligibilityBlock e={j.eligibility_detail} jobId={j.id} />
+      <EligibilityBlock e={j.eligibility_detail} jobId={j.id} roleFamily={j.insights?.role_family} />
 
       <JobInsights insights={j.insights} hasSalary={Boolean(j.salary_min || j.salary_max)} />
 

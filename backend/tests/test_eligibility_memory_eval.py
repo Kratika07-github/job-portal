@@ -6,6 +6,7 @@ import json
 import os
 import tempfile
 import unittest
+from unittest import mock
 from datetime import datetime, timezone
 
 from app.eligibility import evalset, memory, record
@@ -118,9 +119,12 @@ class MemoryStore(MongoTestCase):
         assess_ids(None, [1, 2], log=lambda *a: None)
         self.assertEqual(self.labels(), {1: "Likely", 2: "Likely"})
         doc = memory.set_answer("Acme Inc.", "yes", "  vendor desk  ", 7, now=AT)
-        self.assertEqual((doc["_id"], doc["answer"], doc["note"], len(doc["history"])), ("acme", "yes", "vendor desk", 1))
+        [a] = memory.answers_of(doc)
+        self.assertEqual((doc["_id"], a["answer"], a["note"], a["scope"], len(doc["history"])),
+                         ("acme", "yes", "vendor desk", "company", 1))
         self.assertEqual(sorted(memory.jobs_of("Acme Inc.")), [1, 2])  # "ACME" too
-        c = assess_ids(None, memory.jobs_of("Acme Inc."), log=lambda *a: None)  # the hash changed: no refresh needed
+        with mock.patch("app.eligibility.memory._today", return_value=AT.date()):
+            c = assess_ids(None, memory.jobs_of("Acme Inc."), log=lambda *a: None)  # the hash changed
         self.assertEqual(c["classification_changed"], 2)
         self.assertEqual(self.labels(), {1: "Eligible", 2: "Eligible"})
         memory.set_answer("ACME", None, None, 7)  # forget

@@ -626,7 +626,8 @@ _post_state = {"at": datetime.now(timezone.utc)}  # when they last finished (pro
 
 def _after_steps(started: datetime, targets_before: dict, log) -> None:
     """
-    What runs after the fetch of a run (each step on its own, none breaks the others): K1 (Agent 2 + 3), job index,
+    What runs after the fetch of a run (each step on its own, none breaks the others): K1 (Agent 2 + 3), eligibility
+    memory expiry, job index,
     Agent 4 daily record, cleanup (+ S3 archive), skipped jobs, old events, target counts, admin notifications.
     """
     settings = get_settings()
@@ -636,6 +637,12 @@ def _after_steps(started: datetime, targets_before: dict, log) -> None:
         after_fetch(log)
     except Exception as exc:
         log(f"[auto-intel] not run: {exc}")
+    try:  # Agent 3 eligibility memory: expired company answers fall back to the rules; reminders (once a day)
+        from app.eligibility.memory import expiry_daily
+
+        expiry_daily(log)
+    except Exception as exc:
+        log(f"[memory] expiry check not run: {exc}")
     try:  # job index: tech / non-tech from Agent 2, and rows not listed for JOB_INDEX_KEEP_DAYS removed
         from app.ingest import job_index
 

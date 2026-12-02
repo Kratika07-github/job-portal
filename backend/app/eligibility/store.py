@@ -85,7 +85,8 @@ def assess_ids(db, job_ids, refresh: bool = False, dry_run: bool = False, busine
         events, assessed, ops = [], [], []
         for row in rows:
             rec = intel[row.id]
-            m = mem.get(company_memory.key_of(row.get("company")) or "")
+            doc = mem.get(company_memory.key_of(row.get("company")) or "")
+            m, _ = company_memory.pick(doc, row.id, rec.get("role_family"))  # the most specific valid answer
             h = record.assessment_hash(rec.input_hash, rec.rules_version, biz, company_memory.fingerprint(m))
             old = existing.get(row.id)
             if old is not None and old.get("input_hash") == h and not refresh:

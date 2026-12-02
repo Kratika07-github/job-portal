@@ -66,14 +66,40 @@ class EligibilityCheck(BaseModel):
     notes: list[str] = []
 
 
+class CompanyMemoryAnswer(BaseModel):
+    """One answer a company gave, with the scope it was given for and when it expires."""
+
+    id: str | None = None
+    answer: str  # yes / no
+    scope: str = "company"  # company / skill_area / jobs
+    role_family: str | None = None
+    job_ids: list[int] = []
+    requirement_id: int | None = None
+    source: str = "manual"  # manual / requirement
+    note: str | None = None
+    by_user: int | None = None
+    at: datetime | None = None
+    expires_on: datetime | None = None
+    expired: bool = False
+
+
 class CompanyMemory(BaseModel):
-    """What the company told us about delivery from India (Agent 3 eligibility memory)."""
+    """What the company told us about delivery from India (Agent 3 eligibility memory), for one job: the answer that
+    applies (or the expired one to ask about again; answer None when none covers this job) and all of them."""
 
     company: str | None = None
-    answer: str  # yes / no
+    answer: str | None = None
+    scope: str | None = None
+    role_family: str | None = None
+    requirement_id: int | None = None
+    source: str | None = None
     note: str | None = None
     at: datetime | None = None
     by_user: int | None = None
+    expires_on: datetime | None = None
+    expired: bool = False
+    applies: bool = False  # this answer changes this job's label (valid and covers it)
+    answers: list[CompanyMemoryAnswer] = []
 
 
 class JobEligibility(BaseModel):

@@ -26,6 +26,8 @@ Rules:
   - Agent 4's trigger status is never changed here: after a confirm the answer offers suggest_trigger_status
     ("confirmed") when the trigger is in buyer_qualification, and the page asks the admin.
   - Sales steps (opportunity_outcomes) can name a requirement_id: submitted / interview / placed per requirement.
+  - Agent 3 eligibility memory (app/eligibility/memory.py): a confirm with India delivery "yes" stores "India OK"
+    for this requirement's jobs only (scope jobs, expires like any answer); cancel / reject removes it.
 """
 
 from __future__ import annotations
@@ -403,6 +405,7 @@ def change_status(rid: int, to: str, note: str | None, user) -> dict:
         raise StatusError("the status was changed a moment ago: reload and try again")
     doc = _get_raw(rid)
 
+    _remember(doc, to, user)
     suggest = None
     if to == "confirmed":
         from app.mongo import radar
@@ -413,6 +416,29 @@ def change_status(rid: int, to: str, note: str | None, user) -> dict:
             if t and t.get("status") == "buyer_qualification":
                 suggest = "confirmed"  # offered on the page; Agent 4's status is never moved from here
     return {**public(doc), "suggest_trigger_status": suggest}
+
+
+def _remember(doc: dict, to: str, user) -> None:
+    """Agent 3 eligibility memory at the requirement's scope (plan 3.4): a confirm stores "India OK" for this
+    requirement's jobs only (never for the whole company); a cancel / reject takes it away. Never breaks the step."""
+    from app.eligibility import memory
+
+    try:
+        if to == "confirmed" and doc.get("india_delivery") == "yes":
+            memory.set_answer(doc["company"], "yes", f"requirement {doc['_id']}: {doc.get('title') or ''}".strip(),
+                              user.id, scope="jobs", job_ids=doc.get("job_ids") or [], requirement_id=doc["_id"],
+                              source="requirement")
+        elif to in ("cancelled", "rejected"):
+            if memory.remove_requirement(doc["company"], doc["_id"], user.id) is None:
+                return
+        else:
+            return
+        if doc.get("job_ids"):
+            from app.eligibility import store
+
+            store.assess_ids(None, doc["job_ids"], log=lambda *_: None)
+    except Exception as exc:  # the status change itself is done; the memory is a convenience
+        print(f"[requirements] eligibility memory not updated for {doc['_id']}: {exc}")
 
 
 # ---------------------------------------------------------------- reading
