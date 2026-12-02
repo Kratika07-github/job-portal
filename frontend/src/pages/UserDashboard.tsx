@@ -34,7 +34,7 @@ export function KpiRow() {
           hint={stats.data ? `at ${stats.data.unique_companies.toLocaleString()} companies · synced ${formatDateTime(stats.data.last_sync_at)}` : undefined} />
         <StatCard icon="clock" label="New in the last 24 hours" loading={today.isLoading} to="/jobs?posted=1"
           value={today.data?.total.toLocaleString() ?? "—"} hint="posted since yesterday" />
-        <StatCard icon="globe" label="Eligible or Likely from India" loading={facets.isLoading} to="/jobs?eligibility=Eligible%2CLikely"
+        <StatCard icon="globe" label="Eligible or Likely from India" loading={facets.isLoading} to="/jobs?elig=Eligible%2CLikely"
           value={good != null ? good.toLocaleString() : "—"} hint={assessed ? `${Math.round(((good ?? 0) / assessed) * 100)}% of ${assessed.toLocaleString()} assessed jobs` : "Agent 3 assessment"} />
         <StatCard icon="trend" label="Open opportunities" loading={demand.isLoading} to="/opportunities"
           value={open != null ? open.toLocaleString() : "—"} hint={byStatus ? `${byStatus.prioritized ?? 0} prioritized · ${byStatus.buyer_qualification ?? 0} in buyer qualification` : undefined} />
@@ -57,7 +57,7 @@ export default function UserDashboard({ user, embedded = false }: { user: User; 
             <p className="m-0 text-sm text-on-forest-muted">Here is what is new and worth pursuing today.</p>
           </div>
           <div className="relative flex flex-wrap gap-2">
-            <ButtonLink to="/jobs?eligibility=Eligible%2CLikely" variant="lime" icon="search">Find deliverable jobs</ButtonLink>
+            <ButtonLink to="/jobs?elig=Eligible%2CLikely" variant="lime" icon="search">Find deliverable jobs</ButtonLink>
             <ButtonLink to="/opportunities" variant="secondary" icon="trend">Open pipeline</ButtonLink>
           </div>
         </section>

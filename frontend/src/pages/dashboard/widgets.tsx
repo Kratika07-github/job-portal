@@ -56,7 +56,7 @@ export function EligibilityMixCard() {
   const items = ELIGIBILITY_ORDER.map((k) => ({ key: k, label: k, value: counts.get(k) ?? 0, color: ELIGIBILITY_COLOR[k] }));
   return (
     <Card className="flex flex-col gap-4">
-      <CardHeader title="Can we deliver from India?" subtitle="Agent 3 verdict on every assessed job" action={<SectionLink to="/jobs?eligibility=Eligible%2CLikely">Eligible + Likely jobs</SectionLink>} />
+      <CardHeader title="Can we deliver from India?" subtitle="Agent 3 verdict on every assessed job" action={<SectionLink to="/jobs?elig=Eligible%2CLikely">Eligible + Likely jobs</SectionLink>} />
       {q.isLoading ? <LoadingRows rows={4} /> : null}
       {q.isError ? <ErrorState error={q.error} compact /> : null}
       {q.data ? (q.data.eligibility?.length ? <SegmentBar items={items} label="India eligibility mix" /> : <p className="m-0 text-sm text-muted">No jobs have been assessed yet.</p>) : null}
@@ -76,7 +76,7 @@ export function BestFitJobsCard() {
         <CardHeader
           title="Best-fit jobs, last 2 days"
           subtitle={q.data ? `${q.data.total.toLocaleString()} Eligible or Likely openings` : "Eligible or Likely for delivery from India"}
-          action={<SectionLink to="/jobs?eligibility=Eligible%2CLikely&posted=2&unique=1">See all</SectionLink>}
+          action={<SectionLink to="/jobs?elig=Eligible%2CLikely&posted=2&unique=1">See all</SectionLink>}
         />
       </div>
       {q.isLoading ? <div className="px-6 pb-6"><LoadingRows rows={5} /></div> : null}

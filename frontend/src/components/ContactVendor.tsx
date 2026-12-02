@@ -69,7 +69,7 @@ function CopyButton({ text, label }: { text: string; label: string }) {
   );
 }
 
-const link = "inline-flex items-center min-h-8 px-2 rounded-md text-xs font-semibold text-brand no-underline hover:bg-[#EEF2FF]";
+const link = "inline-flex items-center min-h-8 px-2 rounded-md text-xs font-semibold text-brand no-underline hover:bg-hover";
 
 /** One person: name, title · role, tech, then email / LinkedIn / phone actions. */
 function ContactRow({ c, job }: { c: VendorContact; job?: { title: string | null; link: string | null } }) {
@@ -77,12 +77,12 @@ function ContactRow({ c, job }: { c: VendorContact; job?: { title: string | null
   const text = mailText(c, job);
   const meta = [c.title, c.role].filter(Boolean).join(" · ");
   return (
-    <li className="flex flex-col gap-1 px-2 py-2 rounded-lg hover:bg-[#F8FAFC]">
+    <li className="flex flex-col gap-1 px-2 py-2 rounded-lg hover:bg-hover">
       <div className="flex items-baseline gap-2 flex-wrap">
         <span className="text-sm font-semibold text-body">{c.name || "Unnamed contact"}</span>
         {c.priority ? <span className="text-[11px] font-semibold text-muted">{c.priority}</span> : null}
         {c.tech ? (
-          <span className={`text-[11px] px-1.5 rounded ${c.tech_match ? "bg-[#ECFDF5] text-[#047857]" : "bg-[#F1F5F9] text-muted"}`}>
+          <span className={`text-[11px] px-1.5 rounded ${c.tech_match ? "bg-success-soft text-success" : "bg-[#EEF2EF] text-muted"}`}>
             {c.tech}
           </span>
         ) : null}
@@ -177,8 +177,8 @@ export default function ContactVendorButton({
   const best = contacts[0];
   const email = bestEmail(best);
   const job = { title, link };
-  const round = shape === "pill" ? "rounded-full" : "rounded-lg";
-  const cls = `inline-flex items-center gap-2 min-h-11 px-4 border border-brand bg-white text-brand text-sm font-semibold no-underline hover:bg-[#EEF2FF] ${round}`;
+  const round = shape === "pill" ? "rounded-xl" : "rounded-xl";
+  const cls = `inline-flex items-center gap-2 min-h-11 px-4 border border-line-strong bg-white text-ink text-sm font-semibold no-underline hover:bg-hover hover:border-brand ${round}`;
   const who = best.name ? ` ${firstName(best.name)}` : "";
   const href = email ? gmail(email, mailText(best, job)) : (best.linkedin_url as string);
   const hint = email ? `Write to ${best.name || email} (${best.vendor}) in Gmail` : `Open ${best.name || "contact"}'s LinkedIn`;
@@ -198,7 +198,7 @@ export default function ContactVendorButton({
           aria-expanded={open}
           aria-label={`${contacts.length - 1} more contacts at ${best.vendor}`}
           onClick={() => setOpen(!open)}
-          className={`inline-flex items-center gap-1 min-h-11 px-3 border border-brand bg-white text-brand text-sm font-semibold hover:bg-[#EEF2FF] ${round}`}
+          className={`inline-flex items-center gap-1 min-h-11 px-3 border border-line-strong bg-white text-ink text-sm font-semibold hover:bg-hover ${round}`}
         >
           +{contacts.length - 1}
           <svg aria-hidden="true" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" className={open ? "rotate-180" : ""}>
@@ -207,7 +207,7 @@ export default function ContactVendorButton({
         </button>
       ) : null}
       {open ? (
-        <div className="absolute right-0 top-full z-20 mt-2 w-[min(420px,90vw)] max-h-[60vh] overflow-auto p-2 bg-white border border-line rounded-xl shadow-lg">
+        <div className="absolute right-0 top-full z-20 mt-2 w-[min(420px,90vw)] max-h-[60vh] overflow-auto p-2 bg-white border border-line rounded-xl shadow-[var(--shadow-pop)]">
           <div className="px-2 pt-1 pb-1.5 text-xs font-semibold uppercase tracking-wide text-muted">
             {best.vendor} · {contacts.length} contacts, best first
           </div>

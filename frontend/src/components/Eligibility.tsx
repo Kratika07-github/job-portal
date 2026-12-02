@@ -3,6 +3,8 @@ import { useMutation, useQueryClient } from "@tanstack/react-query";
 
 import { setCompanyEligibility, type CompanyMemory, type JobEligibility } from "../api";
 import { ELIGIBILITY, formatDate } from "../lib/format";
+import { eligibilityTone } from "../lib/labels";
+import { Badge, Button, Card, Icon, inputCls, type IconName } from "./kit";
 
 /**
  * Agent 3 (Offshore Feasibility): can Ziventra supply this job from India? The label, why, the lines of the post
@@ -11,47 +13,38 @@ import { ELIGIBILITY, formatDate } from "../lib/format";
 
 export function EligibilityBadge({ label, title }: { label: string | null | undefined; title?: boolean }) {
   if (!label) return null;
-  const style = ELIGIBILITY[label];
   return (
-    <span
-      title={title === false ? undefined : style?.hint}
-      className={`px-2 py-0.5 rounded-md text-xs font-semibold ${style?.cls ?? "bg-[#F2F4F7] text-body"}`}
-    >
-      🇮🇳 {label}
-    </span>
+    <Badge tone={eligibilityTone(label)} dot title={title === false ? undefined : ELIGIBILITY[label]?.hint}>
+      {label}
+    </Badge>
   );
 }
 
 const CHECK_NAMES: Record<string, string> = { geography: "Location", engagement: "Engagement", legal: "Legal" };
-const STATUS: Record<string, { text: string; cls: string }> = {
-  confirmed_yes: { text: "Yes", cls: "text-[#11692F]" },
-  confirmed_no: { text: "No", cls: "text-[#B42318]" },
-  conflicting_evidence: { text: "Mixed signals", cls: "text-[#93370D]" },
-  review: { text: "Needs review", cls: "text-[#93370D]" },
-  unknown: { text: "Not stated", cls: "text-muted" },
+const STATUS: Record<string, { text: string; mark: IconName; cls: string }> = {
+  confirmed_yes: { text: "Yes", mark: "check", cls: "bg-success-soft text-success" },
+  confirmed_no: { text: "No", mark: "close", cls: "bg-danger-soft text-danger" },
+  conflicting_evidence: { text: "Mixed signals", mark: "alert", cls: "bg-warning-soft text-warning" },
+  review: { text: "Needs review", mark: "alert", cls: "bg-warning-soft text-warning" },
+  unknown: { text: "Not stated", mark: "info", cls: "bg-[#EEF2EF] text-muted" },
 };
 
 function Lines({ lines }: { lines: string[] }) {
   const [open, setOpen] = useState(false);
   if (!lines.length) return null;
+  const cut = (l: string) => (l.length > 240 ? `${l.slice(0, 240)}…` : l);
+  const shown = open ? lines : lines.slice(0, 1);
   return (
-    <span className="inline-flex flex-col">
-      <button
-        type="button"
-        onClick={() => setOpen(!open)}
-        aria-expanded={open}
-        className="self-start text-[11px] font-semibold text-brand bg-transparent border-0 p-0 cursor-pointer"
-      >
-        {open ? "hide" : "why?"}
-      </button>
-      {open ? (
-        <ul className="m-0 mt-0.5 pl-4 flex flex-col gap-0.5">
-          {lines.map((l) => (
-            <li key={l} className="text-xs text-muted italic">{l.length > 240 ? `${l.slice(0, 240)}…` : l}</li>
-          ))}
-        </ul>
+    <div className="flex flex-col gap-1 mt-1">
+      {shown.map((l) => (
+        <q key={l} className="block text-[13px] leading-snug text-muted pl-3 border-l-2 border-line-strong">{cut(l)}</q>
+      ))}
+      {lines.length > 1 ? (
+        <button type="button" onClick={() => setOpen(!open)} aria-expanded={open} className="self-start text-xs font-semibold text-brand bg-transparent border-0 p-0 min-h-6 cursor-pointer">
+          {open ? "Show less" : `Show ${lines.length - 1} more`}
+        </button>
       ) : null}
-    </span>
+    </div>
   );
 }
 
@@ -68,13 +61,12 @@ function CompanyAnswer({ jobId, memory }: { jobId: number; memory: CompanyMemory
       qc.invalidateQueries({ queryKey: ["jobs"] });
     },
   });
-  const btn = "min-h-9 px-3 rounded-lg border text-sm font-semibold cursor-pointer disabled:opacity-60";
   return (
-    <div className="rounded-lg border border-line px-4 py-3 flex flex-col gap-2">
+    <div className="rounded-xl bg-[#F7FAF8] border border-line px-4 py-3 flex flex-col gap-2">
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <h4 className="m-0 text-xs font-semibold text-muted">What the company told us</h4>
+        <h4 className="m-0 text-xs font-bold uppercase tracking-wide text-muted">What the company told us</h4>
         {!open ? (
-          <button type="button" onClick={() => setOpen(true)} className="text-xs font-semibold text-brand bg-transparent border-0 p-0 cursor-pointer">
+          <button type="button" onClick={() => setOpen(true)} className="text-xs font-semibold text-brand bg-transparent border-0 p-0 min-h-6 cursor-pointer">
             {memory ? "change" : "record an answer"}
           </button>
         ) : null}
@@ -96,25 +88,17 @@ function CompanyAnswer({ jobId, memory }: { jobId: number; memory: CompanyMemory
             onChange={(ev) => setNote(ev.target.value)}
             maxLength={500}
             placeholder="Note (who said it, how): no personal data"
-            className="min-h-9 px-3 border border-[#D0D5DD] rounded-lg text-sm"
+            aria-label="Note about the company's answer"
+            className={inputCls}
           />
+          <p className="m-0 text-xs text-muted">This answer re-checks every job of this company.</p>
           <div className="flex flex-wrap gap-2">
-            <button type="button" disabled={m.isPending} onClick={() => m.mutate("yes")} className={`${btn} border-[#11692F] text-[#11692F] bg-white`}>
-              India delivery OK
-            </button>
-            <button type="button" disabled={m.isPending} onClick={() => m.mutate("no")} className={`${btn} border-[#B42318] text-[#B42318] bg-white`}>
-              No India delivery
-            </button>
-            {memory ? (
-              <button type="button" disabled={m.isPending} onClick={() => m.mutate(null)} className={`${btn} border-[#D0D5DD] text-body bg-white`}>
-                Forget the answer
-              </button>
-            ) : null}
-            <button type="button" onClick={() => setOpen(false)} className="text-sm text-muted bg-transparent border-0 cursor-pointer">
-              Cancel
-            </button>
+            <Button size="sm" variant="primary" icon="check" disabled={m.isPending} onClick={() => m.mutate("yes")}>India delivery OK</Button>
+            <Button size="sm" variant="danger" icon="close" disabled={m.isPending} onClick={() => m.mutate("no")}>No India delivery</Button>
+            {memory ? <Button size="sm" disabled={m.isPending} onClick={() => m.mutate(null)}>Forget the answer</Button> : null}
+            <Button size="sm" variant="ghost" onClick={() => setOpen(false)}>Cancel</Button>
           </div>
-          {m.error ? <p className="m-0 text-xs text-[#B42318]">Not saved: {String((m.error as Error).message)}</p> : null}
+          {m.error ? <p role="alert" className="m-0 text-xs text-danger">Not saved: {String((m.error as Error).message)}</p> : null}
         </div>
       ) : null}
       {m.data ? <p className="m-0 text-xs text-muted">Saved. {m.data.jobs} jobs of this company re-checked, {m.data.changed} changed label.</p> : null}
@@ -123,68 +107,60 @@ function CompanyAnswer({ jobId, memory }: { jobId: number; memory: CompanyMemory
 }
 
 export default function EligibilityBlock({ e, jobId }: { e: JobEligibility | null | undefined; jobId?: number }) {
-  if (!e) return null;
+  if (!e) {
+    return (
+      <Card className="flex flex-col gap-2 border-dashed">
+        <h2 className="m-0 text-base font-bold">Can we deliver this from India?</h2>
+        <p className="m-0 text-sm text-muted">Not checked yet. New jobs are checked after each fetch.</p>
+      </Card>
+    );
+  }
   const style = ELIGIBILITY[e.label];
   return (
-    <section aria-labelledby="eligibility-title" className="bg-white border border-line rounded-xl p-6 flex flex-col gap-4">
-      <div className="flex flex-wrap items-baseline justify-between gap-2">
-        <h3 id="eligibility-title" className="m-0 text-base font-semibold">India eligibility</h3>
-        <span className="text-xs text-muted">
-          Checked by our rules{e.version ? ` (v${e.version})` : ""}{e.assessed_at ? ` on ${formatDate(e.assessed_at)}` : ""}
-        </span>
+    <Card padded={false} as="section" aria-labelledby="eligibility-title" className="overflow-hidden">
+      <div className="px-5 sm:px-6 py-4 flex flex-wrap items-center justify-between gap-3 border-b border-line">
+        <h2 id="eligibility-title" className="m-0 text-base font-bold">Can we deliver this from India?</h2>
+        <EligibilityBadge label={e.label} title={false} />
       </div>
-
-      <div className="flex flex-col gap-1.5">
-        <span className="flex flex-wrap items-center gap-2">
-          <EligibilityBadge label={e.label} title={false} />
-          {e.india_based ? <span className="text-xs text-muted">Job located in India</span> : null}
-        </span>
-        {style ? <p className="m-0 text-sm text-body">{style.hint}</p> : null}
+      <div className="px-5 sm:px-6 py-4 flex flex-col gap-4">
+        {style ? <p className="m-0 text-sm text-body">{style.hint}{e.india_based ? " The job itself is located in India." : ""}</p> : null}
+        <ul className="m-0 p-0 list-none flex flex-col gap-3">
+          {e.checks.map((c) => {
+            const st = STATUS[c.status ?? "unknown"] ?? STATUS.unknown;
+            return (
+              <li key={c.name} className="flex gap-3">
+                <span className={`w-7 h-7 shrink-0 rounded-lg flex items-center justify-center ${st.cls}`}><Icon name={st.mark} size={15} /></span>
+                <div className="min-w-0 flex-1">
+                  <div className="text-sm"><strong className="text-ink">{CHECK_NAMES[c.name] ?? c.name}</strong> <span className="text-muted">· {st.text}</span></div>
+                  <Lines lines={[...c.lines, ...c.notes]} />
+                </div>
+              </li>
+            );
+          })}
+        </ul>
+        {e.reasons.length ? (
+          <div className="flex flex-col gap-1">
+            <h3 className="m-0 text-xs font-bold uppercase tracking-wide text-muted">Why this label</h3>
+            <ul className="m-0 pl-4 flex flex-col gap-0.5">
+              {e.reasons.map((r) => <li key={r} className="text-sm text-body break-words">{r.length > 240 ? `${r.slice(0, 240)}…` : r}</li>)}
+            </ul>
+          </div>
+        ) : null}
+        {e.notes.length ? (
+          <div className="flex flex-col gap-1">
+            <h3 className="m-0 text-xs font-bold uppercase tracking-wide text-muted">Notes (travel, time zone, rate)</h3>
+            <ul className="m-0 pl-4 flex flex-col gap-0.5">{e.notes.map((n) => <li key={n} className="text-sm text-body">{n}</li>)}</ul>
+          </div>
+        ) : null}
+        {e.question ? (
+          <div className="rounded-xl bg-brand-soft px-4 py-3 flex gap-3">
+            <Icon name="info" size={18} className="text-brand mt-0.5" />
+            <div><h3 className="m-0 text-xs font-bold uppercase tracking-wide text-brand-dark">Ask the company</h3><p className="m-0 mt-0.5 text-sm text-body">{e.question}</p></div>
+          </div>
+        ) : null}
+        {jobId ? <CompanyAnswer jobId={jobId} memory={e.company_memory} /> : null}
+        <p className="m-0 text-xs text-muted">Checked by our rules{e.version ? ` (v${e.version})` : ""}{e.assessed_at ? ` on ${formatDate(e.assessed_at)}` : ""}.</p>
       </div>
-
-      {e.reasons.length ? (
-        <div className="flex flex-col gap-1">
-          <h4 className="m-0 text-xs font-medium text-muted">Why</h4>
-          <ul className="m-0 pl-4 flex flex-col gap-0.5">
-            {e.reasons.map((r) => (
-              <li key={r} className="text-sm text-body break-words">{r.length > 240 ? `${r.slice(0, 240)}…` : r}</li>
-            ))}
-          </ul>
-        </div>
-      ) : null}
-
-      <dl className="m-0 flex flex-wrap gap-x-8 gap-y-3">
-        {e.checks.map((c) => {
-          const st = STATUS[c.status ?? "unknown"] ?? STATUS.unknown;
-          return (
-            <div key={c.name} className="flex flex-col gap-0.5 min-w-[140px]">
-              <dt className="text-xs font-medium text-muted">{CHECK_NAMES[c.name] ?? c.name}</dt>
-              <dd className={`m-0 text-sm font-semibold flex items-baseline gap-2 flex-wrap ${st.cls}`}>
-                {st.text}
-                <Lines lines={[...c.lines, ...c.notes]} />
-              </dd>
-            </div>
-          );
-        })}
-      </dl>
-
-      {e.notes.length ? (
-        <div className="flex flex-col gap-1">
-          <h4 className="m-0 text-xs font-medium text-muted">Notes (travel, time zone, rate)</h4>
-          <ul className="m-0 pl-4 flex flex-col gap-0.5">
-            {e.notes.map((n) => <li key={n} className="text-sm text-body">{n}</li>)}
-          </ul>
-        </div>
-      ) : null}
-
-      {jobId ? <CompanyAnswer jobId={jobId} memory={e.company_memory} /> : null}
-
-      {e.question ? (
-        <div className="rounded-lg bg-[#EEF2FF] px-4 py-3 flex flex-col gap-1">
-          <h4 className="m-0 text-xs font-semibold text-brand">Ask the company</h4>
-          <p className="m-0 text-sm text-body">{e.question}</p>
-        </div>
-      ) : null}
-    </section>
+    </Card>
   );
 }
