@@ -54,6 +54,7 @@ ALLOWED_OUTBOUND = {
     "ats/gdkn.py": "read: GDKN job search form takes POST",
     "ats/techmahindra.py": "read: Tech Mahindra job search form takes POST",
     "targets/ats_detect.py": "read: one Workday search to detect a careers site",
+    "demand/usaspending.py": "read: USAspending.gov award search API takes POST (public, no account)",
 }
 
 

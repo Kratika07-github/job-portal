@@ -159,7 +159,10 @@ def agent4(now: datetime) -> list[dict]:
             _c("Open opportunities", f"{open_t:,}", "info"),
             _c("News signals (SEC EDGAR)", "on" if get_settings().edgar_store_enabled else "off", "off"
                if not get_settings().edgar_store_enabled else "ok",
-               None if get_settings().edgar_store_enabled else "Off until approved (P score stays 0)")]
+               None if get_settings().edgar_store_enabled else "Off until approved"),
+            _c("News signals (USAspending contracts)", "on" if get_settings().usaspending_enabled else "off",
+               "ok" if get_settings().usaspending_enabled else "off",
+               None if get_settings().usaspending_enabled else "USASPENDING_ENABLED=false")]
 
 
 def agent5(now: datetime) -> list[dict]:

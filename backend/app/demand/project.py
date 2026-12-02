@@ -34,7 +34,7 @@ HIRING_TYPES = ("hiring_velocity", "demand_recurrence")
 LABELS = {"contract_award": "contract award", "material_agreement": "major agreement signed",
           "migration": "technology migration", "expansion": "expansion", "acquisition": "acquisition",
           "product_launch": "product launch", "funding": "funding", "leadership_change": "leadership change"}
-SOURCE_LABELS = {"sec_edgar": "SEC 8-K"}
+SOURCE_LABELS = {"sec_edgar": "SEC 8-K", "usaspending": "US federal contract, USAspending.gov"}
 
 
 def _day(v) -> date | None:
@@ -115,8 +115,8 @@ def load(company_keys, today: date) -> dict[str, list[dict]]:
 def news_enabled() -> bool:
     """Is any news source switched on (the score's maximum is 100 then, else 70)."""
     try:
-        from app.demand import edgar
+        from app.demand import edgar, usaspending
 
-        return edgar.store_enabled()
+        return edgar.store_enabled() or usaspending.enabled()
     except Exception:
         return False

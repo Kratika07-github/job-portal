@@ -42,6 +42,9 @@ class Settings(BaseSettings):
     # agreements of tracked companies are saved in demand_signals. SEC asks for a name and an email in the User-Agent.
     edgar_store_enabled: bool = False
     sec_user_agent: str | None = None  # e.g. "Ziventra Varsha name@ziventra.com"
+    # Agent 4 news source 2 (app/demand/usaspending.py): new US federal IT contract awards to tracked companies.
+    # Public and free, no key. OFF until switched on, like EDGAR.
+    usaspending_enabled: bool = False
     demand_daily_enabled: bool = True  # Agent 4 once a day after a fetch: ledger, snapshots, triggers (app/ingest/demand_daily.py)
     jobs_keep_days: int = 7  # after every fetch, jobs posted more than N days ago are deleted (0 = keep all)
     jobs_english_only: bool = True  # jobs written in another language are not stored (app/ingest/language.py) ...

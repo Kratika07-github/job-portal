@@ -667,6 +667,12 @@ def _after_steps(started: datetime, targets_before: dict, log) -> None:
         _edgar_daily(log)
     except Exception as exc:
         log(f"[edgar] not run: {exc}")
+    try:  # Agent 4 news (USAspending.gov contract awards): once a day, only while USASPENDING_ENABLED is on
+        from app.demand.usaspending import run_daily as usaspending_daily
+
+        usaspending_daily(log)
+    except Exception as exc:
+        log(f"[usaspending] not run: {exc}")
     now = datetime.now(timezone.utc)
     keep_days = settings.jobs_keep_days
     if keep_days > 0:  # jobs posted more than JOBS_KEEP_DAYS days ago are removed after every run
