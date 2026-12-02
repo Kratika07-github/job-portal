@@ -16,7 +16,7 @@ const FIELD_LABELS: Record<string, string> = {
   company: "Company", location: "Location", countries: "Countries", employment: "Employment", salary: "Salary",
   tags: "Tags", description: "Description", apply_url: "Apply URL", posted: "Posted",
 };
-const cellCls = (v: number) => (v >= 90 ? "bg-success-soft text-success" : v >= 50 ? "bg-[#EEF2EF] text-body" : "bg-orange-soft text-orange");
+const cellCls = (v: number) => (v >= 90 ? "bg-success-soft text-success" : v >= 50 ? "bg-[#F0ECE6] text-body" : "bg-orange-soft text-orange");
 const BOARD_PROVIDERS: AtsBoard["provider"][] = ["greenhouse", "lever", "ashby", "workday", "smartrecruiters", "workable_board", "recruitee", "personio", "teamtailor", "breezy", "bamboohr", "rippling"];
 
 function SourceRow({ src }: { src: Source }) {
@@ -75,7 +75,7 @@ function AddBoard() {
   });
   const submit = (e: FormEvent) => { e.preventDefault(); if (slug.trim()) m.mutate(); };
   return (
-    <form onSubmit={submit} className="flex flex-wrap items-end gap-3 p-4 rounded-2xl bg-[#F7FAF8] border border-line">
+    <form onSubmit={submit} className="flex flex-wrap items-end gap-3 p-4 rounded-2xl bg-[#F7F4F0] border border-line">
       <div className="flex flex-col gap-1.5 flex-[1_1_160px]">
         <label htmlFor="b-prov" className={labelCls}>ATS</label>
         <select id="b-prov" value={provider} onChange={(e) => setProvider(e.target.value)} className={selectCls}>

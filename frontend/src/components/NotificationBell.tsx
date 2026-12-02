@@ -101,7 +101,7 @@ export default function NotificationBell() {
         aria-haspopup="dialog"
         aria-expanded={open}
         aria-label={unread ? `Notifications, ${unread} unread` : "Notifications"}
-        className="relative w-10 h-10 shrink-0 flex items-center justify-center rounded-lg bg-transparent border-0 text-body cursor-pointer hover:bg-canvas"
+        className="relative w-11 h-11 shrink-0 flex items-center justify-center rounded-full bg-forest-2 border border-forest-3 text-[#F3F1EE] cursor-pointer hover:bg-forest-3"
       >
         <svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
           <path d="M18 8a6 6 0 0 0-12 0c0 7-3 9-3 9h18s-3-2-3-9" />

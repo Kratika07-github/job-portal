@@ -230,7 +230,7 @@ export default function Targets() {
                       </td>
                     </tr>
                     {openContacts === t.id ? (
-                      <tr className="bg-[#F7FAF8]"><td colSpan={8} className="px-5 py-3"><TargetContacts id={t.id} /></td></tr>
+                      <tr className="bg-[#F7F4F0]"><td colSpan={8} className="px-5 py-3"><TargetContacts id={t.id} /></td></tr>
                     ) : null}
                   </Fragment>
                 ))}

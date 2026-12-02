@@ -26,7 +26,7 @@ const STATUS: Record<string, { text: string; mark: IconName; cls: string }> = {
   confirmed_no: { text: "No", mark: "close", cls: "bg-danger-soft text-danger" },
   conflicting_evidence: { text: "Mixed signals", mark: "alert", cls: "bg-warning-soft text-warning" },
   review: { text: "Needs review", mark: "alert", cls: "bg-warning-soft text-warning" },
-  unknown: { text: "Not stated", mark: "info", cls: "bg-[#EEF2EF] text-muted" },
+  unknown: { text: "Not stated", mark: "info", cls: "bg-[#F0ECE6] text-muted" },
 };
 
 function Lines({ lines }: { lines: string[] }) {
@@ -62,7 +62,7 @@ function CompanyAnswer({ jobId, memory }: { jobId: number; memory: CompanyMemory
     },
   });
   return (
-    <div className="rounded-xl bg-[#F7FAF8] border border-line px-4 py-3 flex flex-col gap-2">
+    <div className="rounded-xl bg-[#F7F4F0] border border-line px-4 py-3 flex flex-col gap-2">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <h4 className="m-0 text-xs font-bold uppercase tracking-wide text-muted">What the company told us</h4>
         {!open ? (

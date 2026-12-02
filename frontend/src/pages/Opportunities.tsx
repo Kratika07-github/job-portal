@@ -181,7 +181,7 @@ export default function Opportunities({ user }: { user: User }) {
             <button key={t.value || "open"} type="button" role="tab" aria-selected={on} onClick={() => update({ status: t.value })}
               className={`inline-flex items-center gap-2 min-h-10 px-3.5 rounded-xl text-[13px] font-semibold cursor-pointer border ${on ? "bg-forest text-white border-forest" : "bg-white text-body border-line-strong hover:border-brand"}`}>
               {t.label}
-              {n != null ? <span className={`px-1.5 rounded-md text-[11px] tnum ${on ? "bg-forest-3 text-lime" : "bg-[#EEF2EF] text-muted"}`}>{n}</span> : null}
+              {n != null ? <span className={`px-1.5 rounded-md text-[11px] tnum ${on ? "bg-forest-3 text-lime" : "bg-[#F0ECE6] text-muted"}`}>{n}</span> : null}
             </button>
           );
         })}
@@ -251,7 +251,7 @@ export default function Opportunities({ user }: { user: User }) {
               <tbody>
                 {list.data.items.map((o) => (
                   <Fragment key={o.id}>
-                    <tr className={`align-top cursor-pointer hover:bg-hover ${open === o.id ? "bg-[#F7FAF8]" : ""}`} onClick={() => setOpen(open === o.id ? null : o.id)}>
+                    <tr className={`align-top cursor-pointer hover:bg-hover ${open === o.id ? "bg-[#F7F4F0]" : ""}`} onClick={() => setOpen(open === o.id ? null : o.id)}>
                       <td className={tdCls}>
                         <button type="button" aria-expanded={open === o.id} aria-controls={`opp-${o.id}`}
                           onClick={(e) => { e.stopPropagation(); setOpen(open === o.id ? null : o.id); }}
@@ -281,7 +281,7 @@ export default function Opportunities({ user }: { user: User }) {
                       </td>
                     </tr>
                     {open === o.id ? (
-                      <tr id={`opp-${o.id}`} className="bg-[#F7FAF8]">
+                      <tr id={`opp-${o.id}`} className="bg-[#F7F4F0]">
                         <td colSpan={7} className="px-5 py-5 border-b border-line"><OpportunityPanel id={o.id} user={user} /></td>
                       </tr>
                     ) : null}

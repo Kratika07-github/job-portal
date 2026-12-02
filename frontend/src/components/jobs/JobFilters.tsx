@@ -1,9 +1,9 @@
-import type { ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 
 import type { IntelFacets, NameCount } from "../../api";
 import { ENGAGEMENT_LABELS, JOB_TYPE_LABELS, label, ROLE_FAMILY_LABELS, SENIORITY_LABELS, WORKPLACE_LABELS } from "../../lib/format";
 import { ELIGIBILITY_COLOR, ELIGIBILITY_ORDER } from "../../lib/labels";
-import { Button, Icon, inputCls, selectCls } from "../kit";
+import { Icon, inputCls } from "../kit";
 import { SOURCE_NAMES } from "../ui";
 
 /** The values every Job Explorer filter reads from the URL (names unchanged from the old page). */
@@ -21,53 +21,76 @@ export const POSTED = [
 ];
 export const JOB_TYPES = ["full_time", "contract", "contract_to_hire", "part_time", "internship", "none"];
 
-function Group({ title, children, hint }: { title: string; children: ReactNode; hint?: string }) {
-  return (
-    <div className="py-4 border-t border-line-soft first:border-t-0 first:pt-0">
-      <fieldset className="m-0 p-0 border-0 min-w-0 flex flex-col gap-1.5">
-        <legend className="p-0 mb-2 text-xs font-bold uppercase tracking-[0.06em] text-muted">{title}</legend>
-        {hint ? <p className="m-0 -mt-1 mb-1 text-xs text-muted">{hint}</p> : null}
-        {children}
-      </fieldset>
-    </div>
-  );
-}
+const fmt = (n: number | undefined) => (n == null ? "" : n.toLocaleString("en-IN"));
 
-function Check({ checked, onChange, children, count, swatch }: { checked: boolean; onChange: (v: boolean) => void; children: ReactNode; count?: number; swatch?: string }) {
-  return (
-    <label className="flex items-center gap-2.5 min-h-9 px-1 -mx-1 rounded-lg text-sm text-body cursor-pointer hover:bg-hover">
-      <input type="checkbox" checked={checked} onChange={(e) => onChange(e.target.checked)} className="w-[18px] h-[18px] accent-[var(--color-brand)]" />
-      {swatch ? <span aria-hidden="true" className="w-2.5 h-2.5 rounded-[3px]" style={{ background: swatch }} /> : null}
-      <span className="flex-1">{children}</span>
-      {count != null ? <span className="text-xs text-muted tnum">{count.toLocaleString()}</span> : null}
-    </label>
-  );
-}
+/* ---------- one dropdown button in the bar ---------- */
 
-function Radio({ name, value, current, onChange, children }: { name: string; value: string; current: string; onChange: (v: string) => void; children: ReactNode }) {
-  return (
-    <label className="flex items-center gap-2.5 min-h-9 px-1 -mx-1 rounded-lg text-sm text-body cursor-pointer hover:bg-hover">
-      <input type="radio" name={name} checked={current === value} onChange={() => onChange(value)} className="w-[18px] h-[18px] accent-[var(--color-brand)]" />
-      {children}
-    </label>
-  );
-}
-
-function FacetSelect({ id, label: text, value, options, labels, all, onChange }: {
-  id: string; label: string; value: string; options: NameCount[]; labels: Record<string, string>; all: string; onChange: (v: string) => void;
+function Drop({ text, value, active, children, wide = false }: {
+  text: string; value?: string; active: boolean; children: (close: () => void) => ReactNode; wide?: boolean;
 }) {
+  const [open, setOpen] = useState(false);
+  const ref = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (!open) return;
+    const away = (e: MouseEvent) => { if (ref.current && !ref.current.contains(e.target as Node)) setOpen(false); };
+    const esc = (e: KeyboardEvent) => e.key === "Escape" && setOpen(false);
+    document.addEventListener("mousedown", away);
+    document.addEventListener("keydown", esc);
+    return () => { document.removeEventListener("mousedown", away); document.removeEventListener("keydown", esc); };
+  }, [open]);
   return (
-    <div className="flex flex-col gap-1.5">
-      <label htmlFor={id} className="text-[13px] font-semibold text-body">{text}</label>
-      <select id={id} value={value} onChange={(e) => onChange(e.target.value)} className={`${selectCls} ${value ? "border-brand font-semibold" : ""}`}>
-        <option value="">{all}</option>
-        {options.map((o) => <option key={o.name} value={o.name}>{label(labels, o.name)} ({o.count.toLocaleString()})</option>)}
-      </select>
+    <div ref={ref} className="relative">
+      <button
+        type="button"
+        aria-haspopup="true"
+        aria-expanded={open}
+        onClick={() => setOpen((v) => !v)}
+        className={`inline-flex items-center gap-1.5 h-10 pl-4 pr-3 rounded-full border text-[13px] font-semibold cursor-pointer whitespace-nowrap transition-colors ${
+          active ? "bg-forest text-white border-forest" : "bg-white text-body border-line-strong hover:border-ink"
+        }`}
+      >
+        {text}
+        {value ? <span className={active ? "text-lime" : "text-muted"}>{value}</span> : null}
+        <Icon name="chevronDown" size={15} />
+      </button>
+      {open ? (
+        <div className={`absolute left-0 top-[calc(100%+6px)] z-40 ${wide ? "w-80" : "w-64"} max-h-80 overflow-y-auto p-1.5 rounded-2xl bg-white border border-line shadow-[var(--shadow-pop)] flex flex-col`}>
+          {children(() => setOpen(false))}
+        </div>
+      ) : null}
     </div>
   );
 }
 
-export default function JobFilters({ f, update, facets, countries, typeCount, locInput, setLocInput, onClose, activeCount }: {
+function Opt({ on, onClick, children, count }: { on: boolean; onClick: () => void; children: ReactNode; count?: number }) {
+  return (
+    <button
+      type="button"
+      role="menuitemcheckbox"
+      aria-checked={on}
+      onClick={onClick}
+      className={`flex items-center gap-2.5 w-full min-h-10 px-3 rounded-xl border-0 text-left text-sm cursor-pointer ${on ? "bg-brand-soft text-brand-dark font-semibold" : "bg-transparent text-body hover:bg-hover"}`}
+    >
+      <span className="w-4 shrink-0 flex justify-center">{on ? <Icon name="check" size={15} /> : null}</span>
+      <span className="flex-1 min-w-0 truncate">{children}</span>
+      {count != null ? <span className="text-xs text-muted tnum">{fmt(count)}</span> : null}
+    </button>
+  );
+}
+
+function single(options: NameCount[] | undefined, labels: Record<string, string>, current: string, all: string, pick: (v: string) => void) {
+  return (close: () => void) => (
+    <>
+      <Opt on={!current} onClick={() => { pick(""); close(); }}>{all}</Opt>
+      {(options ?? []).map((o) => (
+        <Opt key={o.name} on={current === o.name} count={o.count} onClick={() => { pick(o.name); close(); }}>{label(labels, o.name)}</Opt>
+      ))}
+    </>
+  );
+}
+
+/** Horizontal filter bar for the Job Explorer: eligibility pills on top, compact dropdowns below. */
+export default function JobFilters({ f, update, facets, countries, typeCount, locInput, setLocInput, activeCount }: {
   f: JobFilterState;
   update: (changes: Record<string, string>) => void;
   facets: IntelFacets | undefined;
@@ -75,98 +98,124 @@ export default function JobFilters({ f, update, facets, countries, typeCount, lo
   typeCount: (t: string) => number | undefined;
   locInput: string;
   setLocInput: (v: string) => void;
-  onClose: () => void;
   activeCount: number;
 }) {
   const eligCounts = new Map((facets?.eligibility ?? []).map((e) => [e.name, e.count]));
-  const toggleElig = (name: string, on: boolean) => update({ elig: (on ? [...f.elig, name] : f.elig.filter((x) => x !== name)).join(",") });
-  const toggleType = (t: string, on: boolean) => update({ type: (on ? [...f.types, t] : f.types.filter((x) => x !== t)).join(",") });
+  const toggleElig = (name: string) => update({ elig: (f.elig.includes(name) ? f.elig.filter((x) => x !== name) : [...f.elig, name]).join(",") });
+  const toggleType = (t: string) => update({ type: (f.types.includes(t) ? f.types.filter((x) => x !== t) : [...f.types, t]).join(",") });
   const clearAll = () => update({
     elig: "", posted: "", type: "", remote: "", email: "", vendor: "", tech: "", role: "", wm: "", eng: "", level: "", unique: "",
     country: "", source: "", salary: "", location: "",
   });
+  const signals = [f.applyEmail, f.vendor, f.hasSalary, f.unique, f.tech].filter(Boolean).length;
+  const countryName = (c: string) => (c === "unknown" ? "Not known" : c === "Multiple" ? "Several countries" : c);
 
   return (
-    <aside id="job-filters" aria-label="Filters" className="bg-white border border-line rounded-2xl shadow-[var(--shadow-card)] flex flex-col">
-      <div className="flex items-center justify-between gap-2 px-5 py-4 border-b border-line">
-        <h2 className="m-0 text-[15px] font-bold flex items-center gap-2"><Icon name="filter" size={16} />Filters{activeCount ? <span className="px-1.5 rounded-md bg-forest text-lime text-xs tnum">{activeCount}</span> : null}</h2>
-        <div className="flex items-center gap-1">
-          {activeCount ? <Button size="sm" variant="ghost" onClick={clearAll}>Clear all</Button> : null}
-          <button type="button" aria-label="Close filters" onClick={onClose} className="w-9 h-9 rounded-lg border border-line bg-white text-body flex items-center justify-center cursor-pointer hover:bg-hover">
-            <Icon name="close" size={16} />
-          </button>
+    <section id="job-filters" aria-label="Filters" className="bg-white border border-line rounded-[20px] p-3 sm:p-4 flex flex-col gap-3">
+      {facets?.eligibility?.length ? (
+        <div className="flex items-center gap-2 overflow-x-auto pb-0.5" role="group" aria-label="India eligibility">
+          <span className="shrink-0 pr-1 text-xs font-bold uppercase tracking-[0.06em] text-muted">India</span>
+          {ELIGIBILITY_ORDER.filter((e) => eligCounts.has(e)).map((e) => {
+            const on = f.elig.includes(e);
+            return (
+              <button
+                key={e}
+                type="button"
+                aria-pressed={on}
+                onClick={() => toggleElig(e)}
+                className={`shrink-0 inline-flex items-center gap-2 h-10 px-4 rounded-full border text-[13px] font-semibold cursor-pointer whitespace-nowrap transition-colors ${
+                  on ? "bg-forest text-white border-forest" : "bg-canvas text-body border-transparent hover:border-line-strong"
+                }`}
+              >
+                <span aria-hidden="true" className="w-2.5 h-2.5 rounded-full" style={{ background: ELIGIBILITY_COLOR[e] }} />
+                {e}
+                <span className={`tnum font-medium ${on ? "text-[#CFC7BD]" : "text-muted"}`}>{fmt(eligCounts.get(e))}</span>
+              </button>
+            );
+          })}
         </div>
-      </div>
-      <div className="px-5 py-4 flex flex-col">
-        {facets?.eligibility?.length ? (
-          <Group title="India eligibility" hint="Can we deliver it from India?">
-            {ELIGIBILITY_ORDER.filter((e) => eligCounts.has(e)).map((e) => (
-              <Check key={e} checked={f.elig.includes(e)} onChange={(on) => toggleElig(e, on)} count={eligCounts.get(e)} swatch={ELIGIBILITY_COLOR[e]}>{e}</Check>
-            ))}
-          </Group>
-        ) : null}
+      ) : null}
 
-        <Group title="Posted">
-          {POSTED.map((p) => <Radio key={p.value} name="posted" value={p.value} current={f.posted} onChange={(v) => update({ posted: v })}>{p.label}</Radio>)}
-        </Group>
+      <div className="flex flex-wrap items-center gap-2">
+        <Drop text="Posted" value={f.posted ? POSTED.find((p) => p.value === f.posted)?.label : undefined} active={!!f.posted}>
+          {(close) => POSTED.map((p) => <Opt key={p.value} on={f.posted === p.value} onClick={() => { update({ posted: p.value }); close(); }}>{p.label}</Opt>)}
+        </Drop>
 
-        <Group title="Job type" hint="From the listing">
-          {JOB_TYPES.map((t) => <Check key={t} checked={f.types.includes(t)} onChange={(on) => toggleType(t, on)} count={typeCount(t)}>{JOB_TYPE_LABELS[t]}</Check>)}
-        </Group>
+        <Drop text="Job type" value={f.types.length ? String(f.types.length) : undefined} active={f.types.length > 0}>
+          {() => JOB_TYPES.map((t) => <Opt key={t} on={f.types.includes(t)} count={typeCount(t)} onClick={() => toggleType(t)}>{JOB_TYPE_LABELS[t]}</Opt>)}
+        </Drop>
 
-        <Group title="Work model">
-          <Check checked={f.remote} onChange={(on) => update({ remote: on ? "1" : "" })} count={typeCount("remote")}>Listing marked remote</Check>
-          {facets ? (
-            <FacetSelect id="f-wm" label="From the post (AI)" value={f.wm} options={facets.work_model} labels={WORKPLACE_LABELS} all="Any" onChange={(v) => update({ wm: v })} />
-          ) : null}
-        </Group>
+        <Drop text="Work model" value={f.wm ? label(WORKPLACE_LABELS, f.wm) : f.remote ? "Remote" : undefined} active={!!f.wm || f.remote}>
+          {(close) => (
+            <>
+              <Opt on={f.remote} count={typeCount("remote")} onClick={() => update({ remote: f.remote ? "" : "1" })}>Listing marked remote</Opt>
+              {facets ? (
+                <>
+                  <span className="px-3 pt-2 pb-1 text-[11px] font-bold uppercase tracking-[0.06em] text-muted">From the post (AI)</span>
+                  {single(facets.work_model, WORKPLACE_LABELS, f.wm, "Any", (v) => update({ wm: v }))(close)}
+                </>
+              ) : null}
+            </>
+          )}
+        </Drop>
 
         {facets ? (
-          <Group title="Role & terms">
-            <div className="flex flex-col gap-3">
-              <Check checked={f.tech} onChange={(on) => update({ tech: on ? "1" : "" })} count={facets.tech}>Tech roles only</Check>
-              <FacetSelect id="f-role" label="Role family" value={f.role} options={facets.role_family} labels={ROLE_FAMILY_LABELS} all="All roles" onChange={(v) => update({ role: v })} />
-              <FacetSelect id="f-level" label="Seniority" value={f.level} options={facets.seniority} labels={SENIORITY_LABELS} all="Any level" onChange={(v) => update({ level: v })} />
-              <FacetSelect id="f-eng" label="Engagement (from the post)" value={f.eng} options={facets.engagement} labels={ENGAGEMENT_LABELS} all="Any" onChange={(v) => update({ eng: v })} />
-            </div>
-          </Group>
+          <>
+            <Drop text="Role" value={f.role ? label(ROLE_FAMILY_LABELS, f.role) : undefined} active={!!f.role} wide>
+              {single(facets.role_family, ROLE_FAMILY_LABELS, f.role, "All roles", (v) => update({ role: v }))}
+            </Drop>
+            <Drop text="Seniority" value={f.level ? label(SENIORITY_LABELS, f.level) : undefined} active={!!f.level}>
+              {single(facets.seniority, SENIORITY_LABELS, f.level, "Any level", (v) => update({ level: v }))}
+            </Drop>
+            <Drop text="Engagement" value={f.eng ? label(ENGAGEMENT_LABELS, f.eng) : undefined} active={!!f.eng}>
+              {single(facets.engagement, ENGAGEMENT_LABELS, f.eng, "Any", (v) => update({ eng: v }))}
+            </Drop>
+          </>
         ) : null}
 
-        <Group title="Location">
-          <div className="flex flex-col gap-3">
-            <div className="flex flex-col gap-1.5">
-              <label htmlFor="f-loc" className="text-[13px] font-semibold text-body">Location contains</label>
-              <input id="f-loc" type="search" value={locInput} onChange={(e) => setLocInput(e.target.value)} placeholder="Texas, Bengaluru, Remote" className={inputCls} />
-            </div>
-            <div className="flex flex-col gap-1.5">
-              <label htmlFor="f-country" className="text-[13px] font-semibold text-body">Country</label>
-              <select id="f-country" value={f.country} onChange={(e) => update({ country: e.target.value })} className={`${selectCls} ${f.country ? "border-brand font-semibold" : ""}`}>
-                <option value="">All countries</option>
-                {(countries ?? []).map((c) => (
-                  <option key={c.name} value={c.name}>
-                    {c.name === "unknown" ? "Not known" : c.name === "Multiple" ? "Several countries" : c.name} ({c.count.toLocaleString()})
-                  </option>
-                ))}
-              </select>
-            </div>
-          </div>
-        </Group>
+        <Drop text="Location" value={f.country ? countryName(f.country) : f.location || undefined} active={!!f.country || !!f.location} wide>
+          {(close) => (
+            <>
+              <div className="p-2">
+                <label htmlFor="f-loc" className="sr-only">Location contains</label>
+                <input id="f-loc" type="search" value={locInput} onChange={(e) => setLocInput(e.target.value)} placeholder="Texas, Bengaluru, Remote" className={inputCls} />
+              </div>
+              <span className="px-3 pt-1 pb-1 text-[11px] font-bold uppercase tracking-[0.06em] text-muted">Country</span>
+              <Opt on={!f.country} onClick={() => { update({ country: "" }); close(); }}>All countries</Opt>
+              {(countries ?? []).map((c) => (
+                <Opt key={c.name} on={f.country === c.name} count={c.count} onClick={() => { update({ country: c.name }); close(); }}>{countryName(c.name)}</Opt>
+              ))}
+            </>
+          )}
+        </Drop>
 
-        <Group title="Signals">
-          <Check checked={f.applyEmail} onChange={(on) => update({ email: on ? "1" : "" })}>Recruiter email in the post</Check>
-          <Check checked={f.vendor} onChange={(on) => update({ vendor: on ? "1" : "" })}>Company in our contact sheet</Check>
-          <Check checked={f.hasSalary} onChange={(on) => update({ salary: on ? "1" : "" })}>Salary given</Check>
-          <Check checked={f.unique} onChange={(on) => update({ unique: on ? "1" : "" })}>One posting per opening</Check>
-        </Group>
+        <Drop text="Signals" value={signals ? String(signals) : undefined} active={signals > 0} wide>
+          {() => (
+            <>
+              {facets ? <Opt on={f.tech} count={facets.tech} onClick={() => update({ tech: f.tech ? "" : "1" })}>Tech roles only</Opt> : null}
+              <Opt on={f.applyEmail} onClick={() => update({ email: f.applyEmail ? "" : "1" })}>Recruiter email in the post</Opt>
+              <Opt on={f.vendor} onClick={() => update({ vendor: f.vendor ? "" : "1" })}>Company in our contact sheet</Opt>
+              <Opt on={f.hasSalary} onClick={() => update({ salary: f.hasSalary ? "" : "1" })}>Salary given</Opt>
+              <Opt on={f.unique} onClick={() => update({ unique: f.unique ? "" : "1" })}>One posting per opening</Opt>
+            </>
+          )}
+        </Drop>
 
-        <Group title="Source">
-          <label htmlFor="f-source" className="sr-only">Source</label>
-          <select id="f-source" value={f.source} onChange={(e) => update({ source: e.target.value })} className={`${selectCls} ${f.source ? "border-brand font-semibold" : ""}`}>
-            <option value="">All sources</option>
-            {Object.entries(SOURCE_NAMES).map(([k, v]) => <option key={k} value={k}>{v}</option>)}
-          </select>
-        </Group>
+        <Drop text="Source" value={f.source ? SOURCE_NAMES[f.source] ?? f.source : undefined} active={!!f.source}>
+          {(close) => (
+            <>
+              <Opt on={!f.source} onClick={() => { update({ source: "" }); close(); }}>All sources</Opt>
+              {Object.entries(SOURCE_NAMES).map(([k, v]) => <Opt key={k} on={f.source === k} onClick={() => { update({ source: k }); close(); }}>{v}</Opt>)}
+            </>
+          )}
+        </Drop>
+
+        {activeCount ? (
+          <button type="button" onClick={clearAll} className="inline-flex items-center gap-1.5 h-10 px-3 rounded-full border-0 bg-transparent text-[13px] font-semibold text-brand cursor-pointer hover:underline">
+            <Icon name="close" size={14} />Clear all ({activeCount})
+          </button>
+        ) : null}
       </div>
-    </aside>
+    </section>
   );
 }

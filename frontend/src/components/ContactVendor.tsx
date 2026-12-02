@@ -82,7 +82,7 @@ function ContactRow({ c, job }: { c: VendorContact; job?: { title: string | null
         <span className="text-sm font-semibold text-body">{c.name || "Unnamed contact"}</span>
         {c.priority ? <span className="text-[11px] font-semibold text-muted">{c.priority}</span> : null}
         {c.tech ? (
-          <span className={`text-[11px] px-1.5 rounded ${c.tech_match ? "bg-success-soft text-success" : "bg-[#EEF2EF] text-muted"}`}>
+          <span className={`text-[11px] px-1.5 rounded ${c.tech_match ? "bg-success-soft text-success" : "bg-[#F0ECE6] text-muted"}`}>
             {c.tech}
           </span>
         ) : null}

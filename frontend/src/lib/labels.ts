@@ -12,11 +12,11 @@ const TONE: Record<string, Tone> = {
   Restricted: "danger",
 };
 export const ELIGIBILITY_COLOR: Record<string, string> = {
-  Eligible: "#1d8a55",
-  Likely: "#2fa38f",
+  Eligible: "#1D6B42",
+  Likely: "#0F6B63",
   Review: "#d9a23a",
-  Unconfirmed: "#b5c3bb",
-  "Location limited": "#e07b3a",
+  Unconfirmed: "#CFC7BD",
+  "Location limited": "#E8875A",
   Restricted: "#d64545",
 };
 export const eligibilityTone = (label: string | null | undefined): Tone => (label ? TONE[label] ?? "neutral" : "neutral");

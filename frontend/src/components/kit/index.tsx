@@ -1,5 +1,5 @@
 /**
- * Emerald Neo component kit: the only place buttons, cards, badges, stats, tabs, states and table styles are defined.
+ * Copper & Ink component kit: the only place buttons, cards, badges, stats, tabs, states and table styles are defined.
  * Pages compose these; they should not hand-roll colours.
  */
 import type { ReactNode } from "react";
@@ -17,7 +17,7 @@ export const inputCls =
   "min-h-11 box-border w-full px-3 border border-line-strong rounded-xl text-sm bg-white text-ink placeholder:text-subtle focus:border-brand focus:outline-none focus:ring-2 focus:ring-brand/20";
 export const selectCls = `${inputCls} pr-8 cursor-pointer`;
 export const labelCls = "text-[13px] font-semibold text-body";
-export const thCls = "py-3 px-3 text-left text-xs font-semibold uppercase tracking-wide text-muted bg-[#F7FAF8] border-b border-line whitespace-nowrap";
+export const thCls = "py-3 px-3 text-left text-xs font-semibold uppercase tracking-wide text-muted bg-[#F7F4F0] border-b border-line whitespace-nowrap";
 export const tdCls = "py-3 px-3 border-b border-line-soft align-middle";
 
 /* ---------- buttons ---------- */
@@ -30,10 +30,10 @@ const VARIANTS: Record<Variant, string> = {
   secondary: "bg-white text-ink border border-line-strong hover:bg-hover",
   ghost: "bg-transparent text-body border border-transparent hover:bg-hover",
   danger: "bg-white text-danger border border-danger-line hover:bg-danger-soft",
-  lime: "bg-lime text-forest border border-lime hover:brightness-95",
+  lime: "bg-brand text-white border border-brand hover:bg-brand-dark",
   dark: "bg-forest text-white border border-forest hover:bg-forest-2",
 };
-const SIZES: Record<Size, string> = { sm: "min-h-9 px-3 text-[13px] gap-1.5 rounded-lg", md: "min-h-11 px-4 text-sm gap-2 rounded-xl" };
+const SIZES: Record<Size, string> = { sm: "min-h-9 px-3.5 text-[13px] gap-1.5 rounded-full", md: "min-h-11 px-5 text-sm gap-2 rounded-full" };
 
 export function btnCls(variant: Variant = "secondary", size: Size = "md") {
   return `inline-flex items-center justify-center font-semibold no-underline cursor-pointer whitespace-nowrap transition-colors disabled:opacity-60 disabled:cursor-not-allowed ${VARIANTS[variant]} ${SIZES[size]}`;
@@ -108,13 +108,13 @@ export function StatCard({ label, value, hint, icon, tone = "light", to, loading
   label: string; value: ReactNode; hint?: ReactNode; icon?: IconName; tone?: "light" | "dark" | "brand"; to?: string; loading?: boolean;
 }) {
   const dark = tone === "dark";
-  const surface = dark ? "bg-forest text-white border-forest" : tone === "brand" ? "bg-brand-soft border-[#CBE6D8]" : "bg-white border-line";
+  const surface = dark ? "bg-forest text-white border-forest" : tone === "brand" ? "bg-brand-soft border-[#F3CDB9]" : "bg-white border-line";
   const body = (
     <>
       <div className="flex items-center justify-between gap-2">
         <span className={`text-[13px] font-semibold ${dark ? "text-on-forest" : "text-muted"}`}>{label}</span>
         {icon ? (
-          <span className={`w-8 h-8 rounded-lg flex items-center justify-center ${dark ? "bg-forest-3 text-lime" : "bg-brand-soft text-brand"}`}>
+          <span className={`w-8 h-8 rounded-full flex items-center justify-center ${dark ? "bg-brand text-white" : "bg-brand-soft text-brand"}`}>
             <Icon name={icon} size={16} />
           </span>
         ) : null}
@@ -125,7 +125,7 @@ export function StatCard({ label, value, hint, icon, tone = "light", to, loading
       {hint ? <span className={`text-xs ${dark ? "text-on-forest-muted" : "text-muted"}`}>{hint}</span> : null}
     </>
   );
-  const cls = `flex flex-col gap-2.5 p-5 rounded-2xl border shadow-[var(--shadow-card)] no-underline ${surface} ${dark ? "" : "text-ink"}`;
+  const cls = `flex flex-col gap-2.5 p-5 rounded-[20px] border shadow-[var(--shadow-card)] no-underline ${surface} ${dark ? "" : "text-ink"}`;
   return to ? <Link to={to} className={`${cls} hover:border-brand`}>{body}</Link> : <div className={cls}>{body}</div>;
 }
 
@@ -143,7 +143,7 @@ export function MiniStat({ label, value, hint }: { label: string; value: ReactNo
 
 export type Tone = "neutral" | "brand" | "success" | "warning" | "danger" | "info" | "orange" | "teal" | "dark" | "lime";
 const TONES: Record<Tone, string> = {
-  neutral: "bg-[#EEF2EF] text-body",
+  neutral: "bg-[#F0ECE6] text-body",
   brand: "bg-brand-soft text-brand-dark",
   success: "bg-success-soft text-success",
   warning: "bg-warning-soft text-warning",
@@ -185,7 +185,7 @@ export function Segmented<T extends string>({ value, options, onChange, label }:
   value: T; options: { value: T; label: ReactNode }[]; onChange: (v: T) => void; label: string;
 }) {
   return (
-    <div role="group" aria-label={label} className="inline-flex p-1 rounded-xl bg-[#E9F0EB] gap-1">
+    <div role="group" aria-label={label} className="inline-flex p-1 rounded-xl bg-[#F0ECE6] gap-1">
       {options.map((o) => (
         <button
           key={o.value}
@@ -272,7 +272,7 @@ export function Banner({ tone = "info", icon, children, action }: { tone?: "info
     info: "bg-info-soft text-info border-[#C9DFEE]",
     warning: "bg-warning-soft text-warning border-[#F0DDB4]",
     success: "bg-success-soft text-success border-[#C7E6D3]",
-    brand: "bg-brand-soft text-brand-dark border-[#CBE6D8]",
+    brand: "bg-brand-soft text-brand-dark border-[#F3CDB9]",
   }[tone];
   return (
     <div role="status" className={`flex flex-wrap items-center gap-3 px-4 py-3 rounded-xl border text-sm ${cls}`}>
@@ -285,13 +285,13 @@ export function Banner({ tone = "info", icon, children, action }: { tone?: "info
 
 /* ---------- pagination ---------- */
 
-function pageList(page: number, pages: number): (number | "…")[] {
+function pageList(page: number, pages: number): (number | "â€¦")[] {
   if (pages <= 7) return Array.from({ length: pages }, (_, i) => i + 1);
-  const out: (number | "…")[] = [1];
+  const out: (number | "â€¦")[] = [1];
   const lo = Math.max(2, page - 1), hi = Math.min(pages - 1, page + 1);
-  if (lo > 2) out.push("…");
+  if (lo > 2) out.push("â€¦");
   for (let p = lo; p <= hi; p++) out.push(p);
-  if (hi < pages - 1) out.push("…");
+  if (hi < pages - 1) out.push("â€¦");
   out.push(pages);
   return out;
 }
@@ -307,7 +307,7 @@ export function Pagination({ page, pages, onPage, summary }: { page: number; pag
             <Icon name="chevronLeft" size={16} />
           </button>
           {pageList(page, pages).map((p, i) =>
-            p === "…" ? <span key={`e${i}`} className="px-1">…</span> : (
+            p === "â€¦" ? <span key={`e${i}`} className="px-1">â€¦</span> : (
               <button
                 key={p}
                 type="button"

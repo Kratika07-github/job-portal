@@ -11,7 +11,6 @@ import { sourceName } from "../components/ui";
 import { ENGAGEMENT_LABELS, JOB_TYPE_LABELS, label, ROLE_FAMILY_LABELS, SENIORITY_LABELS, WORKPLACE_LABELS } from "../lib/format";
 
 const PAGE_SIZE = 24; // divisible by 2 and 3 so card rows end full
-const FILTERS_KEY = "ziventra.jobs.filtersOpen";
 type View = "cards" | "table" | "split";
 
 /** True on screens wide enough for the list + detail view side by side. */
@@ -42,17 +41,6 @@ export default function Jobs() {
   const wide = useWide();
   const viewParam = (get("view") || "cards") as View;
   const view: View = viewParam === "split" && !wide ? "cards" : viewParam;
-  const [filtersOpen, setFiltersOpen] = useState(() => {
-    try {
-      const saved = window.localStorage.getItem(FILTERS_KEY);
-      return saved ? saved === "1" : window.matchMedia("(min-width: 1024px)").matches; // closed by default on phones
-    } catch { return true; }
-  });
-  const setOpen = (v: boolean) => {
-    setFiltersOpen(v);
-    try { window.localStorage.setItem(FILTERS_KEY, v ? "1" : "0"); } catch { /* ignore */ }
-  };
-
   // Text inputs update the URL after a short pause, so we don't call the API on every key press.
   const [qInput, setQInput] = useState(q);
   const [locInput, setLocInput] = useState(f.location);
@@ -125,7 +113,7 @@ export default function Jobs() {
     <>
       <PageHeader
         title="Job Explorer"
-        subtitle={data ? `${data.total.toLocaleString()} jobs match · newest first` : "Every collected job, read by AI for engagement, W2/C2C, citizenship and India eligibility"}
+        subtitle={data ? `${data.total.toLocaleString()} jobs match \u00B7 newest first` : "Every collected job, read by AI for engagement, W2/C2C, citizenship and India eligibility"}
         actions={(
           <Segmented<View>
             label="Results view"
@@ -140,44 +128,22 @@ export default function Jobs() {
         )}
       />
 
-      <div className="flex flex-col lg:flex-row gap-5 items-start">
-        {filtersOpen ? (
-          <div className="w-full lg:w-[272px] lg:shrink-0 lg:sticky lg:top-20 lg:max-h-[calc(100vh-96px)] lg:overflow-y-auto rounded-2xl">
-            <JobFilters
-              f={f} update={update} facets={facets.data} countries={countries.data} typeCount={typeCount}
-              locInput={locInput} setLocInput={setLocInput} onClose={() => setOpen(false)} activeCount={chips.length}
-            />
-          </div>
-        ) : null}
+      <label className="flex items-center gap-2.5 h-12 px-4 rounded-full bg-white border border-line-strong focus-within:border-brand focus-within:ring-2 focus-within:ring-brand/20">
+        <Icon name="search" size={18} className="text-muted" />
+        <span className="sr-only">Search title, skills or company</span>
+        <input type="search" value={qInput} onChange={(e) => setQInput(e.target.value)} placeholder="Search title, skills or company, e.g. Salesforce, data engineer"
+          className="flex-1 min-w-0 border-0 outline-none bg-transparent text-[15px] text-ink placeholder:text-subtle" />
+      </label>
 
-        <section aria-labelledby="results" className="flex-1 min-w-0 w-full flex flex-col gap-4">
-          <div className="flex flex-wrap items-center gap-3">
-            {!filtersOpen ? (
-              <Button icon="filter" variant={chips.length ? "dark" : "secondary"} onClick={() => setOpen(true)} aria-controls="job-filters" aria-expanded={false}>
-                Filters{chips.length ? ` · ${chips.length} on` : ""}
-              </Button>
-            ) : null}
-            <label className="flex-1 min-w-[220px] flex items-center gap-2.5 h-11 px-3.5 rounded-xl bg-white border border-line-strong focus-within:border-brand focus-within:ring-2 focus-within:ring-brand/20">
-              <Icon name="search" size={17} className="text-muted" />
-              <span className="sr-only">Search title, skills or company</span>
-              <input type="search" value={qInput} onChange={(e) => setQInput(e.target.value)} placeholder="Search title, skills or company, e.g. Salesforce, data engineer"
-                className="flex-1 min-w-0 border-0 outline-none bg-transparent text-sm text-ink placeholder:text-subtle" />
-            </label>
-          </div>
+      <JobFilters
+        f={f} update={update} facets={facets.data} countries={countries.data} typeCount={typeCount}
+        locInput={locInput} setLocInput={setLocInput} activeCount={chips.length}
+      />
 
-          {chips.length ? (
-            <div className="flex flex-wrap items-center gap-2" aria-label="Active filters">
-              {chips.map((c) => (
-                <button key={c.key} type="button" onClick={() => update(c.clear)} aria-label={`Remove filter ${c.text}`}
-                  className="inline-flex items-center gap-1.5 min-h-8 pl-3 pr-2 rounded-lg bg-white border border-line-strong text-[13px] font-semibold text-body cursor-pointer hover:border-danger hover:text-danger">
-                  {c.text}<Icon name="close" size={13} />
-                </button>
-              ))}
-            </div>
-          ) : null}
-
+      <div className="flex flex-col gap-4">
+        <section aria-labelledby="results" className="min-w-0 w-full flex flex-col gap-4">
           <h2 id="results" className="m-0 text-sm font-semibold text-muted">
-            {data ? (data.total > 0 ? <>Showing <span className="text-ink tnum">{from}–{to}</span> of <span className="text-ink tnum">{data.total.toLocaleString()}</span></> : "No jobs match these filters") : "Loading jobs…"}
+            {data ? (data.total > 0 ? <>Showing <span className="text-ink tnum">{from}{"\u2013"}{to}</span> of <span className="text-ink tnum">{data.total.toLocaleString()}</span></> : "No jobs match these filters") : "Loading jobs\u2026"}
           </h2>
 
           {jobs.isError ? <ErrorState error={jobs.error} onRetry={() => jobs.refetch()} /> : null}

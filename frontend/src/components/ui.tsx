@@ -1,8 +1,8 @@
-import type { ReactNode } from "react";
+﻿import type { ReactNode } from "react";
 
 import { Badge, Card as KitCard, ErrorState, LoadingRows, PageHeader as KitPageHeader } from "./kit";
 
-/* Thin wrappers kept so every page shares the Emerald Neo kit (components/kit). */
+/* Thin wrappers kept so every page shares the Copper & Ink kit (components/kit). */
 
 export function Card({ children, className = "" }: { children: ReactNode; className?: string }) {
   return <KitCard className={className}>{children}</KitCard>;
@@ -94,6 +94,6 @@ export function ErrorBox({ error }: { error: unknown }) {
   return <ErrorState error={error} />;
 }
 
-export function Loading({ label = "Loading…" }: { label?: string }) {
+export function Loading({ label = "Loadingâ€¦" }: { label?: string }) {
   return <LoadingRows rows={3} label={label} />;
 }

@@ -1,61 +1,61 @@
 @import "tailwindcss";
 
-/* Emerald Neo design tokens. Every colour in the app comes from here. */
+/* Copper & Ink design tokens. Every colour in the app comes from here. */
 @theme {
   /* brand */
-  --color-brand: #0e7a55; /* emerald: primary actions, links, active states */
-  --color-brand-dark: #0a5c40;
-  --color-brand-soft: #e3f3ec;
-  --color-forest: #0b2a22; /* sidebar, dark bands */
-  --color-forest-2: #0f3529;
-  --color-forest-3: #1a4a3a;
-  --color-lime: #b8f36b; /* neon accent: only on dark surfaces or as a fill with dark text */
-  --color-on-forest: #d4eadf; /* body text on dark surfaces */
-  --color-on-forest-muted: #9fbfb1;
+  --color-brand: #c4471a; /* copper: primary actions, links, active states */
+  --color-brand-dark: #a83a12; /* copper hover / text on copper tint */
+  --color-brand-soft: #fceee6; /* copper tint */
+  --color-forest: #16130f; /* ink: header frame, dark bands, dark cards */
+  --color-forest-2: #2b2621; /* raised ink: nav pill track, inputs on ink */
+  --color-forest-3: #3a332c; /* borders and hover on ink */
+  --color-lime: #e8875a; /* bright copper: accents on ink, fills with ink text */
+  --color-on-forest: #e8e2da; /* body text on ink */
+  --color-on-forest-muted: #a39a90; /* muted text on ink */
 
-  /* neutrals */
-  --color-ink: #0b2a22;
-  --color-body: #1c3a30;
-  --color-muted: #4c5f56;
-  --color-subtle: #5f7168;
-  --color-line: #dfe8e2;
-  --color-line-strong: #c9d6ce;
-  --color-line-soft: #e9f0eb;
-  --color-canvas: #f4f7f5;
+  /* neutrals (warm paper and stone) */
+  --color-ink: #16130f;
+  --color-body: #2b2621;
+  --color-muted: #5c554d;
+  --color-subtle: #6e665d;
+  --color-line: #e6e0d8;
+  --color-line-strong: #d9d1c6;
+  --color-line-soft: #f0ece6;
+  --color-canvas: #f3f1ee;
   --color-surface: #ffffff;
-  --color-hover: #eef4f0;
+  --color-hover: #f6f3ef;
 
   /* status */
   --color-success: #1d6b42;
-  --color-success-soft: #e3f4ea;
+  --color-success-soft: #e6f4ec;
   --color-warning: #8a5a0b;
   --color-warning-soft: #fbf1dd;
-  --color-danger: #b42318;
-  --color-danger-soft: #fdecea;
-  --color-danger-line: #f6c9c3;
+  --color-danger: #a12a22;
+  --color-danger-soft: #fbe7e5;
+  --color-danger-line: #f3c4bf;
   --color-info: #1e5f8c;
   --color-info-soft: #e5f0f8;
-  --color-orange: #a8481b;
-  --color-orange-soft: #fcede4;
-  --color-teal: #1e6e5f;
-  --color-teal-soft: #dff1ed;
+  --color-orange: #a83a12;
+  --color-orange-soft: #fceee6;
+  --color-teal: #0f6b63;
+  --color-teal-soft: #e3f1ef;
 
   /* charts */
-  --color-chart-1: #0e7a55;
-  --color-chart-2: #5dbb8a;
-  --color-chart-3: #b8f36b;
+  --color-chart-1: #c4471a;
+  --color-chart-2: #0f6b63;
+  --color-chart-3: #e8875a;
   --color-chart-4: #1e5f8c;
-  --color-chart-5: #c9d6ce;
+  --color-chart-5: #cfc7bd;
 
   --font-sans: "Satoshi", "Figtree", system-ui, sans-serif;
   --font-display: "Satoshi", "Figtree", system-ui, sans-serif;
   --font-mono: "JetBrains Mono", ui-monospace, monospace;
 
-  --shadow-card: 0 1px 2px rgba(11, 42, 34, 0.04), 0 1px 3px rgba(11, 42, 34, 0.05);
-  --shadow-pop: 0 12px 32px rgba(11, 42, 34, 0.14);
+  --shadow-card: 0 1px 2px rgba(22, 19, 15, 0.04), 0 1px 3px rgba(22, 19, 15, 0.05);
+  --shadow-pop: 0 12px 32px rgba(22, 19, 15, 0.16);
 }
 
-html { -webkit-text-size-adjust: 100%; }
+html { -webkit-text-size-adjust: 100%; background: var(--color-forest); }
 body {
   margin: 0;
   background: var(--color-canvas);
@@ -69,7 +69,7 @@ body {
 @media (prefers-reduced-motion: reduce) { * { animation: none !important; transition: none !important; } }
 @keyframes shimmer { 0% { background-position: -400px 0; } 100% { background-position: 400px 0; } }
 .skeleton {
-  background: linear-gradient(90deg, var(--color-line-soft) 0px, #f7faf8 160px, var(--color-line-soft) 320px);
+  background: linear-gradient(90deg, var(--color-line-soft) 0px, #f7f4f0 160px, var(--color-line-soft) 320px);
   background-size: 800px 100%;
   animation: shimmer 1.4s linear infinite;
 }

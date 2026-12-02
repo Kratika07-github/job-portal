@@ -93,7 +93,7 @@ export default function JobInsights({ insights: i, hasSalary }: { insights: Insi
             {skills.map(({ s, must }) => (
               <span
                 key={`${s}-${must}`}
-                className={`px-2.5 py-1 rounded-lg text-xs font-semibold ${must ? "bg-forest text-white" : "bg-[#EEF2EF] text-body"}`}
+                className={`px-2.5 py-1 rounded-lg text-xs font-semibold ${must ? "bg-forest text-white" : "bg-[#F0ECE6] text-body"}`}
               >
                 {s}
               </span>
