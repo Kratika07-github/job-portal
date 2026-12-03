@@ -10,6 +10,7 @@ Two kinds of site, tried in this order (the kind that answers is remembered per 
              {"locale": "en_US", "pageNumber": 0, "sortBy": "date", "keywords": "", ...}
         -> {"jobSearchResult": [{"response": {id, unifiedStandardTitle, unifiedStandardStart ("11/19/26"),
             unifiedUrlTitle, jobLocationShort, jobLocationCountry | custCountryRegion, ...}}], "totalJobs"?}
+        no description in the list: new jobs get one request for their page (3 Dec: HCLTech and Wipro had none)
   html  classic sites: the search page, newest first, 25 (or 10) rows a page
         GET https://{host}/search/?q=&sortColumn=referencedate&sortDirection=desc&startrow=0
         rows: <tr class="data-row"> a.jobTitle-link (href /job/.../{id}/), span.jobLocation, span.jobDate;
@@ -264,7 +265,7 @@ _DESCRIPTION_ITEMPROP = re.compile(r'itemprop="description"[^>]*>(.*?)</(?:span|
 
 
 def job_page(session: requests.Session, url: str) -> dict:
-    """From a classic site's job page: description, posting date and country code (whatever it shows)."""
+    """From a job's page (both kinds of site): description, posting date and country code (whatever it shows)."""
     resp = _request(session, "GET", url, retries=2, headers={"Accept": BROWSER_ACCEPT})
     if resp is None or resp.status_code != 200:
         return {}
@@ -405,6 +406,13 @@ def fetch_site(session: requests.Session, slug: str, max_age_days: int | None = 
                 if cutoff_day is not None and when is not None and when.date() < cutoff_day:
                     older += 1
                     continue
+            if j.get("_kind") == "api":  # newer sites: the list has no description, the job's page does (3 Dec)
+                url = job_url(j)
+                if url:
+                    page = job_page(session, url)
+                    if page.get("description"):
+                        j["description"] = page["description"]
+                    time.sleep(delay)
             jobs.append(j)
             full = max_new is not None and len(jobs) >= max_new
         if older:

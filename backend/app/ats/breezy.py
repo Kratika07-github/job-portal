@@ -12,7 +12,8 @@ A board is one company, identified by its career-site subdomain ({slug}.breezy.h
                     "name": "Dallas, TX"}, "department": "...", "salary": "...", "company": {"name": ...}}, ...]
 
 One request lists every open job with its date. The description is on the job page (schema.org JobPosting):
-it is opened only for new jobs inside the age limit, at most MAX_DETAILS per board and run.
+it is opened only for new jobs inside the age limit, at most MAX_DETAILS per board and run; newer jobs past
+that wait for the next run (3 Dec: they used to be stored without a description, and never got one).
 robots.txt is checked first; an unknown subdomain answers 404 (BoardGone). A 403/429 or an answer that is
 not the job list stops this board for the run (Blocked); it is never worked around.
 """
@@ -158,7 +159,8 @@ def fetch_company(session: requests.Session, slug: str, max_age_days: int | None
     new, seen = keep_recent(jobs, job_id, posted, max_age_days, known_ids or set(), max_new)
     rules = _rules(session, slug)
     delay = max(DELAY, rules.crawl_delay or 0)
-    for job in new[:MAX_DETAILS]:
+    new = new[:MAX_DETAILS]  # the rest next run, with their page (3 Dec: saved without a description before)
+    for job in new:
         time.sleep(delay)
         job["_detail"] = _detail(session, rules, clean_str(job.get("url")))
     return new, len(jobs), seen
