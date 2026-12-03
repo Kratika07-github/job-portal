@@ -130,7 +130,10 @@ def current_user(db, token: str | None) -> Doc | None:
     user = find_user(_id=row["user_id"])
     if user is not None and (user.last_seen_at is None or now - _aware(user.last_seen_at) > SEEN_EVERY):
         user.last_seen_at = now  # "last active" on the admin Users page
-        save(user)
+        try:
+            save(user)
+        except Exception:  # e.g. the cluster is full and refuses writes: signing in must still work (3 Dec)
+            pass
     return user
 
 
