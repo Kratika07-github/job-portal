@@ -194,7 +194,7 @@ export type SourceHealth = {
   problems: SourceProblem[];
 };
 
-export type SourcesResponse = { sync_running: boolean; scheduler_on: boolean; sources: Source[] };
+export type SourcesResponse = { sync_running: boolean; sync_stopping?: boolean; scheduler_on: boolean; sources: Source[] };
 
 export type AtsBoard = {
   id: number;
@@ -402,6 +402,8 @@ export const fetchStats = () => request<Stats>("/v1/stats");
 export const fetchSources = () => request<SourcesResponse>("/v1/sources");
 export const fetchSourceHealth = () => request<SourceHealth>("/v1/sources/health");
 export const startSync = () => request<{ started: boolean; message: string }>("/v1/sources/sync", { method: "POST" });
+/** Stop button: the source being fetched finishes and saves, the rest wait for the next fetch (admins). */
+export const stopSync = () => request<{ started: boolean; message: string }>("/v1/sources/sync/stop", { method: "POST" });
 export const fetchAtsSummary = () => request<AtsSummary>("/v1/ats/summary");
 export const fetchAtsBoards = () => request<AtsBoard[]>("/v1/ats/boards?status=verified&limit=100");
 
@@ -739,7 +741,7 @@ export type AgentsHealth = {
 export type AgentRun = {
   agent: string;
   step: string;
-  status: "ok" | "failed" | "partial";
+  status: "ok" | "failed" | "partial" | "stopped";
   started_at: string;
   finished_at: string | null;
   seconds: number;

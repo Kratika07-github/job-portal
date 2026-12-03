@@ -6,6 +6,7 @@ import {
   fetchAdminUsers, fetchDemandStats, fetchEvents, fetchIntelReports, fetchNotifications, fetchSourceHealth, type User,
 } from "../api";
 import { Button, ErrorState, LoadingRows } from "../components/kit";
+import StopFetch from "../components/StopFetch";
 import { useSync } from "../hooks/useSync";
 import { formatDateTime, timeAgo } from "../lib/format";
 import { OPP_STATUS } from "../lib/labels";
@@ -185,7 +186,7 @@ function Platform({ sources }: { sources: ReturnType<typeof useSync>["sources"] 
 
 export default function AdminDashboard({ user }: { user: User }) {
   const [tab, setTab] = useState<"platform" | "market">("platform");
-  const { sources, running, start, startError } = useSync();
+  const { sources, running, start, startError, stopping, stop, stopError } = useSync();
   const first = displayName(user).split(/\s+/)[0];
   const date = new Date().toLocaleDateString("en-IN", { weekday: "long", day: "numeric", month: "long", year: "numeric" });
   const tabCls = (on: boolean) =>
@@ -197,7 +198,7 @@ export default function AdminDashboard({ user }: { user: User }) {
         <div className="flex flex-col gap-1 min-w-0">
           <span className="text-[13px] font-semibold text-subtle">
             {date}{DOT}Admin
-            {running ? <span className="ml-2 inline-flex items-center gap-1.5 text-brand"><span aria-hidden="true" className="w-2 h-2 rounded-full bg-brand animate-pulse" />Fetching jobs</span> : null}
+            {running ? <span className="ml-2 inline-flex items-center gap-1.5 text-brand"><span aria-hidden="true" className="w-2 h-2 rounded-full bg-brand animate-pulse" />{stopping ? "Stopping fetch" : "Fetching jobs"}</span> : null}
           </span>
           <h1 className="m-0 text-[30px] sm:text-[34px] leading-[1.05] font-bold tracking-[-0.03em] text-ink">{greeting()}, {first}</h1>
         </div>
@@ -209,9 +210,11 @@ export default function AdminDashboard({ user }: { user: User }) {
           <Button variant="primary" icon="refresh" onClick={start} disabled={running} className={running ? "[&>svg]:animate-spin" : ""}>
             {running ? "Fetching\u2026" : "Fetch latest jobs"}
           </Button>
+          <StopFetch running={running} stopping={stopping} onStop={stop} />
         </div>
       </div>
       {startError ? <ErrorState error={startError} compact /> : null}
+      {stopError ? <ErrorState error={stopError} compact /> : null}
 
       {tab === "market" ? (
         <UserDashboard user={user} embedded />

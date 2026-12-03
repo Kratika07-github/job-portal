@@ -24,7 +24,7 @@ function Badge({ level }: { level: HealthLevel }) {
   );
 }
 
-const RUN_STATUS: Record<AgentRun["status"], HealthLevel> = { ok: "ok", partial: "warning", failed: "critical" };
+const RUN_STATUS: Record<AgentRun["status"], HealthLevel> = { ok: "ok", partial: "warning", failed: "critical", stopped: "info" };
 
 function duration(s: number) {
   return s < 60 ? `${Math.round(s)} s` : `${Math.round(s / 60)} min`;

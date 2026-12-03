@@ -8,6 +8,7 @@ import {
 import { RankList } from "../components/kit/charts";
 import PagedRankList from "../components/kit/PagedRankList";
 import { sourceName, SourceBadge, StatusPill, SOURCE_NAMES } from "../components/ui";
+import StopFetch from "../components/StopFetch";
 import { useSync } from "../hooks/useSync";
 import { formatDateTime, timeAgo } from "../lib/format";
 
@@ -102,7 +103,7 @@ function AddBoard() {
 export default function Sources() {
   const [tab, setTab] = useState<Tab>("sources");
   const [boardPage, setBoardPage] = useState(1);
-  const { sources, running, start, startError } = useSync();
+  const { sources, running, start, startError, stopping, stop, stopError } = useSync();
   const health = useQuery({ queryKey: ["source-health"], queryFn: fetchSourceHealth, refetchInterval: 60_000 });
   const stats = useQuery({ queryKey: ["stats"], queryFn: fetchStats });
   const atsSummary = useQuery({ queryKey: ["ats-summary"], queryFn: fetchAtsSummary });
@@ -118,9 +119,10 @@ export default function Sources() {
         eyebrow="Admin"
         title="Sources"
         subtitle={sources.data ? (sources.data.scheduler_on ? "Automatic fetching is on" : "Automatic fetching is off: use Fetch latest jobs") : "Job sources, data quality and company ATS boards"}
-        actions={<>{running ? <span role="status" className="inline-flex items-center gap-1.5 h-8 px-3 rounded-full bg-danger-soft text-danger text-xs font-semibold whitespace-nowrap"><span aria-hidden="true" className="w-1.5 h-1.5 rounded-full bg-danger animate-pulse" />Fetching all sources, page refreshes</span> : null}<Button variant="primary" icon="refresh" onClick={start} disabled={running} className={running ? "[&>svg]:animate-spin" : ""}>{running ? "Fetching…" : "Fetch latest jobs"}</Button></>}
+        actions={<>{running ? <span role="status" className="inline-flex items-center gap-1.5 h-8 px-3 rounded-full bg-danger-soft text-danger text-xs font-semibold whitespace-nowrap"><span aria-hidden="true" className="w-1.5 h-1.5 rounded-full bg-danger animate-pulse" />{stopping ? "Stopping after the current source" : "Fetching all sources, page refreshes"}</span> : null}<Button variant="primary" icon="refresh" onClick={start} disabled={running} className={running ? "[&>svg]:animate-spin" : ""}>{running ? "Fetching…" : "Fetch latest jobs"}</Button><StopFetch running={running} stopping={stopping} onStop={stop} /></>}
       />
       {startError ? <ErrorState error={startError} compact /> : null}
+      {stopError ? <ErrorState error={stopError} compact /> : null}
 
       <section aria-label="Source numbers" className="grid grid-cols-2 lg:grid-cols-4 gap-4">
         <StatCard tone="dark" icon="database" label="Sources OK" loading={sources.isLoading} value={list.length ? `${ok} / ${list.length}` : "—"} hint={sources.data ? `${list.filter((x) => x.access_status !== "approved").length} paused or blocked` : undefined} />

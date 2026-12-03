@@ -21,6 +21,7 @@ const ACTION_LABELS: Record<string, string> = {
   "source.updated": "Source changed",
   "source.board_added": "Board added",
   "fetch.started": "Fetch started",
+  "fetch.stopped": "Fetch stopped",
   "reports.started": "Reports started",
   "company.merged": "Company names joined",
   "company.separated": "Company names kept apart",
