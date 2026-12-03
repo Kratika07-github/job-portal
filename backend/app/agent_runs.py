@@ -116,10 +116,12 @@ def recent(agent: str | None = None, limit: int = 20, step: str | None = None) -
         flt["step"] = step
     rows = []
     for col in router.collections_for_read(COLLECTION):
-        rows += list(col.find(flt, {"_id": 0}).sort("started_at", -1).limit(limit))
-    rows.sort(key=lambda r: _aware(r["started_at"]), reverse=True)
+        rows += list(col.find(flt).sort([("started_at", -1), ("_id", -1)]).limit(limit))
+    # newest first; runs in the same millisecond keep their insert order (_id), as stats() does
+    rows.sort(key=lambda r: (_aware(r["started_at"]), r["_id"]), reverse=True)
     out = []
     for r in rows[:limit]:
+        r = {k: v for k, v in r.items() if k != "_id"}
         out.append({**r, "started_at": _aware(r["started_at"]).isoformat(),
                     "finished_at": _aware(r["finished_at"]).isoformat() if r.get("finished_at") else None})
     return out

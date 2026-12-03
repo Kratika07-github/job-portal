@@ -102,8 +102,9 @@ def read_postings(db=None) -> list[ledger.Posting]:
         jobs.update({d["_id"]: d for d in mdb["jobs"].find({"_id": {"$in": chunk}},
                                                             {"company": 1, "source": 1, "posted_at": 1, "first_seen_at": 1,
                                                              "title": 1, "job_url": 1, "apply_url": 1, "country": 1})})
-        assessed.update({d["_id"]: d for d in mdb["job_assessments"].find({"_id": {"$in": chunk}},
-                                                                          {"classification": 1, "assessed_at": 1})})
+        from app.mongo import assessments
+
+        assessed.update(assessments.by_ids(chunk, {"classification": 1, "assessed_at": 1}))
     out = []
     for jid, i in intel.items():
         j = jobs.get(jid)

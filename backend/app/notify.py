@@ -123,10 +123,11 @@ def _names(items: list[str], n: int = 3) -> str:
 
 def _eligible(started: datetime, now: datetime, log) -> None:
     db = _db()
-    rows = list(db["job_assessments"].find({"classification": "Eligible", "changed_at": {"$gte": started}}, {"_id": 1}))
-    if not rows:
+    from app.mongo import assessments
+
+    ids = assessments.ids_where({"classification": "Eligible", "changed_at": {"$gte": started}})
+    if not ids:
         return
-    ids = [r["_id"] for r in rows]
     jobs = {j["_id"]: j for j in db["jobs"].find({"_id": {"$in": ids[:50]}}, {"title": 1, "company": 1})}
     names = [f"{(jobs[i].get('title') or 'Job')[:60]} ({jobs[i].get('company') or '?'})" for i in ids if i in jobs]
     link = f"/jobs/{ids[0]}" if len(ids) == 1 else "/jobs"
@@ -174,24 +175,10 @@ def _health(now: datetime, log) -> None:
 
 
 def _storage(now: datetime, log) -> None:
-    from app.config import get_settings
-    from app.mongo import client, router
+    """The storage guard (app/mongo/guard.py): its bells, and the steps that free room when a cluster is nearly full."""
+    from app.mongo import guard
 
-    dbs = client.cluster_dbs()
-    switch = get_settings().mongo_switch_pct
-    for i, db in enumerate(dbs):
-        pct = router.usage_pct(db)
-        last = i == len(dbs) - 1
-        if not last and pct >= switch:
-            level, step, text = "warning", int(switch), f"history now goes to cluster {i + 2}"
-        elif last and len(dbs) > 1 and pct >= 90:
-            level, step, text = "critical", 90, "no cluster after this one: delete old history or add a cluster"
-        elif pct >= 70:
-            level, step, text = "warning", 70, "keep an eye on it"
-        else:
-            continue
-        notify("storage", f"MongoDB cluster {i + 1} is {pct:.0f}% full", text, level=level,
-               key=f"storage:{i + 1}:{step}", dedupe_hours=24 * 7, now=now, log=log)
+    guard.check(now, log)
 
 
 def _agents(now: datetime, log) -> None:

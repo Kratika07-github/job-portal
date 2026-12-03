@@ -16,9 +16,10 @@ router = APIRouter(tags=["forecast"])
 
 @router.get("/v1/forecast/pipeline-gap")
 def pipeline_gap() -> dict:
+    from app import cache
     from app.forecast import offers
 
-    return offers.month_view()
+    return cache.get_or_set(("pipeline-gap",), offers.month_view)
 
 
 @router.get("/v1/forecast/offers")

@@ -88,26 +88,33 @@ def eligibility_job_ids(eligibility) -> list[int] | None:
     wanted = [w for w in split(eligibility) if w in ELIGIBILITY_LABELS]
     if not wanted:
         return None
-    return [d["_id"] for d in _main()["job_assessments"].find({"classification": {"$in": wanted}}, {"_id": 1})]
+    from app.mongo import assessments
+
+    return assessments.ids_where({"classification": {"$in": wanted}})
 
 
 def page_eligibility(ids: list[int]) -> dict[int, str]:
     """job id -> Agent 3 label for the jobs of one page."""
     if not ids:
         return {}
-    return {d["_id"]: d.get("classification") for d in
-            _main()["job_assessments"].find({"_id": {"$in": ids}}, {"classification": 1})}
+    from app.mongo import assessments
+
+    return {i: d.get("classification") for i, d in assessments.by_ids(ids, {"classification": 1}).items()}
 
 
 def eligibility_facets() -> list[dict]:
     """Agent 3 labels with counts, in sales order (labels with no job left out)."""
-    counts = dict(_counts(_main()["job_assessments"], "classification"))
+    from app.mongo import assessments
+
+    counts = assessments.counts("classification")
     return [{"name": n, "count": counts[n]} for n in ELIGIBILITY_LABELS if counts.get(n)]
 
 
 def eligibility_detail(job_id: int) -> dict | None:
     """Agent 3's stored result for one job, shaped for the job page (None while the job is not assessed)."""
-    doc = _main()["job_assessments"].find_one({"_id": job_id})
+    from app.mongo import assessments
+
+    doc = assessments.find_one(job_id)
     if doc is None:
         return None
     data = (codec.unpack_json(doc["data_z"]) if doc.get("data_z") is not None else doc.get("data")) or {}

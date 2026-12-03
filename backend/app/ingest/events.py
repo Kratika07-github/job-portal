@@ -22,7 +22,7 @@ Other producers (plan section 7), same collection:
   opportunity.prioritized   Agent 4: a trigger prioritized, once a day at most
   requirement.confirmed     an admin confirmed a buyer requirement (app/demand/requirements.py)
   forecast.updated          Agent 5: the weekly forecast saved (app/forecast/forecast.py)
-signal.correlated is not written yet (no multi-signal correlation until news signals are approved). Events are kept EVENTS_KEEP_DAYS days (default 14).
+signal.correlated is not written yet (no multi-signal correlation until news signals are approved). Events are kept EVENTS_KEEP_DAYS days (default 2; 3 Dec).
 Stored in MongoDB (collection job_events, history: may spread over both clusters, app/mongo/router.py).
 
   python -m app.ingest.events                     # counts per type and source, last 24 hours

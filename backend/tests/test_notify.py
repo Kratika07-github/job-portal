@@ -59,7 +59,8 @@ class NotifyTests(MongoTestCase):
             {"_id": 1, "name": "Alpha", "name_key": "alpha", "jobs_7d": 4},
             {"_id": 2, "name": "Beta", "name_key": "beta", "jobs_7d": 3}])
         before = {1: 0, 2: 3}  # Alpha had no jobs before this fetch
-        with mock.patch("app.mongo.router.usage_pct", side_effect=[83.0, 40.0]), \
+        use = {id(self.c1): 86.0, id(self.c2): 40.0}
+        with mock.patch("app.mongo.router.usage_pct", side_effect=lambda db: use[id(db)]), \
                 mock.patch("app.ingest.health.check", return_value=[]):
             notify.after_fetch(started, before, log=self.log)
         got = {d["kind"]: d for d in self.c1["notifications"].find()}
@@ -68,8 +69,8 @@ class NotifyTests(MongoTestCase):
         self.assertIn("Wipro · sap (score 72)", got["opportunity"]["message"])
         self.assertIn("Alpha (4 jobs)", got["target.hiring"]["message"])
         self.assertNotIn("Beta", got["target.hiring"]["message"])
-        self.assertEqual(got["storage"]["title"], "MongoDB cluster 1 is 83% full")
-        self.assertIn("history now goes to cluster 2", got["storage"]["message"])
+        self.assertEqual(got["storage"]["title"], "MongoDB cluster 1 is 86% full")  # the storage guard's bell
+        self.assertIn("storage guard", got["storage"]["message"])
 
     def test_health_problems_once_a_day(self):
         from app import notify

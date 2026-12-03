@@ -47,7 +47,7 @@ class Record(unittest.TestCase):
         e = record.event(7, "greenhouse", "abc", "Acme", "Dev", r, "Unconfirmed", "f" * 64)
         self.assertEqual(e["event_type"], "offshore.assessed")
         self.assertEqual(e["payload"]["previous"], "Unconfirmed")
-        self.assertEqual(len(e["payload"]["reasons"]), 5)
+        self.assertEqual(set(e["payload"]), {"classification", "previous", "india_based", "assess_version"})
         self.assertEqual(e["idempotency_key"], "offshore.assessed:7:" + "f" * 16)
         self.assertTrue(e["producer_version"].startswith("offshore_feasibility/"))
 
@@ -92,7 +92,9 @@ class Store(MongoTestCase):
         return list(self.c1["job_events"].find({"event_type": "offshore.assessed"}).sort("_id", 1))
 
     def saved(self, job_id=1):
-        return self.c1["job_assessments"].find_one({"_id": job_id})
+        from app.mongo import assessments  # last cluster (3 Dec), older copies in cluster 1
+
+        return assessments.find_one(job_id)
 
     def test_compare_reads_only_and_writes_examples(self):
         import csv
@@ -111,6 +113,15 @@ class Store(MongoTestCase):
                 rows = list(csv.DictReader(f))
         self.assertEqual([(r["job_id"], r["old"], r["new"]) for r in rows], [("1", "Restricted", "Eligible")])
         self.assertEqual(self.saved()["classification"], "Restricted")  # nothing written
+
+    def test_store_writes_the_last_cluster_and_drops_the_old_copy(self):
+        from app.eligibility.store import assess_ids, stats
+
+        self.c1["job_assessments"].insert_one({"_id": 1, "job_id": 1, "classification": "Restricted"})  # before 3 Dec
+        assess_ids(self.db, [1], refresh=True, log=lambda *a: None)
+        self.assertIsNone(self.c1["job_assessments"].find_one({"_id": 1}))  # one copy per job
+        self.assertEqual(self.c2["job_assessments"].find_one({"_id": 1})["classification"], "Eligible")
+        self.assertEqual(stats()["assessed"], 1)
 
     def test_store_skip_change_and_lifecycle(self):
         from app.eligibility.store import assess_ids, assessment_data, stats

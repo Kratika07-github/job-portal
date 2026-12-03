@@ -28,11 +28,15 @@ def overview(
     offshore: Literal["fits", "Eligible", "Likely", "Unconfirmed", "Review", "Location limited", "Restricted",
                       "unassessed"] | None = None,
 ) -> dict:
+    from app import cache
     from app.routes.opportunities import _summary
 
-    out = command_center.overview(days, role_family, country, source, offshore)
-    out["queue"] = [_summary(t) for t in out["queue"]]
-    return out
+    def compute() -> dict:
+        out = command_center.overview(days, role_family, country, source, offshore)
+        out["queue"] = [_summary(t) for t in out["queue"]]
+        return out
+
+    return cache.get_or_set(("command-center", days, role_family, country, source, offshore), compute)
 
 
 @router.get("/v1/command-center/segments")
@@ -50,4 +54,6 @@ def segments(
     bad = [d for d in dims if d not in seg.DIMENSIONS]
     if bad or not dims or len(dims) > 3:
         raise HTTPException(status_code=422, detail=f"by: 1-3 of {', '.join(seg.DIMENSIONS)}")
-    return seg.matrix(days, dims)
+    from app import cache
+
+    return cache.get_or_set(("segments", days, dims), lambda: seg.matrix(days, dims))

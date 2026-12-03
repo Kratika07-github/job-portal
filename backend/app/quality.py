@@ -211,7 +211,9 @@ def run(now: datetime | None = None, sample: int = SAMPLE, save: bool = True, lo
         if e:
             ev_bad += 1
             examples["evidence"].append({"job_id": d["_id"], "missing": e[:3]})
-    ass = list(mdb["job_assessments"].find({}, {"data_z": 1}).sort("assessed_at", -1).limit(sample))
+    from app.mongo import assessments
+
+    ass = assessments.newest({}, {"data_z": 1, "assessed_at": 1}, "assessed_at", limit=sample)
     a_shape_bad, a_ev_bad = 0, 0
     for d in ass:
         data = (codec.unpack_json(d["data_z"]) if d.get("data_z") is not None else {}) or {}

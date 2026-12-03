@@ -8,7 +8,8 @@ Each check: {"label", "value", "level": ok | warning | critical | info | off, "n
 check (info and off do not count). After every fetch the admins get a bell for an agent that is warning or critical
 (once a day per agent and level, kind "agents").
 
-    Agent 1  Market Radar        last finished fetch, scheduler, source problems (app/ingest/health.py), new jobs 24h
+    Agent 1  Market Radar        last finished fetch, scheduler, source problems (app/ingest/health.py), new jobs 24h,
+                                 Database space (the storage guard, app/mongo/guard.py)
     Agent 2  Job Intelligence    coverage on the current rules (Agent 4 needs 90%), backlog, last processed
     Agent 3  Offshore            share of processed jobs with a label, last assessed, memory answers expiring
     Agent 4  Trigger Detective   last recorded day (daily), why it may be waiting, signals, open triggers, news (EDGAR)
@@ -103,7 +104,27 @@ def agent1(now: datetime) -> list[dict]:
                      "critical" if any(p["level"] == "critical" for p in fmt) else "warning" if fmt else "ok",
                      "; ".join(f"{p['display_name']}: {p['message']}" for p in fmt)[:300] or None))
     checks.append(_c("New jobs (24 h)", f"{new_24h:,}", "info"))
+    checks.append(_database_space())
     return checks
+
+
+def _database_space() -> dict:
+    """The storage guard's view (app/mongo/guard.py): usage per cluster and what it is doing about it."""
+    from app.mongo import guard
+
+    st = guard.status()
+    value = ", ".join(f"cluster {i}: {p:.0f}%" for i, p in st["usage"].items())
+    steps = {"bell": None, "events_1_day": "events kept 1 day", "jobs_3_days": "jobs kept 3 days",
+             "fetch_paused": "fetching paused"}
+    doing = [steps[s] for s in st["steps"] if steps.get(s)]
+    if st["paused"] and "fetching paused" not in doing:
+        doing.append(f"fetching paused until under {guard.RESUME_PCT:.0f}%")
+    top = st["top"]
+    level = ("critical" if st["paused"] or top >= guard.JOBS_PCT else "warning" if top >= guard.BELL_PCT else "ok")
+    note = ("Guard: " + ", ".join(doing)) if doing else None
+    if not st["enabled"]:
+        note = "STORAGE_GUARD=false: only shown, nothing done"
+    return _c("Database space", value, level, note)
 
 
 def agent2(now: datetime) -> list[dict]:
@@ -127,9 +148,12 @@ def agent3(now: datetime) -> list[dict]:
 
     mdb = _mdb()
     intel = mdb["job_intel"].count_documents({})
-    assessed = mdb["job_assessments"].count_documents({})
+    from app.mongo import assessments
+
+    assessed = assessments.count()
     pct = round(100.0 * min(assessed, intel) / intel, 1) if intel else 0.0
-    last = _max(mdb["job_assessments"], "assessed_at")
+    newest = assessments.newest({}, {"assessed_at": 1}, "assessed_at", limit=1)
+    last = _aware(newest[0].get("assessed_at")) if newest else None
     soon = 0
     for doc in mdb[memory.COLLECTION].find({"answers.expires_on": {"$lte": now + timedelta(days=memory.NOTICE_DAYS)}}):
         soon += sum(1 for a in memory.answers_of(doc)

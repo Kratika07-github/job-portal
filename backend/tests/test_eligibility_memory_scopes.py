@@ -98,7 +98,9 @@ class Store(MongoTestCase):
         self.user = Doc({"_id": 5, "id": 5, "is_admin": True})
 
     def labels(self):
-        return {d["_id"]: d["classification"] for d in self.c1["job_assessments"].find()}
+        from app.mongo import router  # written to the last cluster (3 Dec), older copies in cluster 1
+        return {d["_id"]: d["classification"] for c in reversed(router.collections_for_read("job_assessments"))
+                for d in c.find()}
 
     def answer(self, job_id, value, scope):
         from app.routes import jobs as api

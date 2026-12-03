@@ -9,6 +9,12 @@ to the active history cluster and deletes it from cluster 1. Reads see the same 
     python -m app.mongo.move_history                    # dry run: what is in cluster 1, nothing changes
     python -m app.mongo.move_history --apply            # move every history collection
     python -m app.mongo.move_history --apply --only job_events
+    python -m app.mongo.move_history --collection job_assessments            # dry run (3 Dec: to the last cluster)
+    python -m app.mongo.move_history --collection job_assessments --apply
+
+--collection moves a collection that is moving to the last cluster (router.MOVING: job_assessments). There the copy
+already in the last cluster is the newer one (Agent 3 writes there), so the cluster 1 copy is deleted either way.
+The storage guard (app/mongo/guard.py) runs the history move by itself when cluster 1 passes 75%.
 
 Safe to stop and run again: a batch is copied first and deleted from cluster 1 only once the same document is in the
 target. A document whose _id already sits in the target with other content is left in cluster 1 (reported "kept").
@@ -30,11 +36,11 @@ def _mb(n) -> float:
     return round(float(n or 0) / 1_048_576, 1)
 
 
-def plan(dbs) -> list[dict]:
-    """History collections with documents in cluster 1: [{collection, docs, mb}], biggest first."""
+def plan(dbs, names=None) -> list[dict]:
+    """History collections (or `names`) with documents in cluster 1: [{collection, docs, mb}], biggest first."""
     src = dbs[0]
     out = []
-    for name in sorted(router.HISTORY):
+    for name in sorted(names or router.HISTORY):
         n = src[name].estimated_document_count()
         if not n:
             continue
@@ -48,7 +54,9 @@ def plan(dbs) -> list[dict]:
 
 
 def move_collection(dbs, name: str, target: int, batch: int = BATCH, max_pct: float = MAX_PCT,
-                    usage=None, log=print) -> dict:
+                    usage=None, log=print, target_wins: bool = False, max_docs: int = 0) -> dict:
+    """target_wins: a document already in the target is the newer copy, so the source copy goes (router.MOVING).
+    max_docs: stop after about this many (0 = all; the storage guard moves in steps)."""
     usage = usage or router.usage_pct
     src, dst = dbs[0][name], dbs[target][name]
     from pymongo.errors import BulkWriteError
@@ -74,33 +82,54 @@ def move_collection(dbs, name: str, target: int, batch: int = BATCH, max_pct: fl
                 raise
         ids = [d["_id"] for d in docs]
         there = {d["_id"]: d for d in dst.find({"_id": {"$in": ids}})}
-        same = [d["_id"] for d in docs if there.get(d["_id"]) == d]
+        same = [d["_id"] for d in docs if (d["_id"] in there if target_wins else there.get(d["_id"]) == d)]
         if same:
             src.delete_many({"_id": {"$in": same}})
         moved += len(same)
         kept += len(docs) - len(same)
+        if max_docs and moved + kept >= max_docs:
+            break
     log(f"  {name}: moved {moved:,}" + (f", kept {kept:,} (same _id, other content)" if kept else "")
         + (f"; stopped: {stopped}" if stopped else ""))
     return {"moved": moved, "kept": kept, "stopped": stopped}
 
 
-def move(dbs, only: list[str] | None = None, max_pct: float = MAX_PCT, usage=None, log=print) -> dict:
+def history_target(dbs, usage=None) -> int:
+    """The cluster after cluster 1 with the most room (cluster 2 when there are two)."""
+    usage = usage or router.usage_pct
+    return min(range(1, len(dbs)), key=lambda i: usage(dbs[i]))
+
+
+def move(dbs, only: list[str] | None = None, max_pct: float = MAX_PCT, usage=None, log=print,
+         max_docs: int = 0) -> dict:
+    """History out of cluster 1. max_docs: at most about this many documents in all (0 = everything)."""
     if len(dbs) < 2:
         log("Only one cluster is configured (MONGODB_URI_OVERFLOW not set): nothing to move to.")
         return {}
-    target = router.active_index(dbs, log=log)
-    if target == 0:
-        target = len(dbs) - 1
+    target = history_target(dbs, usage)
     ensure_indexes(dbs, log=lambda *_: None)  # the target's indexes exist before documents arrive
     out = {}
+    left = max_docs
     for row in plan(dbs):
         name = row["collection"]
         if only and name not in only:
             continue
-        out[name] = move_collection(dbs, name, target, max_pct=max_pct, usage=usage, log=log)
-        if out[name]["stopped"]:
+        out[name] = move_collection(dbs, name, target, max_pct=max_pct, usage=usage, log=log, max_docs=left)
+        if max_docs:
+            left -= out[name]["moved"] + out[name]["kept"]
+        if out[name]["stopped"] or (max_docs and left <= 0):
             break
     return out
+
+
+def move_to_last(dbs, name: str, max_pct: float = MAX_PCT, usage=None, log=print, max_docs: int = 0) -> dict:
+    """A router.MOVING collection from cluster 1 to the last cluster (its new home)."""
+    if len(dbs) < 2:
+        log("Only one cluster is configured: nothing to move.")
+        return {}
+    ensure_indexes(dbs, log=lambda *_: None)
+    return move_collection(dbs, name, len(dbs) - 1, max_pct=max_pct, usage=usage, log=log, target_wins=True,
+                           max_docs=max_docs)
 
 
 def main(argv=None) -> int:
@@ -108,7 +137,20 @@ def main(argv=None) -> int:
     ap.add_argument("--apply", action="store_true", help="move (default: dry run)")
     ap.add_argument("--only", nargs="+", help="these history collections only")
     ap.add_argument("--max-pct", type=float, default=MAX_PCT, help="stop before the target cluster passes this %%")
+    ap.add_argument("--collection", choices=sorted(router.MOVING),
+                    help="move this collection to the last cluster instead of history")
     a = ap.parse_args(argv)
+    if a.collection:
+        dbs = client.cluster_dbs()
+        print("Usage: " + ", ".join(router.report(dbs)))
+        for r in plan(dbs, [a.collection]) or [{"collection": a.collection, "docs": 0, "mb": 0}]:
+            print(f"  {r['collection']} in cluster 1: {r['docs']:,} docs, {r['mb'] if r['mb'] is not None else '?'} MB")
+        if not a.apply:
+            print("Dry run: add --apply to move.")
+            return 0
+        move_to_last(dbs, a.collection, max_pct=a.max_pct)
+        print("Usage now: " + ", ".join(router.report(dbs)))
+        return 0
     unknown = sorted(set(a.only or []) - router.HISTORY)
     if unknown:
         print(f"Not history collections (they stay in cluster 1): {', '.join(unknown)}")

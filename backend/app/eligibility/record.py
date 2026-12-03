@@ -47,12 +47,13 @@ def row_values(result: dict) -> dict:
 
 def event(job_id: int, source: str, source_job_id: str | None, company: str | None, title: str | None,
           result: dict, previous: str | None, h: str) -> dict:
-    """offshore.assessed: written only when a job is assessed for the first time or its classification changes."""
+    """offshore.assessed: written only when a job is assessed for the first time or its classification changes.
+    Small on purpose (3 Dec, storage): the title, reasons and next question are in job_assessments (and jobs), so the
+    event carries only what changed. `title` is kept in the signature for callers."""
     return {
         "event_type": EVENT_TYPE, "source": source or "unknown", "source_job_id": source_job_id, "job_id": job_id,
         "company": company,
-        "payload": {"title": title, "classification": result["classification"], "previous": previous,
-                    "india_based": bool(result.get("india_based")), "reasons": (result.get("reasons") or [])[:5],
-                    "next_question": result.get("next_question"), "assess_version": result.get("assess_version")},
+        "payload": {"classification": result["classification"], "previous": previous,
+                    "india_based": bool(result.get("india_based")), "assess_version": result.get("assess_version")},
         "run_id": None, "idempotency_key": f"{EVENT_TYPE}:{job_id}:{h[:16]}"[:300], "producer_version": PRODUCER,
     }

@@ -40,3 +40,37 @@ class MoveHistoryTests(MongoTestCase):
         self.c1["job_events"].insert_one({"_id": 1})
         self.assertEqual(move_history.move([self.c1], log=self.log), {})
         self.assertEqual(self.c1["job_events"].count_documents({}), 1)
+
+
+class MoveAssessmentsTests(MongoTestCase):
+    def test_assessments_read_both_write_last_one_copy(self):
+        from app.mongo import assessments
+
+        self.c1["job_assessments"].insert_many([{"_id": 1, "classification": "Eligible"},
+                                                {"_id": 2, "classification": "Restricted"}])
+        self.assertEqual(assessments.find_one(1)["classification"], "Eligible")
+        self.assertEqual(assessments.counts("classification"), {"Eligible": 1, "Restricted": 1})
+        # Agent 3 writes job 2 again: last cluster, and the cluster 1 copy goes
+        assessments.write_collection().replace_one({"_id": 2}, {"_id": 2, "classification": "Likely"}, upsert=True)
+        assessments.after_write([2])
+        self.assertIsNone(self.c1["job_assessments"].find_one({"_id": 2}))
+        self.assertEqual(assessments.by_ids([1, 2], {"classification": 1})[2]["classification"], "Likely")
+        self.assertEqual(sorted(assessments.ids_where({"classification": {"$in": ["Eligible", "Likely"]}})), [1, 2])
+        self.assertEqual(assessments.count(), 2)
+
+    def test_move_to_last_newer_copy_wins(self):
+        from app.mongo import assessments
+
+        self.c1["job_assessments"].insert_many([{"_id": i, "classification": "Review"} for i in range(1, 1501)])
+        self.c2["job_assessments"].insert_one({"_id": 5, "classification": "Eligible"})  # newer, written after
+        out = move_history.move_to_last(self.dbs, "job_assessments", log=self.log)
+        self.assertEqual(out["moved"], 1500)
+        self.assertEqual(self.c1["job_assessments"].count_documents({}), 0)
+        self.assertEqual(self.c2["job_assessments"].count_documents({}), 1500)
+        self.assertEqual(assessments.find_one(5)["classification"], "Eligible")
+
+    def test_guard_step_moves_at_most_max_docs(self):
+        self.c1["job_events"].insert_many([{"_id": i, "idempotency_key": f"k{i}"} for i in range(1, 3001)])
+        out = move_history.move(self.dbs, max_docs=1000, log=self.log)
+        self.assertEqual(out["job_events"]["moved"], 1000)
+        self.assertEqual(self.c1["job_events"].count_documents({}), 2000)

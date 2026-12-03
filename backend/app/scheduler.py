@@ -202,6 +202,12 @@ class Scheduler:
                 run_maintenance(log=_log)
             except Exception as exc:  # never let the thread die
                 _log(f"[maintenance] error: {exc.__class__.__name__}: {exc}")
+            try:  # storage guard every 5 minutes: frees room even while fetching is paused (app/mongo/guard.py)
+                from app.mongo import guard
+
+                guard.check(log=_log)
+            except Exception as exc:
+                _log(f"[guard] error: {exc.__class__.__name__}: {exc}")
             try:  # Agent 5 v1: this week's forecast once (Monday on; it waits for enough data by itself)
                 from app.forecast.forecast import run_if_due as forecast_if_due
 

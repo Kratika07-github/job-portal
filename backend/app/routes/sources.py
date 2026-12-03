@@ -60,6 +60,11 @@ def start_sync(background: BackgroundTasks, user=Depends(require_admin)) -> Sync
     """Start fetching all enabled sources in the background. Poll GET /v1/sources for progress."""
     if is_sync_running():
         raise HTTPException(status_code=409, detail="A sync is already running")
+    from app.mongo import guard
+
+    if guard.fetch_paused():
+        raise HTTPException(status_code=503, detail="Fetching is paused: the database is nearly full. It starts again "
+                                                    "by itself once there is room (see Agents Health).")
     background.add_task(_background_sync)
     from app import audit
 

@@ -65,7 +65,9 @@ def cmd_show(args) -> int:
     intel = rec.data if rec is not None else None
     print(f"{row.title} @ {row.company}   (intel: {'job_intel' if intel else 'computed now'})")
     _print(assess(_row_dict(row), intel=intel))
-    saved = _mdb()["job_assessments"].find_one({"_id": args.job_id})
+    from app.mongo import assessments
+
+    saved = assessments.find_one(args.job_id)
     if saved is None:
         print("saved: none yet (python -m app.eligibility.cli run)")
     else:
@@ -116,8 +118,10 @@ def cmd_compare(args) -> int:
     from app.eligibility.store import _mdb
     from app.mongo import jobsread
 
+    from app.mongo import assessments
+
     saved = {d["_id"]: d["classification"] for d in
-             _mdb()["job_assessments"].find({}, {"classification": 1}).sort("_id", -1).limit(0 if args.all else args.limit)}
+             assessments.newest({}, {"classification": 1}, "_id", limit=0 if args.all else args.limit)}
     ids = list(saved)
     moves, new_counts, examples = Counter(), Counter(), {}
     for i in range(0, len(ids), 1000):

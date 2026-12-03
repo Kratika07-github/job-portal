@@ -1,7 +1,8 @@
 from fastapi import Depends, FastAPI
 from fastapi.middleware.cors import CORSMiddleware
+from pymongo.errors import OperationFailure
 
-from app import auth
+from app import auth, storage_errors
 from app.config import get_settings
 from app.routes import (admin, agents, ats, command_center, companies, contacts, events, forecast_offers, intel,
                         intel_reports, jobs, notifications, opportunities, outlook, requirements, sources, stats, targets)
@@ -9,6 +10,19 @@ from app.routes import (admin, agents, ats, command_center, companies, contacts,
 settings = get_settings()
 
 app = FastAPI(title="Ziventra Job Intelligence API", version="0.1.0")
+
+app.add_exception_handler(OperationFailure, storage_errors.handle)  # database full: 503, not 500 (3 Dec)
+
+
+@app.middleware("http")
+async def _clear_cache_after_saves(request, call_next):
+    """A successful change clears the heavy pages' cache (app/cache.py), so nobody sees numbers from before it."""
+    response = await call_next(request)
+    if request.method not in ("GET", "HEAD", "OPTIONS") and response.status_code < 400:
+        from app import cache
+
+        cache.clear()
+    return response
 
 app.add_middleware(
     CORSMiddleware,

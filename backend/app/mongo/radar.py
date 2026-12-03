@@ -384,5 +384,7 @@ def delete_jobs(ids: list[int]) -> int:
         for col in router.collections_for_read("job_texts"):
             col.delete_many({"_id": {"$in": chunk}})
         main["job_intel"].delete_many({"_id": {"$in": chunk}})
-        main["job_assessments"].delete_many({"_id": {"$in": chunk}})
+        from app.mongo import assessments
+
+        assessments.delete_ids(chunk)
     return deleted

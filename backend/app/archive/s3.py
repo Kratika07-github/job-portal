@@ -101,7 +101,9 @@ def records(ids: list[int], now: datetime):
         jobs = {d["_id"]: d for d in db["jobs"].find({"_id": {"$in": chunk}})}
         texts = jobsread.descriptions(chunk)
         intel = {d["_id"]: d for d in db["job_intel"].find({"_id": {"$in": chunk}})}
-        assessed = {d["_id"]: d for d in db["job_assessments"].find({"_id": {"$in": chunk}})}
+        from app.mongo import assessments
+
+        assessed = assessments.by_ids(chunk)
         for jid in chunk:
             job = jobs.get(jid)
             if job is None:  # deleted meanwhile

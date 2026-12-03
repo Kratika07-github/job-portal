@@ -9,7 +9,7 @@ job_portal/
 │   ├── app/
 │   │   ├── main.py          API app (CORS, routers, /health)
 │   │   ├── config.py        settings from backend/.env
-│   │   ├── mongo/           MongoDB: clients, 80% cluster router, ids, indexes, compression, setup
+│   │   ├── mongo/           MongoDB: clients, 70% cluster router (rotation), storage guard, ids, indexes, setup
 │   │   ├── schemas.py       API response shapes
 │   │   ├── routes/          /v1/jobs, /v1/stats, /v1/sources
 │   │   └── ingest/          connectors (Jobicy, Himalayas, RemoteOK), sync service, CLI
@@ -39,8 +39,35 @@ job_portal/
 ## 1. Database
 
 Put the connection strings in `backend/.env` (never in chat, code or commits):
-`MONGODB_URI_MAIN` (cluster 1: live data) and `MONGODB_URI_OVERFLOW` (cluster 2: job descriptions, and history
-once cluster 1 is 80% full). Collections and indexes are created by `python -m app.mongo.setup`.
+`MONGODB_URI_MAIN` (cluster 1: live data) and `MONGODB_URI_OVERFLOW` (cluster 2: job descriptions, Agent 3's
+India labels, and history). Collections and indexes are created by `python -m app.mongo.setup`.
+
+### Keeping the database from filling up (3 Dec)
+
+Two Atlas Free clusters hold 512 MB each, and about 25,000 new jobs a day take about 6 KB each (job, intel, label,
+description), so what is kept, and for how long, is decided up front:
+
+| Data | Where | Kept |
+|---|---|---|
+| jobs, job_intel | cluster 1 | `JOBS_KEEP_DAYS` (4 on the server) after posting; full record in the S3 archive first |
+| job_texts (descriptions), job_index | last cluster | with the job; job_index 90 days |
+| job_assessments (Agent 3 labels) | last cluster (from 3 Dec; older ones read from cluster 1 until moved) | with the job |
+| history: job_events, sync_runs, agent_runs, audit_log ... | the active cluster: switches at `MONGO_SWITCH_PCT` (70%) to the cluster with most room, and back again once that one is emptied (rotation) | events `EVENTS_KEEP_DAYS` (2), others their own retention |
+| ledger, snapshots, triggers, requirements, users | cluster 1 | small; Agents 4 / 5 read these, not jobs |
+
+**Storage guard** (`backend/app/mongo/guard.py`, after every fetch and every 5 minutes): at 75% cluster 1's old
+history (and pre-3-Dec job_assessments) moves out; at 85% admins get a bell; at 90% events are kept 1 day; at 93%
+jobs 3 days (S3 archive first); at 97% fetching pauses until every cluster is under 90% (the cleanup goes on, the
+site keeps working). Agents Health shows it as "Database space" under Agent 1. `STORAGE_GUARD=false` turns the
+steps off (only shown). A save refused because the database is full answers 503 with a plain message instead of a
+500 (`backend/app/storage_errors.py`).
+
+```bash
+python -m app.mongo.move_history                                      # dry run: history still in cluster 1
+python -m app.mongo.move_history --apply
+python -m app.mongo.move_history --collection job_assessments         # dry run (the guard also does it by itself)
+python -m app.mongo.move_history --collection job_assessments --apply
+```
 
 ## 2. Backend (terminal 1)
 
@@ -51,7 +78,6 @@ source .venv/bin/activate
 pip install -r requirements.txt
 cp .env.example .env            # then set MONGODB_URI_MAIN / MONGODB_URI_OVERFLOW
 python -m app.mongo.setup       # indexes + helper fields (safe to repeat)
-python -m app.mongo.move_history [--apply]   # cluster 1 full? move its old history to cluster 2 (dry run first)
 python -m app.ingest.cli        # fetch: jobs go into MongoDB
 uvicorn app.main:app --reload --port 8000
 ```
@@ -325,8 +351,8 @@ Run the backend as one process (no `--workers`), or each worker would start its 
 
 ## Old jobs
 
-After every fetch (button or CLI), jobs posted more than `JOBS_KEEP_DAYS` (7) days ago are deleted and
-the target counts are refreshed. A job without a posting date counts from the day it was first seen.
+After every fetch (button or CLI), jobs posted more than `JOBS_KEEP_DAYS` (7 by default, 4 on the server) days ago
+are deleted and the target counts are refreshed (3 days while a cluster is 93%+ full: the storage guard). A job without a posting date counts from the day it was first seen.
 
 ```bash
 python -m app.ingest.cleanup --dry-run      # count per source, delete nothing
@@ -401,7 +427,7 @@ agent that stops quietly is seen:
 
 | Agent | Checks |
 | --- | --- |
-| 1 Market Radar | last finished fetch (warning after 3 h, problem after 12 h), scheduler running, source problems, new jobs in 24 h |
+| 1 Market Radar | last finished fetch (warning after 3 h, problem after 12 h), scheduler running, source problems, new jobs in 24 h, Database space (% per cluster and what the storage guard is doing: warning at 85%, problem at 93% or while fetching is paused) |
 | 2 Job Intelligence | coverage on the current rules (warning under 90%, problem under 70%), rules version, last processed |
 | 3 Offshore Feasibility | share of processed jobs with a label (warning under 90%), last assessed, company answers expiring |
 | 4 Trigger Detective | last recorded day (warning after 1 day, problem after 3, with the reason: e.g. waiting for Agent 2 coverage), history, signals, open opportunities, SEC EDGAR on / off |

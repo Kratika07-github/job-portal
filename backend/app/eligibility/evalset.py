@@ -56,17 +56,18 @@ def sample(per: int = 20, seed: int = 7, out: str = "agent3_eval.csv", log=print
     from app.eligibility.store import JOB_FIELDS, _mdb, assessment_data
     from app.mongo import jobsread
 
-    col = _mdb()["job_assessments"]
+    from app.mongo import assessments
+
     rng = random.Random(seed)
     picked: list[dict] = []
     for label in LABELS:
-        ids = [d["_id"] for d in col.find({"classification": label}, {"_id": 1})]
+        ids = sorted(assessments.ids_where({"classification": label}))
         rng.shuffle(ids)
         picked += [{"_id": i, "label": label} for i in ids[:per]]
     ids = [p["_id"] for p in picked]
     jobs = {r.id: r for r in jobsread.by_ids(ids)}
     intel = jobsread.intel_by_ids(ids)
-    docs = {d["_id"]: d for d in col.find({"_id": {"$in": ids}})}
+    docs = assessments.by_ids(ids)
     rows, saved = [], []
     for p in picked:
         job, rec = jobs.get(p["_id"]), intel.get(p["_id"])

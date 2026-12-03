@@ -58,7 +58,8 @@ def ensure_indexes(dbs, log=print) -> int:
     """Create missing indexes on every cluster that holds the collection. Returns how many specs were applied."""
     n = 0
     for name, specs in INDEXES.items():
-        targets = dbs if router.is_history(name) else dbs[-1:] if name in router.SIDE else dbs[:1]
+        targets = (dbs if router.is_history(name) or name in router.MOVING else dbs[-1:] if name in router.SIDE
+                   else dbs[:1])
         for db in targets:
             for keys, unique in specs:
                 db[name].create_index(_spec(keys), unique=unique)

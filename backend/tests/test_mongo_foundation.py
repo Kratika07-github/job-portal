@@ -1,4 +1,4 @@
-"""Mongo foundation: ids, the 80% router, indexes. Uses mongomock (no Atlas, no network).
+"""Mongo foundation: ids, the 70% router (rotation), indexes. Uses mongomock (no Atlas, no network).
 pip install mongomock   then   python -m pytest -q tests/test_mongo_foundation.py"""
 
 import unittest
@@ -45,33 +45,38 @@ class MongoFoundationTests(unittest.TestCase):
         self.assertIs(col.database, self.c1)
         self.assertEqual(len(router.collections_for_read("jobs", dbs=self.dbs)), 1)
 
-    def test_history_stays_below_80(self):
+    def test_history_stays_below_70(self):
+        self.usage[id(self.c1)] = 69.0
         self.assertEqual(router.active_index(self.dbs, usage=self.use, log=self.logs.append), 0)
         self.assertEqual(self.logs, [])
 
-    def test_history_moves_at_80_and_never_back(self):
+    def test_history_moves_at_70_and_back_when_room(self):
         t = [1000.0]
-        self.usage[id(self.c1)] = 80.0
+        self.usage[id(self.c1)] = 70.0
         self.assertEqual(router.active_index(self.dbs, usage=self.use, now=lambda: t[0], log=self.logs.append), 1)
         self.assertIn("history now goes to cluster 2", self.logs[0])
         self.assertEqual(self.c1["router"].find_one({"_id": "history"})["active"], 1)
-        # cluster 1 shrinks later (old history deleted): still cluster 2
+        # cluster 1 shrinks (cleanup), cluster 2 still under 70%: stays in cluster 2
         self.usage[id(self.c1)] = 20.0
         t[0] += router.CHECK_EVERY_SECONDS + 1
         self.assertEqual(router.active_index(self.dbs, usage=self.use, now=lambda: t[0], log=self.logs.append), 1)
+        # cluster 2 reaches 70%: back to cluster 1, which has room again (rotation)
+        self.usage[id(self.c2)] = 72.0
+        t[0] += router.CHECK_EVERY_SECONDS + 1
+        self.assertEqual(router.active_index(self.dbs, usage=self.use, now=lambda: t[0], log=self.logs.append), 0)
+        self.assertEqual(self.c1["router"].find_one({"_id": "history"})["active"], 0)
 
     def test_state_shared_across_restarts(self):
         self.c1["router"].insert_one({"_id": "history", "active": 1})
         router.reset_cache()  # a new worker / restart
         self.assertEqual(router.active_index(self.dbs, usage=self.use, log=self.logs.append), 1)
 
-    def test_last_cluster_full_warns_and_stays(self):
+    def test_every_cluster_full_warns_and_stays(self):
         self.usage[id(self.c1)] = 85.0
         self.usage[id(self.c2)] = 90.0
-        router.active_index(self.dbs, usage=self.use, log=self.logs.append)  # -> 1
-        router.reset_cache()
-        self.assertEqual(router.active_index(self.dbs, usage=self.use, log=self.logs.append), 1)
-        self.assertTrue(any("WARNING: last cluster" in line for line in self.logs))
+        self.assertEqual(router.active_index(self.dbs, usage=self.use, log=self.logs.append), 0)
+        self.assertTrue(any("WARNING: every cluster" in line for line in self.logs))
+        self.assertIsNone(self.c1["router"].find_one({"_id": "history"}))
 
     def test_single_cluster_never_moves(self):
         self.usage[id(self.c1)] = 95.0

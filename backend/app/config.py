@@ -14,7 +14,7 @@ class Settings(BaseSettings):
     mongodb_uri_overflow: str = ""  # cluster 2: history once cluster 1 is MONGO_SWITCH_PCT full (optional)
     mongodb_db: str = "job_portal"
     mongo_cluster_limit_mb: int = 512  # storage per cluster (Atlas Free = 512)
-    mongo_switch_pct: float = 80.0  # history moves to the next cluster at this % full
+    mongo_switch_pct: float = 70.0  # history moves to the cluster with most room at this % full (3 Dec: 80 -> 70)
     raw_data_dir: str = "../data/raw"
     cors_origins: str = "http://localhost:5173"
 
@@ -60,7 +60,8 @@ class Settings(BaseSettings):
     offer_target_monthly: int = 50  # Agent 5 pipeline gap: offers wanted per month (plan section 12, the 50-offer target)
     job_index_enabled: bool = True  # open / closed dates of every job of the full-list sources (app/ingest/job_index.py)
     job_index_keep_days: int = 90  # index rows not listed for N days are deleted
-    events_keep_days: int = 14  # job_events (discovered / changed / sync completed) older than N days are deleted
+    storage_guard: bool = True  # app/mongo/guard.py: bell 85%, events 1 day 90%, jobs 3 days 93%, fetch paused 97%
+    events_keep_days: int = 2  # job_events older than N days are deleted (3 Dec: 14 -> 2; read: 24 h feed, Agent 2's job.changed)
     # S3 archive of old jobs (app/archive): before the cleanup deletes jobs, they are uploaded to
     # s3://AWS_S3_BUCKET_NAME/jobs/<posting day>/. JOBS_ARCHIVE=off deletes without archiving (old behaviour).
     # Never paste the keys in chat or commit them: backend/.env (laptop) or the server's .env only.

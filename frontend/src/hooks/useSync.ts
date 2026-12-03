@@ -24,12 +24,8 @@ export function useSync() {
   const wasRunning = useRef(false);
   useEffect(() => {
     if (wasRunning.current && !sources.data?.sync_running) {
-      qc.invalidateQueries({ queryKey: ["stats"] });
-      qc.invalidateQueries({ queryKey: ["jobs"] });
-      qc.invalidateQueries({ queryKey: ["ats-boards"] });
-      qc.invalidateQueries({ queryKey: ["ats-summary"] });
-      qc.invalidateQueries({ queryKey: ["targets"] });
-      qc.invalidateQueries({ queryKey: ["target-summary"] });
+      // new jobs change almost every page (counts, opportunities, Command Center): refresh all but the user
+      qc.invalidateQueries({ predicate: (q) => q.queryKey[0] !== "me" });
     }
     wasRunning.current = Boolean(sources.data?.sync_running);
   }, [sources.data?.sync_running, qc]);

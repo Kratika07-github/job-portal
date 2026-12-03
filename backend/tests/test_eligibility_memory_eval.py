@@ -111,7 +111,9 @@ class MemoryStore(MongoTestCase):
                                              "data_z": codec.pack_json(LIKELY_INTEL), "processed_at": now})
 
     def labels(self):
-        return {d["_id"]: d["classification"] for d in self.c1["job_assessments"].find()}
+        from app.mongo import router  # written to the last cluster (3 Dec), older copies in cluster 1
+        return {d["_id"]: d["classification"] for c in reversed(router.collections_for_read("job_assessments"))
+                for d in c.find()}
 
     def test_answer_reassesses_every_spelling_of_the_company(self):
         from app.eligibility.store import assess_ids

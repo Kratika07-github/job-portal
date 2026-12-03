@@ -580,6 +580,10 @@ def run_sync(source_names: list[str] | None = None, log=print, overrides: dict |
     Fetch the given sources (all enabled ones by default). Only one sync runs at a time.
     overrides: FetchOptions fields to change for this run only, e.g. {"ats_posted_within_days": 0}.
     """
+    from app.mongo import guard
+
+    if guard.fetch_paused():  # a cluster is nearly full: the guard frees room first (app/mongo/guard.py)
+        raise RuntimeError("Fetching is paused: the database is nearly full (see Agents Health, Database space)")
     if not _sync_lock.acquire(blocking=False):
         raise RuntimeError("A sync is already running")
     try:
@@ -716,7 +720,7 @@ def _after_steps(started: datetime, targets_before: dict, log) -> None:
         radar.delete_old_skipped(SKIPPED_KEEP_DAYS, now)
     except Exception as exc:
         log(f"[skipped jobs] cleanup failed: {exc}")
-    try:  # events are kept longer than jobs (EVENTS_KEEP_DAYS, default 14)
+    try:  # events: EVENTS_KEEP_DAYS (default 2; the storage guard makes it 1 day over 90% full)
         from app.ingest.events import delete_old_events
 
         delete_old_events(None, settings.events_keep_days, log=log)
@@ -734,6 +738,12 @@ def _after_steps(started: datetime, targets_before: dict, log) -> None:
         weekly_if_due(log)
     except Exception as exc:
         log(f"[quality] not run: {exc}")
+    try:  # new data: the heavy pages' cache starts again (app/cache.py)
+        from app import cache
+
+        cache.clear()
+    except Exception:
+        pass
     try:  # admin bell: Eligible jobs, opportunities, targets hiring, problems, storage (app/notify.py)
         from app.notify import after_fetch as notify_after_fetch
 

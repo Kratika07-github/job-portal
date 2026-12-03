@@ -71,13 +71,15 @@ def assess_ids(db, job_ids, refresh: bool = False, dry_run: bool = False, busine
     if not ids:
         counts["seconds"] = 0.0
         return counts
-    col = _mdb()["job_assessments"]
+    from app.mongo import assessments
+
+    col = assessments.write_collection()  # the last cluster (3 Dec); older copies in cluster 1 are read too
     for i in range(0, len(ids), batch):
         chunk = ids[i:i + batch]
         intel = jobsread.intel_by_ids(chunk)
         rows = [r for r in jobsread.by_ids(chunk) if r.id in intel]
         counts["no_intel"] += len(chunk) - len(rows)
-        existing = {d["_id"]: d for d in col.find({"_id": {"$in": chunk}})}
+        existing = assessments.by_ids(chunk)
         from app.eligibility import memory as company_memory
 
         mem = company_memory.get_many(company_memory.key_of(r.get("company")) for r in rows)
@@ -114,6 +116,7 @@ def assess_ids(db, job_ids, refresh: bool = False, dry_run: bool = False, busine
         else:
             for j in range(0, len(ops), 1000):
                 col.bulk_write(ops[j:j + 1000], ordered=False)
+            assessments.after_write(assessed)  # one copy per job: the cluster 1 copy goes
             counts["events"] += _write_events(db, events, log=log)
             if assessed:
                 counts["marked_classified"] += lifecycle.mark_classified(db, assessed)
@@ -140,20 +143,21 @@ def run(db=None, limit: int | None = 1000, refresh: bool = False, dry_run: bool 
 
 
 def stats(db=None) -> dict:
+    from app.mongo import assessments
+
     mdb = _mdb()
-    col = mdb["job_assessments"]
 
     def by(field, tech: bool | None = None):
-        flt = {}
+        match = {}
         if tech is not None:
-            flt = {"_id": {"$in": [d["_id"] for d in mdb["job_intel"].find({"is_tech": tech}, {"_id": 1})]}}
-        rows = col.aggregate([{"$match": flt}, {"$group": {"_id": f"${field}", "n": {"$sum": 1}}}, {"$sort": {"n": -1}}])
-        return {str(r["_id"]): r["n"] for r in rows}
+            match = {"_id": {"$in": [d["_id"] for d in mdb["job_intel"].find({"is_tech": tech}, {"_id": 1})]}}
+        rows = assessments.counts(field, match)
+        return {str(k): n for k, n in sorted(rows.items(), key=lambda kv: -kv[1])}
 
-    last = list(col.find({}, {"assessed_at": 1}).sort("assessed_at", -1).limit(1))
+    last = assessments.newest({}, {"assessed_at": 1}, "assessed_at", limit=1)
     last_at = last[0].get("assessed_at") if last else None
     return {
-        "assessed": col.count_documents({}),
+        "assessed": assessments.count(),
         "with_job_intel": mdb["job_intel"].count_documents({}),
         "classification": by("classification"),
         "classification_tech_jobs": by("classification", tech=True),

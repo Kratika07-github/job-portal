@@ -55,6 +55,7 @@ export default function CommandCenter() {
     queryKey: ["command-center", { days, roleFamily, country, source, offshore }],
     queryFn: () => fetchCommandCenter({ days, roleFamily, country, source, offshore }),
     placeholderData: keepPreviousData,
+    staleTime: 10 * 60_000, // heavy and changes hourly; a save refreshes it anyway (main.tsx)
   });
   const d = q.data;
   const filtered = !!(roleFamily || country || source || offshore);
@@ -351,7 +352,7 @@ const STAGE_LABELS: Record<string, string> = {
 
 /** Plan section 12: offers this month vs the target, the open buyer-confirmed pipeline, and what to do about the gap. */
 function OffersCard() {
-  const q = useQuery({ queryKey: ["pipeline-gap"], queryFn: fetchPipelineGap, staleTime: 60_000 });
+  const q = useQuery({ queryKey: ["pipeline-gap"], queryFn: fetchPipelineGap, staleTime: 10 * 60_000 });
   if (q.isError) return <ErrorBox error={q.error} />;
   if (!q.data) return <Loading label="Loading the offers forecast…" />;
   const g: PipelineGap = q.data;
@@ -510,6 +511,7 @@ function SegmentsCard() {
     queryKey: ["segments", { days, by }],
     queryFn: () => fetchSegments(days, by),
     placeholderData: keepPreviousData,
+    staleTime: 10 * 60_000, // heavy and changes hourly; a save refreshes it anyway (main.tsx)
   });
   const d = q.data;
   const toggle = (dim: SegmentDim) =>

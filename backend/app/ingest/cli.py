@@ -38,7 +38,11 @@ def main() -> int:
         "ats_workers": args.workers,
         "smartrecruiters_workers": args.workers,  # --workers applies to every ATS
     }
-    results = run_sync(args.sources or None, overrides=overrides)
+    try:
+        results = run_sync(args.sources or None, overrides=overrides)
+    except RuntimeError as exc:  # another fetch is running, or the storage guard paused fetching
+        print(f"Not started: {exc}")
+        return 1
     print("\nSummary")
     for r in results:
         line = f"  {r['source']:<10} {r['status']:<7} kept={r['jobs_fetched']} new={r['jobs_new']} updated={r['jobs_updated']}"
