@@ -51,6 +51,7 @@ source .venv/bin/activate
 pip install -r requirements.txt
 cp .env.example .env            # then set MONGODB_URI_MAIN / MONGODB_URI_OVERFLOW
 python -m app.mongo.setup       # indexes + helper fields (safe to repeat)
+python -m app.mongo.move_history [--apply]   # cluster 1 full? move its old history to cluster 2 (dry run first)
 python -m app.ingest.cli        # fetch: jobs go into MongoDB
 uvicorn app.main:app --reload --port 8000
 ```
