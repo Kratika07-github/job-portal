@@ -24,6 +24,7 @@ export const SALES_STAGES: { value: SalesStage; label: string }[] = [
   { value: "meeting", label: "Meeting" },
   { value: "submitted", label: "Submitted" },
   { value: "interview", label: "Interview" },
+  { value: "offer", label: "Offer" },
   { value: "placed", label: "Placed" },
   { value: "lost", label: "Lost" },
 ];

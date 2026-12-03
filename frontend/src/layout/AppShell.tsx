@@ -22,7 +22,9 @@ function useNav(user: User) {
     { to: "/jobs", label: "Job Explorer", icon: "briefcase" },
     { to: "/saved", label: "Saved", icon: "bookmark", badge: saved.items.length ? String(saved.items.length) : undefined },
     { to: "/targets", label: "Companies", icon: "building" },
+    { to: "/command-center", label: "Command Center", icon: "target" },
     { to: "/opportunities", label: "Opportunities", icon: "trend" },
+    { to: "/requirements", label: "Requirements", icon: "check" },
     { to: "/outlook", label: "Market Intelligence", icon: "chart" },
   ];
   const admin: NavItem[] = user.is_admin
@@ -30,9 +32,17 @@ function useNav(user: User) {
         { to: "/sources", label: "Sources", icon: "database" },
         { to: "/admin/users", label: "Users", icon: "users" },
         { to: "/admin/intel-reports", label: "Intel reports", icon: "report" },
+        { to: "/admin/companies", label: "Company records", icon: "layers" },
+        { to: "/admin/agents", label: "Agents health", icon: "activity" },
+        { to: "/admin/quality", label: "Quality gates", icon: "shield" },
+        { to: "/admin/audit", label: "Audit log", icon: "list" },
       ]
     : [];
-  return { workspace, admin };
+  // Desktop pill bar: Saved and the newer admin pages sit in the "Activity" menu so the bar stays short.
+  const inMore = new Set(["/saved", "/admin/companies", "/admin/agents", "/admin/quality", "/admin/audit"]);
+  const pills = workspace.filter((it) => !inMore.has(it.to));
+  const more = [...workspace, ...admin].filter((it) => inMore.has(it.to));
+  return { workspace, admin, pills, more };
 }
 
 function Logo() {
@@ -46,25 +56,74 @@ function Logo() {
   );
 }
 
-/** Copper & Ink: pill tab bar in the ink header. Active tab is a white pill. */
-function PillNav({ items }: { items: NavItem[] }) {
+/** Copper & Ink: pill tab bar in the ink header. Active tab is a white pill.
+ *  compact = icons only (used while the header search is open, so the search gets the room). */
+function PillNav({ items, more, compact }: { items: NavItem[]; more: NavItem[]; compact: boolean }) {
+  const pill = (isActive: boolean) =>
+    `relative flex items-center justify-center gap-1.5 h-9 ${compact ? "w-9 px-0" : "w-9 px-0 min-[1440px]:w-auto min-[1440px]:px-3 2xl:px-4"} rounded-full text-[13px] font-semibold no-underline whitespace-nowrap transition-colors ${
+      isActive ? "bg-white text-ink" : "text-[#CFC7BD] hover:text-white hover:bg-forest-3"
+    }`;
   return (
-    <div className="flex items-center gap-0.5 p-1 rounded-full bg-forest-2">
+    <div className="flex items-center gap-0.5 p-1 rounded-full bg-forest-2 shrink-0">
       {items.map((it) => (
-        <NavLink
-          key={it.to}
-          to={it.to}
-          end={it.end}
-          className={({ isActive }) =>
-            `flex items-center gap-1.5 h-9 px-3 2xl:px-4 rounded-full text-[13px] font-semibold no-underline whitespace-nowrap transition-colors ${
-              isActive ? "bg-white text-ink" : "text-[#CFC7BD] hover:text-white hover:bg-forest-3"
-            }`
-          }
-        >
-          {it.label}
-          {it.badge ? <span className="min-w-5 px-1.5 rounded-full bg-brand text-white text-[11px] font-bold text-center tnum">{it.badge}</span> : null}
+        <NavLink key={it.to} to={it.to} end={it.end} title={it.label} className={({ isActive }) => pill(isActive)}>
+          <span className={compact ? "flex" : "flex min-[1440px]:hidden"}><Icon name={it.icon} size={17} /></span>
+          <span className={compact ? "sr-only" : "sr-only min-[1440px]:not-sr-only"}>{it.label}</span>
+          {it.badge ? (
+            <span className={`${compact ? "absolute -top-0.5 -right-0.5" : "absolute -top-0.5 -right-0.5 min-[1440px]:static"} min-w-4 h-4 px-1 rounded-full bg-brand text-white text-[10px] font-bold leading-4 text-center tnum`}>{it.badge}</span>
+          ) : null}
         </NavLink>
       ))}
+      {more.length ? <ActivityPill items={more} compact={compact} pill={pill} /> : null}
+    </div>
+  );
+}
+
+/** "Activity" pill: Saved jobs for everyone, plus the newer admin pages for admins. */
+function ActivityPill({ items, compact, pill }: { items: NavItem[]; compact: boolean; pill: (active: boolean) => string }) {
+  const [open, setOpen] = useState(false);
+  const ref = useRef<HTMLDivElement>(null);
+  const { pathname } = useLocation();
+  const active = items.some((it) => pathname === it.to || pathname.startsWith(it.to + "/"));
+  useEffect(() => setOpen(false), [pathname]);
+  useEffect(() => {
+    if (!open) return;
+    const away = (e: MouseEvent) => { if (ref.current && !ref.current.contains(e.target as Node)) setOpen(false); };
+    const esc = (e: KeyboardEvent) => e.key === "Escape" && setOpen(false);
+    document.addEventListener("mousedown", away);
+    document.addEventListener("keydown", esc);
+    return () => { document.removeEventListener("mousedown", away); document.removeEventListener("keydown", esc); };
+  }, [open]);
+  return (
+    <div ref={ref} className="relative">
+      <button
+        type="button"
+        aria-haspopup="menu"
+        aria-expanded={open}
+        aria-label="Activity"
+        title="Activity"
+        onClick={() => setOpen((v) => !v)}
+        className={`${pill(active)} border-0 cursor-pointer ${active ? "" : "bg-transparent"}`}
+      >
+        <span className={compact ? "flex" : "flex min-[1440px]:hidden"}><Icon name="activity" size={17} /></span>
+        <span className={compact ? "hidden" : "hidden min-[1440px]:inline-flex items-center gap-1"}>Activity<Icon name="chevronDown" size={14} /></span>
+      </button>
+      {open ? (
+        <div role="menu" className="absolute right-0 top-[calc(100%+10px)] z-50 w-60 p-2 rounded-2xl bg-white border border-line shadow-[var(--shadow-pop)] flex flex-col gap-0.5">
+          {items.map((it) => (
+            <NavLink
+              key={it.to}
+              to={it.to}
+              role="menuitem"
+              className={({ isActive }) => `flex items-center gap-2.5 min-h-10 px-3 rounded-xl text-sm no-underline ${isActive ? "bg-brand-soft text-brand-dark font-semibold" : "text-body font-medium hover:bg-hover"}`}
+            >
+              <Icon name={it.icon} size={17} />
+              <span className="flex-1">{it.label}</span>
+              {it.badge ? <span className="min-w-5 px-1.5 rounded-full bg-brand text-white text-[11px] font-bold text-center tnum">{it.badge}</span> : null}
+            </NavLink>
+          ))}
+        </div>
+      ) : null}
     </div>
   );
 }
@@ -167,10 +226,18 @@ export default function AppShell({ user, onSignOut, wide, children }: { user: Us
   setSavedJobsUser(user.id); // saved jobs are per user: switch the list before anything below reads it
   const [open, setOpen] = useState(false);
   const { pathname } = useLocation();
-  const { workspace } = useNav(user);
-  const [searching, setSearching] = useState(false);
+  const { pills, more } = useNav(user);
+  const [searching, setSearching] = useState(false); // phone search sheet
+  const [searchOpen, setSearchOpen] = useState(false); // header search (tablet and up)
+  const searchBox = useRef<HTMLDivElement>(null);
   const onDash = pathname === "/"; // the header search is shown on the dashboard only
-  useEffect(() => { setOpen(false); setSearching(false); }, [pathname]);
+  useEffect(() => { setOpen(false); setSearching(false); setSearchOpen(false); }, [pathname]);
+  useEffect(() => {
+    if (!searchOpen) return;
+    const away = (e: MouseEvent) => { if (searchBox.current && !searchBox.current.contains(e.target as Node)) setSearchOpen(false); };
+    document.addEventListener("mousedown", away);
+    return () => document.removeEventListener("mousedown", away);
+  }, [searchOpen]);
   useEffect(() => {
     if (!open) return;
     const esc = (e: KeyboardEvent) => e.key === "Escape" && setOpen(false);
@@ -196,12 +263,35 @@ export default function AppShell({ user, onSignOut, wide, children }: { user: Us
           </button>
           <Logo />
           <nav aria-label="Main" className="hidden xl:flex flex-1 justify-center min-w-0">
-            <PillNav items={workspace} />
+            <PillNav items={pills} more={more} compact={searchOpen && onDash} />
           </nav>
           <div className="ml-auto xl:ml-0 flex items-center gap-2">
             {onDash ? (
               <>
-                <div className="hidden md:block w-[260px] lg:w-[340px] xl:w-[210px] 2xl:w-[340px]"><SmartSearch user={user} /></div>
+                {searchOpen ? (
+                  <div ref={searchBox} className="hidden md:flex items-center gap-2 w-[340px] lg:w-[420px] 2xl:w-[480px]">
+                    <div className="flex-1 min-w-0"><SmartSearch user={user} autoFocus onDone={() => setSearchOpen(false)} /></div>
+                    <button
+                      type="button"
+                      aria-label="Close search"
+                      title="Close search"
+                      onClick={() => setSearchOpen(false)}
+                      className="w-11 h-11 shrink-0 rounded-full bg-forest-2 border border-forest-3 text-white flex items-center justify-center cursor-pointer hover:bg-forest-3"
+                    >
+                      <Icon name="close" size={18} />
+                    </button>
+                  </div>
+                ) : (
+                  <button
+                    type="button"
+                    aria-label="Search"
+                    title="Search"
+                    onClick={() => setSearchOpen(true)}
+                    className="hidden md:flex w-11 h-11 rounded-full bg-forest-2 border border-forest-3 items-center justify-center cursor-pointer text-white hover:bg-forest-3"
+                  >
+                    <Icon name="search" size={18} />
+                  </button>
+                )}
                 <button
                   type="button"
                   aria-label="Search"

@@ -78,12 +78,38 @@ export type EligibilityCheck = {
   notes: string[];
 };
 
+/** One answer a company gave about delivery from India, for a scope, until it expires. */
+export type MemoryScope = "company" | "skill_area" | "jobs";
+export type CompanyMemoryAnswer = {
+  id: string | null;
+  answer: "yes" | "no"; // yes = the company takes delivery from India
+  scope: MemoryScope;
+  role_family: string | null;
+  job_ids: number[];
+  requirement_id: number | null; // set when it came from a buyer-confirmed requirement
+  source: "manual" | "requirement";
+  note: string | null;
+  by_user: number | null;
+  at: string | null;
+  expires_on: string | null;
+  expired: boolean;
+};
+
+/** For one job: the answer that applies (or the expired one to ask about again; answer null = none covers it). */
 export type CompanyMemory = {
   company: string | null;
-  answer: "yes" | "no"; // yes = the company takes delivery from India
+  answer: "yes" | "no" | null;
+  scope: MemoryScope | null;
+  role_family: string | null;
+  requirement_id: number | null;
+  source: "manual" | "requirement" | null;
   note: string | null;
   at: string | null;
   by_user: number | null;
+  expires_on: string | null;
+  expired: boolean;
+  applies: boolean; // valid and covers this job: it changed the label
+  answers: CompanyMemoryAnswer[];
 };
 
 export type JobEligibility = {
@@ -479,7 +505,7 @@ export type OpportunityStatus =
   | "rejected"
   | "nurture";
 
-/** One company x skill area in the queue (GET /v1/opportunities). Score is out of 50 for now (P = R = 0). */
+/** One company x skill area in the queue (GET /v1/opportunities). Score is out of score_max_now (100 with news on). */
 export type Opportunity = {
   id: number;
   company: string | null;
@@ -510,7 +536,29 @@ export type Opportunity = {
   status_changed_at: string | null;
   outcome_stage: SalesStage | null; // furthest sales step of the current track (sales outcomes)
   outcome_at: string | null;
+  // relationship (R, from our own records) and Trigger E "past client hiring again"
+  signal_types: ("hiring_velocity" | "demand_recurrence")[];
+  past_client: boolean;
+  relationship: { r: number; level: RelationshipLevel | null; basis_on: string | null; said_no_on: string | null } | null;
+  account_owner: number | null; // user who logged the newest sales step / requirement
+  // P: project evidence from news (SEC 8-K, later contracts / press releases); corroborated = hiring + news
+  project: {
+    p: number;
+    signals: { type: string; on: string; source: string | null; urls: string[]; headline?: string | null; points: number }[];
+  } | null;
+  corroborated: boolean;
+  recurrence: { kind: RelationshipLevel; on: string; role_family: string | null }[];
 };
+export type RelationshipLevel =
+  | "contact"
+  | "contacted"
+  | "reply"
+  | "meeting"
+  | "submitted"
+  | "requirement"
+  | "interview"
+  | "offer"
+  | "placed";
 
 export type OpportunityList = { items: Opportunity[]; total: number; page: number; page_size: number; pages: number };
 
@@ -524,7 +572,7 @@ export type OpportunityDetail = Opportunity & {
     type: string;
     observed_on: string | null;
     metrics: Record<string, unknown> | null;
-    source?: string | null; // "sec_edgar" = company news (Agent 4 news trigger); else hiring velocity
+    source?: string | null; // "sec_edgar" / "usaspending" = company news (Agent 4 news); else hiring velocity
     evidence?: { accessions?: string[]; urls?: string[] } | null;
   }[];
   status_history: { from: string | null; to: string; by_user: number | null; at: string | null; note: string | null }[];
@@ -577,6 +625,15 @@ export type OpportunityFilters = {
   minScore?: number;
   includeExcluded?: boolean;
   salesStage?: string; // "" | none | in_progress | placed | lost
+  relationship?: string; // "" | any | past_client
+  clientType?: string; // "" | own | client_demand
+  trigger?: string; // "" | hiring_velocity | demand_recurrence
+  source?: string;
+  freshDays?: number;
+  offshore?: string; // "" | fits | eligible
+  minOpenings?: number;
+  owner?: number;
+  country?: string;
   page: number;
   pageSize: number;
 };
@@ -589,11 +646,230 @@ export function fetchOpportunities(f: OpportunityFilters): Promise<OpportunityLi
   if (f.minScore) p.set("min_score", String(f.minScore));
   if (f.includeExcluded) p.set("include_excluded", "true");
   if (f.salesStage) p.set("sales_stage", f.salesStage);
+  if (f.relationship) p.set("relationship", f.relationship);
+  if (f.clientType) p.set("client_type", f.clientType);
+  if (f.trigger) p.set("trigger", f.trigger);
+  if (f.source) p.set("source", f.source);
+  if (f.freshDays) p.set("fresh_days", String(f.freshDays));
+  if (f.offshore) p.set("offshore", f.offshore);
+  if (f.minOpenings) p.set("min_openings", String(f.minOpenings));
+  if (f.owner != null) p.set("owner", String(f.owner));
+  if (f.country) p.set("country", f.country);
   p.set("page", String(f.page));
   p.set("page_size", String(f.pageSize));
   return request<OpportunityList>(`/v1/opportunities?${p.toString()}`);
 }
 export const fetchOpportunity = (id: number) => request<OpportunityDetail>(`/v1/opportunities/${id}`);
+export const fetchOpportunityOwners = () =>
+  request<{ id: number; name: string; opportunities: number }[]>("/v1/opportunities/owners");
+
+// ---------------------------------------------------------------- Command Center (plan section 9)
+
+export type CommandCenter = {
+  days: number;
+  since: string;
+  today: string;
+  filters: { role_family: string | null; country: string | null; source: string | null; offshore: string | null };
+  market_signals: number; // postings behind the openings (every board / repost)
+  unique_openings: number;
+  offshore_fits: number; // Agent 3 Eligible + Likely
+  offshore_eligible: number;
+  offshore_classes: Record<string, number>;
+  fit_rate_pct: number | null;
+  country_known_pct: number | null; // country is stored since 2 Dec
+  by_role_family: { role_family: string; openings: number; offshore_fits: number; eligible: number; confirmed_positions: number }[];
+  by_country: { country: string; openings: number; offshore_fits: number }[];
+  buyer_confirmed: { requirements: number; positions_known: number; positions_unknown: number };
+  opportunities: { open: number; prioritized: number; past_clients: number };
+  queue: Opportunity[];
+  facets: { countries: string[]; sources: string[] };
+};
+/** Agent 5: offers this month vs the target, and the open buyer-confirmed pipeline (p x q per requirement). */
+export type PipelineItem = {
+  requirement_id: number;
+  company: string;
+  title: string;
+  role_family: string | null;
+  status: string;
+  stage: "confirmed" | "submitted" | "interview";
+  q: number; // positions still open (1 = planning estimate when positions_estimated)
+  positions_estimated: boolean;
+  offers_made: number;
+  p: number;
+  expected: number;
+  stale: boolean;
+  last_activity: string;
+  days_since_confirmed: number;
+};
+export type PipelineGap = {
+  month: string;
+  today: string;
+  days_left: number;
+  target: number;
+  achieved: number;
+  expected_from_pipeline: number;
+  range: [number, number];
+  forecast: number;
+  gap: number;
+  openings_needed: number;
+  p_new_opening: number;
+  calibration: { resolved_requirements: number; state: "assumptions" | "learning"; note: string };
+  probabilities: Record<"confirmed" | "submitted" | "interview", { p: number; prior: number; resolved: number; offered: number }>;
+  pipeline: PipelineItem[];
+  positions_open: number;
+  positions_estimated: number;
+  recommendations: { kind: string; count: number; title: string; detail: string; link: string }[];
+  timing_note: string;
+};
+/** Agents health (admins): the five agents' checks; status = the worst check (info / off do not count). */
+export type HealthLevel = "ok" | "warning" | "critical" | "info" | "off";
+export type AgentsHealth = {
+  status: HealthLevel;
+  checked_at: string;
+  agents: {
+    agent: string;
+    name: string;
+    status: HealthLevel;
+    summary: string;
+    checks: { label: string; value: string; level: HealthLevel; note: string | null }[];
+    runs?: AgentRun[];
+  }[];
+};
+/** One real run of an agent's step (Agent Run trace; quiet "not due" runs are not recorded). */
+export type AgentRun = {
+  agent: string;
+  step: string;
+  status: "ok" | "failed" | "partial";
+  started_at: string;
+  finished_at: string | null;
+  seconds: number;
+  summary: Record<string, number | string | boolean>;
+  error: string | null;
+};
+export const fetchAgentsHealth = () => request<AgentsHealth>("/v1/agents/health");
+
+/** Audit log (admins): who changed what, when; newest first. */
+export type AuditEntry = {
+  id: number;
+  at: string;
+  action: string;
+  user_id: number | null;
+  user_email: string | null;
+  user_name: string | null;
+  entity_type: string | null;
+  entity_id: string | null;
+  changes: Record<string, [unknown, unknown]> | null;
+  note: string | null;
+};
+export type AuditPage = { items: AuditEntry[]; total: number; page: number; page_size: number; pages: number; actions: string[] };
+export function fetchAudit(f: { action?: string; entityType?: string; entityId?: string; page: number }): Promise<AuditPage> {
+  const p = new URLSearchParams({ page: String(f.page), page_size: "50" });
+  if (f.action) p.set("action", f.action);
+  if (f.entityType) p.set("entity_type", f.entityType);
+  if (f.entityId) p.set("entity_id", f.entityId);
+  return request<AuditPage>(`/v1/admin/audit?${p.toString()}`);
+}
+
+/** Company entity resolution (admins): one company under different names. */
+export type CompanySuggestion = {
+  id: string;
+  a: string;
+  b: string;
+  a_name: string;
+  b_name: string;
+  a_jobs: number;
+  b_jobs: number;
+  why: string;
+  evidence: { domains?: string[]; boards?: string[] };
+};
+export type CompanyAlias = {
+  key: string;
+  to: string;
+  to_name: string;
+  how: "admin" | "auto:domain" | "auto:board" | string;
+  evidence: { domains?: string[]; boards?: string[] };
+  by_user: number | null;
+  at: string | null;
+};
+export const fetchCompanySuggestions = () => request<CompanySuggestion[]>("/v1/admin/companies/suggestions");
+export const fetchCompanyAliases = () => request<CompanyAlias[]>("/v1/admin/companies/aliases");
+export const searchCompanies = (q: string) =>
+  request<{ key: string; name: string }[]>(`/v1/admin/companies/search?q=${encodeURIComponent(q)}`);
+export type MergeSide = { key: string; name: string; openings: number; opportunities: number; requirements: number; sales_steps: number; answers: number };
+export type MergePreview = {
+  from: MergeSide;
+  to: MergeSide;
+  same_openings: number; // openings both names posted: they become one
+  joined_opportunities: { role_family: string; status: string }[]; // same skill area: the two become one
+  already_same: boolean;
+};
+export const previewCompanyMerge = (fromKey: string, toKey: string) =>
+  request<MergePreview>(`/v1/admin/companies/preview?from_key=${encodeURIComponent(fromKey)}&to_key=${encodeURIComponent(toKey)}`);
+export const mergeCompanies = (fromKey: string, toKey: string) =>
+  request<{ merged: boolean; from: string; to: string }>("/v1/admin/companies/merge", postJson({ from_key: fromKey, to_key: toKey }));
+export const separateCompanies = (key: string, other: string | null) =>
+  request<{ separated: boolean }>("/v1/admin/companies/separate", postJson({ key, other }));
+export const scanCompanies = () =>
+  request<{ scan: { companies: number; auto_merged: number; suggestions: number } }>("/v1/admin/companies/scan", { method: "POST" });
+
+/** Quality gates (admins; plan section 10): the automatic ones measured, the labelled ones waiting. */
+export type QualityGate = {
+  key: string;
+  title: string;
+  value: number | null;
+  target: number | null;
+  unit: string;
+  status: "pass" | "fail" | "info" | "needs_labels";
+  detail: Record<string, unknown>;
+  sample: number | null;
+  how: string | null;
+};
+export type QualityReport = { id: number; at: string; sample: number; gates: QualityGate[]; passed: number; failed: number; needs_labels: number };
+export const fetchQuality = () => request<{ report: QualityReport | null }>("/v1/admin/quality");
+export const runQuality = () => request<{ report: QualityReport }>("/v1/admin/quality/run", { method: "POST" });
+
+export const fetchPipelineGap = () => request<PipelineGap>("/v1/forecast/pipeline-gap");
+
+/** Demand Opportunity Matrix (plan 5.1): per segment openings, fits and (skill area / client type only) sales. */
+export type SegmentDim = "role_family" | "country" | "client_type" | "engagement";
+export type SegmentRow = {
+  segment: Partial<Record<SegmentDim, string>>;
+  openings: number;
+  offshore_fits: number;
+  eligible: number;
+  accounts: number;
+  accounts_with_fits: number;
+  fit_rate: number | null;
+  contacted?: number;
+  replied?: number;
+  requirements?: number;
+  offers?: number;
+  response_rate?: number | null; // null = fewer than notes.min_n to show a rate
+  requirement_rate?: number | null;
+  offer_rate?: number | null;
+};
+export type Segments = {
+  days: number;
+  since: string;
+  by: SegmentDim[];
+  sales_by_ok: boolean;
+  rows: SegmentRow[];
+  totals: { openings: number; offshore_fits: number; eligible: number; requirements: number; offers: number; fit_rate: number | null };
+  client_types: Record<string, string>;
+  notes: { client_type_known_pct: number | null; engagement_known_pct: number | null; country_known_pct: number | null; min_n: number };
+};
+export const fetchSegments = (days: number, by: SegmentDim[]) =>
+  request<Segments>(`/v1/command-center/segments?days=${days}&by=${encodeURIComponent(by.join(","))}`);
+
+export type CommandCenterFilters = { days: number; roleFamily?: string; country?: string; source?: string; offshore?: string };
+export function fetchCommandCenter(f: CommandCenterFilters): Promise<CommandCenter> {
+  const p = new URLSearchParams({ days: String(f.days) });
+  if (f.roleFamily) p.set("role_family", f.roleFamily);
+  if (f.country) p.set("country", f.country);
+  if (f.source) p.set("source", f.source);
+  if (f.offshore) p.set("offshore", f.offshore);
+  return request<CommandCenter>(`/v1/command-center?${p.toString()}`);
+}
 export const fetchOpportunityEvidence = (id: number) =>
   request<OpportunityEvidence>(`/v1/opportunities/${id}/evidence`);
 export const changeOpportunityStatus = (id: number, status: OpportunityStatus, note: string) =>
@@ -606,7 +882,7 @@ export const fetchDemandStats = () => request<DemandStats>("/v1/demand/stats");
 
 // ---------------------------------------------------------------- sales outcomes (steps on an opportunity)
 
-export type SalesStage = "contacted" | "reply" | "meeting" | "submitted" | "interview" | "placed" | "lost";
+export type SalesStage = "contacted" | "reply" | "meeting" | "submitted" | "interview" | "offer" | "placed" | "lost";
 export type SalesChannel = "email" | "linkedin" | "phone" | "vendor_portal" | "referral" | "other";
 export type LostReason =
   | "no_reply"
@@ -629,6 +905,7 @@ export type Outcome = {
   happened_on: string;
   channel?: SalesChannel;
   contact_id?: number;
+  requirement_id?: number; // a step on a buyer-confirmed requirement
   job_ids?: number[];
   candidates?: number; // profiles sent: a count, never names
   rate?: { amount: number; currency: string; unit: "hour" | "day" | "week" | "month" | "year" };
@@ -644,6 +921,7 @@ export type OutcomeIn = {
   happened_on?: string;
   channel?: SalesChannel;
   contact_id?: number;
+  requirement_id?: number;
   job_ids?: number[];
   candidates?: number;
   rate?: { amount: number; currency: string; unit: "hour" | "day" | "week" | "month" | "year" };
@@ -667,6 +945,126 @@ export type OutcomeSummary = {
 export const fetchOutcomeSummary = () => request<OutcomeSummary>("/v1/outcomes/summary");
 /** Admin only: every sales step as CSV (a link, so the browser downloads it with the sign-in cookie). */
 export const outcomesCsvUrl = () => `${API_BASE}/v1/outcomes/export.csv`;
+
+// ---------------------------------------------------------------- confirmed requirements (what a buyer told us)
+
+/** pending_review until an admin confirms; confirmed / sourcing / submitted / on_hold count as buyer-confirmed. */
+export type RequirementStatus =
+  | "pending_review"
+  | "confirmed"
+  | "sourcing"
+  | "submitted"
+  | "on_hold"
+  | "filled"
+  | "cancelled"
+  | "rejected";
+export type BuyerAnswer = "yes" | "no" | "unknown";
+export type EngagementModel =
+  | "offshore_subcontract"
+  | "staff_augmentation"
+  | "contract"
+  | "contract_to_hire"
+  | "fixed_scope_project"
+  | "permanent_placement"
+  | "other";
+export type RequirementChannel = "email" | "linkedin" | "phone" | "vendor_portal" | "meeting" | "referral" | "other";
+type Rate = { amount: number; currency: string; unit: "hour" | "day" | "week" | "month" | "year" };
+
+/** The buyer's facts: what was not said stays null / "unknown" (positions null = not given, never 1). */
+export type RequirementFacts = {
+  title?: string;
+  role_family?: string | null;
+  skills_mandatory?: string[];
+  skills_preferred?: string[];
+  other_skills?: string[];
+  positions?: number | null;
+  engagement_model?: EngagementModel | null;
+  india_delivery?: BuyerAnswer;
+  vendor_accepted?: BuyerAnswer;
+  rate?: Rate | null;
+  start_date?: string | null;
+  duration_months?: number | null;
+  delivery_note?: string | null;
+  buyer_contact_id?: number | null;
+  buyer_name?: string | null;
+  buyer_role?: string | null;
+  confirmed_via?: RequirementChannel | null;
+  buyer_said_on?: string | null;
+  job_ids?: number[];
+  note?: string | null;
+};
+export type RequirementIn = RequirementFacts & {
+  title: string;
+  trigger_id?: number;
+  company?: string;
+  company_key?: string;
+};
+
+export type Requirement = Required<Omit<RequirementFacts, "rate">> & {
+  id: number;
+  rate: Rate | null;
+  company_key: string;
+  company: string;
+  trigger_id: number | null;
+  status: RequirementStatus;
+  created_by: number | null;
+  created_at: string;
+  updated_at: string | null;
+  confirmed_by: number | null;
+  confirmed_at: string | null;
+  status_changed_at: string | null;
+  counts_as_confirmed: boolean;
+  confirm_blocker: string | null; // why an admin cannot confirm it yet (pending only)
+  signal: { score: number | null; status: string | null } | null;
+};
+export type RequirementDetail = Requirement & {
+  history: { action: string; by_user: number | null; at: string | null; from?: string; to?: string; note?: string; fields?: string[] }[];
+  buyer_contact: { id: number; name: string | null; title: string | null; role: string | null; vendor: string | null } | null;
+  outcomes: Outcome[];
+  allowed_steps: RequirementStatus[];
+};
+export type RequirementList = { items: Requirement[]; total: number; page: number; page_size: number; pages: number };
+export type RequirementSummary = {
+  by_status: Record<RequirementStatus, number>;
+  pending_review: number;
+  buyer_confirmed: { requirements: number; positions_known: number; positions_unknown: number };
+  filled: { requirements: number; positions: number };
+  by_role_family: Record<string, { requirements: number; positions_known: number }>;
+  confirmed_by_month: Record<string, number>;
+  confirmed_this_month: number;
+};
+export type SkillOption = { id: string; label: string; platform: string; spec: string | null; synonyms: string[] };
+
+export type RequirementFilters = {
+  status?: string; // "" = all, "open", "active" or one status
+  roleFamily?: string;
+  company?: string;
+  triggerId?: number;
+  page: number;
+  pageSize: number;
+};
+export function fetchRequirements(f: RequirementFilters): Promise<RequirementList> {
+  const p = new URLSearchParams();
+  if (f.status) p.set("status", f.status);
+  if (f.roleFamily) p.set("role_family", f.roleFamily);
+  if (f.company) p.set("company", f.company);
+  if (f.triggerId != null) p.set("trigger_id", String(f.triggerId));
+  p.set("page", String(f.page));
+  p.set("page_size", String(f.pageSize));
+  return request<RequirementList>(`/v1/requirements?${p.toString()}`);
+}
+export const fetchRequirement = (id: number) => request<RequirementDetail>(`/v1/requirements/${id}`);
+export const fetchRequirementSummary = () => request<RequirementSummary>("/v1/requirements/summary");
+export const fetchSkillOptions = () => request<SkillOption[]>("/v1/requirements/skill-options");
+export const addRequirement = (body: RequirementIn) => request<Requirement>("/v1/requirements", postJson(body));
+export const editRequirement = (id: number, body: RequirementFacts) =>
+  request<Requirement>(`/v1/requirements/${id}`, { ...postJson(body), method: "PATCH" });
+/** suggest_trigger_status = "confirmed" after a confirm when the opportunity is being qualified: the page asks. */
+export const changeRequirementStatus = (id: number, status: RequirementStatus, note: string) =>
+  request<Requirement & { suggest_trigger_status: OpportunityStatus | null }>(
+    `/v1/requirements/${id}/status`,
+    postJson({ status, note: note || null }),
+  );
 
 // ---------------------------------------------------------------- Agent 5: demand outlook (read only)
 
@@ -730,11 +1128,13 @@ export const fetchOutlookTrends = (weeks = 12) => request<OutlookTrends>(`/v1/ou
 export const fetchOutlookForecast = () => request<OutlookForecast>("/v1/outlook/forecast");
 export const fetchTimeToFill = () => request<TimeToFill>("/v1/outlook/time-to-fill");
 
-/** Agent 3 eligibility memory: what this job's company told us about delivery from India (null = forget). */
-export const setCompanyEligibility = (jobId: number, answer: "yes" | "no" | null, note: string) =>
+/** Agent 3 eligibility memory: what this job's company told us about delivery from India (null = forget), for the
+ * whole company, this job's skill area or this job only. */
+export type AnswerScope = "company" | "skill_area" | "job";
+export const setCompanyEligibility = (jobId: number, answer: "yes" | "no" | null, note: string, scope: AnswerScope = "company") =>
   request<{ company_memory: CompanyMemory | null; jobs: number; changed: number }>(
     `/v1/jobs/${jobId}/company-eligibility`,
-    postJson({ answer, note: note || null }),
+    postJson({ answer, note: note || null, scope }),
   );
 
 // ---- Existing backend endpoints the redesign now uses (no backend change) ----

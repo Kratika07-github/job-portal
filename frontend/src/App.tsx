@@ -21,11 +21,17 @@ import ResetPasswordPage from "./pages/ResetPassword";
 import SavedJobs from "./pages/SavedJobs";
 import Sources from "./pages/Sources";
 import Targets from "./pages/Targets";
+import CommandCenter from "./pages/CommandCenter";
+import Requirements from "./pages/Requirements";
+import Companies from "./pages/Companies";
+import AgentsHealth from "./pages/AgentsHealth";
+import QualityGates from "./pages/QualityGates";
+import AuditLog from "./pages/AuditLog";
 
 export default function App() {
   const { pathname } = useLocation();
   const navigate = useNavigate();
-  const wide = pathname === "/jobs" || pathname === "/opportunities"; // list + detail views need the room
+  const wide = ["/jobs", "/opportunities", "/command-center", "/requirements"].includes(pathname); // list + detail views need the room
   const queryClient = useQueryClient();
   const me = useQuery({
     queryKey: ["me"],
@@ -53,6 +59,7 @@ export default function App() {
   const signedIn = (user: User) => {
     dropData(); // nothing from before the sign-in is kept
     queryClient.setQueryData(["me"], user);
+    navigate("/", { replace: true }); // every sign-in (admin or member) lands on the dashboard
   };
   const signOut = async () => {
     try {
@@ -97,9 +104,15 @@ export default function App() {
         <Route path="/companies/:id" element={<CompanyDetail />} />
         <Route path="/opportunities" element={<Opportunities user={user} />} />
         <Route path="/outlook" element={<Outlook />} />
+        <Route path="/command-center" element={<CommandCenter />} />
+        <Route path="/requirements" element={<Requirements user={user} />} />
         <Route path="/sources" element={<RequireAdmin user={user}><Sources /></RequireAdmin>} />
         <Route path="/admin/users" element={<RequireAdmin user={user}><AdminUsers me={user} /></RequireAdmin>} />
         <Route path="/admin/intel-reports" element={<RequireAdmin user={user}><IntelReports /></RequireAdmin>} />
+        <Route path="/admin/companies" element={<RequireAdmin user={user}><Companies /></RequireAdmin>} />
+        <Route path="/admin/agents" element={<RequireAdmin user={user}><AgentsHealth /></RequireAdmin>} />
+        <Route path="/admin/quality" element={<RequireAdmin user={user}><QualityGates /></RequireAdmin>} />
+        <Route path="/admin/audit" element={<RequireAdmin user={user}><AuditLog /></RequireAdmin>} />
         <Route path="*" element={<NotFound />} />
       </Routes>
     </AppShell>

@@ -27,10 +27,16 @@ const PAGES: { title: string; sub: string; to: string; icon: IconName; words: st
   { title: "Companies", sub: "Target companies", to: "/targets", icon: "building", words: "companies targets clients vendors accounts" },
   { title: "Opportunities", sub: "The sales pipeline", to: "/opportunities", icon: "trend", words: "opportunities pipeline sales deals leads" },
   { title: "Market Intelligence", sub: "Trends and forecasts", to: "/outlook", icon: "chart", words: "market intelligence outlook trends forecast demand" },
+  { title: "Command Center", sub: "Demand by skill, segment and source", to: "/command-center", icon: "target", words: "command center demand segments skills overview" },
+  { title: "Requirements", sub: "Client requirements and sourcing", to: "/requirements", icon: "check", words: "requirements clients sourcing positions roles open" },
   { title: "My profile", sub: "Account and my saved jobs", to: "/profile", icon: "user", words: "profile account me settings saved" },
   { title: "Sources", sub: "Admin: job sources", to: "/sources", icon: "database", words: "sources sync scrapers health", admin: true },
   { title: "Users", sub: "Admin: team members", to: "/admin/users", icon: "users", words: "users team members admin people", admin: true },
   { title: "Intel reports", sub: "Admin: AI reports", to: "/admin/intel-reports", icon: "report", words: "intel reports ai agents", admin: true },
+  { title: "Company records", sub: "Admin: merge duplicate companies", to: "/admin/companies", icon: "layers", words: "company records duplicates merge entity", admin: true },
+  { title: "Agents health", sub: "Admin: agent runs and status", to: "/admin/agents", icon: "activity", words: "agents health runs status jobs", admin: true },
+  { title: "Quality gates", sub: "Admin: data quality checks", to: "/admin/quality", icon: "shield", words: "quality gates checks data", admin: true },
+  { title: "Audit log", sub: "Admin: who changed what", to: "/admin/audit", icon: "list", words: "audit log history changes", admin: true },
 ];
 
 function useDebounced(v: string, ms = 250) {
