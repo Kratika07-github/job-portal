@@ -41,7 +41,11 @@ class Report(MongoTestCase):
         super().setUp()
         from app.intel.rules import RULES_VERSION
 
-        for p in (mock.patch("app.scheduler.scheduler_running", return_value=True),):
+        from app.config import get_settings
+
+        # the server's setting, whatever the local .env says (a laptop usually has SCHEDULER_ENABLED=false)
+        for p in (mock.patch("app.scheduler.scheduler_running", return_value=True),
+                  mock.patch.object(get_settings(), "scheduler_enabled", True)):
             p.start()
             self.addCleanup(p.stop)
         self.c1["sync_runs"].insert_one({"_id": 1, "source": "greenhouse", "status": "ok", "jobs_new": 40,
