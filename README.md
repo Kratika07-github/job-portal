@@ -60,7 +60,9 @@ history (and pre-3-Dec job_assessments) moves out; at 85% admins get a bell; at 
 jobs 3 days (S3 archive first); at 97% fetching pauses until every cluster is under 90% (the cleanup goes on, the
 site keeps working). Agents Health shows it as "Database space" under Agent 1. `STORAGE_GUARD=false` turns the
 steps off (only shown). A save refused because the database is full answers 503 with a plain message instead of a
-500 (`backend/app/storage_errors.py`).
+500 (`backend/app/storage_errors.py`). A collection a move leaves empty in cluster 1 is dropped and indexed again,
+empty: MongoDB keeps index space after deletes (3 Dec: cluster 1's job_events held 8 documents and 26 MB of indexes;
+dropping it took cluster 1 from 87% to 82%).
 
 ```bash
 python -m app.mongo.move_history                                      # dry run: history still in cluster 1

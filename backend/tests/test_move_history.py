@@ -17,7 +17,7 @@ class MoveHistoryTests(MongoTestCase):
         names = {r["collection"] for r in move_history.plan(self.dbs)}
         self.assertEqual(names, {"job_events", "audit_log"})
         out = move_history.move(self.dbs, log=self.log)
-        self.assertEqual(out["job_events"], {"moved": 2499, "kept": 1, "stopped": None})
+        self.assertEqual(out["job_events"], {"moved": 2499, "kept": 1, "stopped": None, "dropped": False})
         self.assertEqual([d["_id"] for d in self.c1["job_events"].find()], [7])
         self.assertEqual(self.c2["job_events"].count_documents({}), 2500)
         self.assertEqual(self.c1["audit_log"].count_documents({}), 0)
@@ -74,3 +74,39 @@ class MoveAssessmentsTests(MongoTestCase):
         out = move_history.move(self.dbs, max_docs=1000, log=self.log)
         self.assertEqual(out["job_events"]["moved"], 1000)
         self.assertEqual(self.c1["job_events"].count_documents({}), 2000)
+
+
+class ReclaimTests(MongoTestCase):
+    """An emptied collection in cluster 1 is dropped (MongoDB keeps index space after deletes) and indexed again."""
+
+    def index_names(self, db, name):
+        return sorted(db[name].index_information())
+
+    def test_emptied_history_is_dropped_and_indexed_again(self):
+        self.c1["router"].insert_one({"_id": "history", "active": 1})
+        self.c1["job_events"].insert_many([{"_id": i, "idempotency_key": f"k{i}"} for i in range(1, 4)])
+        out = move_history.move(self.dbs, log=self.log)
+        self.assertTrue(out["job_events"]["dropped"])
+        self.assertEqual(self.c1["job_events"].count_documents({}), 0)
+        self.assertIn("idempotency_key_1", self.index_names(self.c1, "job_events"))  # unique key still enforced
+        self.assertEqual(self.c2["job_events"].count_documents({}), 3)
+
+    def test_not_dropped_while_history_goes_to_cluster_1(self):
+        self.c1["router"].insert_one({"_id": "history", "active": 0})
+        self.c1["audit_log"].insert_one({"_id": 1})
+        out = move_history.move(self.dbs, log=self.log)
+        self.assertFalse(out["audit_log"]["dropped"])
+
+    def test_live_data_and_non_empty_never_dropped(self):
+        self.c1["router"].insert_one({"_id": "history", "active": 1})
+        self.c1["jobs"].insert_one({"_id": 1})
+        self.c1["job_events"].insert_one({"_id": 1, "idempotency_key": "k"})
+        self.assertFalse(move_history.reclaim(self.dbs, "jobs", log=self.log))
+        self.assertFalse(move_history.reclaim(self.dbs, "job_events", log=self.log))
+        self.assertEqual(self.c1["jobs"].count_documents({}), 1)
+
+    def test_assessments_dropped_after_their_move(self):
+        self.c1["job_assessments"].insert_many([{"_id": i, "classification": "Likely"} for i in range(1, 4)])
+        out = move_history.move_to_last(self.dbs, "job_assessments", log=self.log)
+        self.assertEqual((out["moved"], out["dropped"]), (3, True))
+        self.assertEqual(self.c2["job_assessments"].count_documents({}), 3)

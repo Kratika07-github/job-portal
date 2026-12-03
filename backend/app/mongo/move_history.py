@@ -16,6 +16,10 @@ to the active history cluster and deletes it from cluster 1. Reads see the same 
 already in the last cluster is the newer one (Agent 3 writes there), so the cluster 1 copy is deleted either way.
 The storage guard (app/mongo/guard.py) runs the history move by itself when cluster 1 passes 75%.
 
+A collection left empty in cluster 1 is dropped and its indexes made again, empty (3 Dec: job_events in cluster 1 held
+8 documents and 26 MB of indexes, because MongoDB does not shrink an index when documents are deleted). Only when
+cluster 1 does not take its writes: history while it goes to another cluster, router.MOVING always.
+
 Safe to stop and run again: a batch is copied first and deleted from cluster 1 only once the same document is in the
 target. A document whose _id already sits in the target with other content is left in cluster 1 (reported "kept").
 Stops before the target goes over --max-pct (default 90) of MONGO_CLUSTER_LIMIT_MB.
@@ -94,6 +98,26 @@ def move_collection(dbs, name: str, target: int, batch: int = BATCH, max_pct: fl
     return {"moved": moved, "kept": kept, "stopped": stopped}
 
 
+def reclaim(dbs, name: str, log=print) -> bool:
+    """Drop `name` in cluster 1 if it is empty and nothing writes there now, then make its indexes again (empty).
+    Frees the index space MongoDB keeps after deletes."""
+    src = dbs[0]
+    if len(dbs) < 2 or name not in src.list_collection_names():
+        return False
+    if router.is_history(name):
+        state = src["router"].find_one({"_id": "history"}) or {}
+        if int(state.get("active", 0)) == 0:  # history is written to cluster 1 now
+            return False
+    elif name not in router.MOVING:
+        return False  # live data stays in cluster 1
+    if src[name].count_documents({}, limit=1):
+        return False
+    src[name].drop()
+    ensure_indexes(dbs, log=lambda *_: None)
+    log(f"  {name}: empty in cluster 1, dropped (its index space is free again)")
+    return True
+
+
 def history_target(dbs, usage=None) -> int:
     """The cluster after cluster 1 with the most room (cluster 2 when there are two)."""
     usage = usage or router.usage_pct
@@ -115,6 +139,7 @@ def move(dbs, only: list[str] | None = None, max_pct: float = MAX_PCT, usage=Non
         if only and name not in only:
             continue
         out[name] = move_collection(dbs, name, target, max_pct=max_pct, usage=usage, log=log, max_docs=left)
+        out[name]["dropped"] = reclaim(dbs, name, log=log)
         if max_docs:
             left -= out[name]["moved"] + out[name]["kept"]
         if out[name]["stopped"] or (max_docs and left <= 0):
@@ -128,8 +153,10 @@ def move_to_last(dbs, name: str, max_pct: float = MAX_PCT, usage=None, log=print
         log("Only one cluster is configured: nothing to move.")
         return {}
     ensure_indexes(dbs, log=lambda *_: None)
-    return move_collection(dbs, name, len(dbs) - 1, max_pct=max_pct, usage=usage, log=log, target_wins=True,
-                           max_docs=max_docs)
+    out = move_collection(dbs, name, len(dbs) - 1, max_pct=max_pct, usage=usage, log=log, target_wins=True,
+                          max_docs=max_docs)
+    out["dropped"] = reclaim(dbs, name, log=log)
+    return out
 
 
 def main(argv=None) -> int:
