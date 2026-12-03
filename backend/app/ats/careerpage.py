@@ -168,6 +168,52 @@ def job_page(session: requests.Session, url: str) -> dict:
     return parse_job_page(resp.text or "")
 
 
+_JSON_SCRIPT = re.compile(r'<script[^>]*type="application/json"[^>]*>(.*?)</script>', re.I | re.S)
+_WINDOW_STATE = re.compile(r'window\.__[A-Za-z0-9_]+__\s*=\s*(\{.*?\})\s*;?\s*</script>', re.S)
+_DESC_KEYS = {"description", "jobdescription", "job_description", "descriptionhtml", "jobdescriptionhtml",
+              "externaldescription", "fulldescription", "longdescription"}
+MIN_EMBEDDED = 200  # shorter is a meta / teaser text, not the job's description
+
+
+def embedded_description(t: str) -> str | None:
+    """The job's description from the page's own JSON (3 Dec: Walmart's __NEXT_DATA__, Randstad's window.__ state):
+    a JobPosting there, else the longest text under a description key (at least MIN_EMBEDDED characters)."""
+    import json
+
+    from app.ats.radancy import _is_posting
+
+    best = ""
+    for block in [*_JSON_SCRIPT.findall(t), *_WINDOW_STATE.findall(t)]:
+        try:
+            data = json.loads(html_lib.unescape(block.strip()) if block.lstrip().startswith("&") else block.strip())
+        except ValueError:
+            continue
+        stack = [data]
+        seen = 0
+        while stack and seen < 200_000:
+            node = stack.pop()
+            seen += 1
+            if isinstance(node, dict):
+                if _is_posting(node) and isinstance(node.get("description"), str):
+                    return _plain(node["description"])
+                for k, v in node.items():
+                    if isinstance(v, str):
+                        if k.lower() in _DESC_KEYS and len(v) > len(best):
+                            best = v
+                    elif isinstance(v, (dict, list)):
+                        stack.append(v)
+            elif isinstance(node, list):
+                stack.extend(x for x in node if isinstance(x, (dict, list)))
+    text = _plain(best) if best else None
+    return text if text and len(text) >= MIN_EMBEDDED else None
+
+
+def _plain(desc: str) -> str | None:
+    if "&lt;" in desc:
+        desc = html_lib.unescape(desc)
+    return html_to_text(desc)
+
+
 def parse_job_page(t: str) -> dict:
     """job_page's reading of a page already downloaded."""
     from app.ats.radancy import _job_posting
@@ -203,6 +249,8 @@ def parse_job_page(t: str) -> dict:
         m = re.search(r"<h1[^>]*>(.*?)</h1>", t, re.I | re.S) or re.search(r'<meta property="og:title" content="([^"]*)"', t, re.I)
         if m:
             out["title"] = clean_str(re.sub(r"\s+", " ", html_lib.unescape(re.sub(r"<[^>]+>", " ", m.group(1)))))
+    if not out.get("description"):  # sites that build the page with JavaScript keep it in the page's own JSON
+        out["description"] = embedded_description(t)
     if not out.get("description"):
         m = re.search(r'<meta (?:name="description"|property="og:description") content="([^"]*)"', t, re.I)
         if m:

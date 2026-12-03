@@ -58,3 +58,37 @@ class BreezyCap(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class EmbeddedDescription(unittest.TestCase):
+    """Pages built with JavaScript keep the description in their own JSON (Walmart, Randstad)."""
+
+    LONG = "<p>" + "We build supply chain software for stores. " * 10 + "</p>"
+
+    def parse(self, page):
+        from app.ats.careerpage import parse_job_page
+
+        return parse_job_page(page)
+
+    def test_next_data(self):
+        import json
+
+        data = {"props": {"pageProps": {"meta": {"description": "Short teaser"}, "job": {"jobDescription": self.LONG}}}}
+        page = (f'<h1>Engineer</h1><script id="__NEXT_DATA__" type="application/json">{json.dumps(data)}</script>')
+        out = self.parse(page)
+        self.assertTrue(out["description"].startswith("We build supply chain software"))
+        self.assertNotIn("<p>", out["description"])
+
+    def test_window_state_and_jobposting_type_list(self):
+        import json
+
+        state = {"job": {"@type": ["JobPosting"], "description": self.LONG}}
+        page = (f'<script type="application/ld+json">{json.dumps({"@type": "BreadcrumbList"})}</script>'
+                f'<script>window.__INITIAL_STATE__ = {json.dumps(state)};</script>')
+        self.assertIn("supply chain", self.parse(page)["description"])
+        ld = {"@type": ["JobPosting"], "title": "Dev", "description": self.LONG}
+        self.assertIn("supply chain", self.parse(f'<script type="application/ld+json">{json.dumps(ld)}</script>')["description"])
+
+    def test_short_texts_are_not_a_description(self):
+        page = '<script type="application/json">{"seo": {"description": "Apply now at Acme"}}</script>'
+        self.assertIsNone(self.parse(page).get("description"))

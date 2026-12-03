@@ -130,6 +130,12 @@ def site_total(session: requests.Session, slug: str) -> int | None:
 _LD = re.compile(r'<script[^>]*type="application/ld\+json"[^>]*>(.*?)</script>', re.I | re.S)
 
 
+def _is_posting(item: dict) -> bool:
+    kind = item.get("@type", "")
+    kinds = kind if isinstance(kind, list) else [kind]
+    return any(str(k).lower() == "jobposting" for k in kinds)
+
+
 def _job_posting(page_html: str) -> dict | None:
     for block in _LD.findall(page_html):
         try:
@@ -141,7 +147,7 @@ def _job_posting(page_html: str) -> dict | None:
                 continue
         items = data if isinstance(data, list) else data.get("@graph", [data]) if isinstance(data, dict) else []
         for item in items:
-            if isinstance(item, dict) and str(item.get("@type", "")).lower() == "jobposting":
+            if isinstance(item, dict) and _is_posting(item):
                 return item
     return None
 
