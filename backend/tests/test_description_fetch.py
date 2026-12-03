@@ -92,3 +92,40 @@ class EmbeddedDescription(unittest.TestCase):
     def test_short_texts_are_not_a_description(self):
         page = '<script type="application/json">{"seo": {"description": "Apply now at Acme"}}</script>'
         self.assertIsNone(self.parse(page).get("description"))
+
+
+class SeenOnRealPages(unittest.TestCase):
+    """Shapes found on 3 Dec (Mac check)."""
+
+    def parse(self, page):
+        from app.ats.careerpage import parse_job_page
+
+        return parse_job_page(page)
+
+    def test_walmart_full_text_not_the_skills_list(self):
+        import json
+
+        full = "<h2><span>What you'll do</span></h2><p>" + "Lead the safety programme for the store. " * 20 + "</p>"
+        skills = "Data and Digital Literacy Possesses knowledge of data " * 10
+        data = {"props": {"pageProps": {"jobDetails": {"description": skills, "jobPostingDescription": full}}}}
+        out = self.parse(f'<script id="__NEXT_DATA__" type="application/json">{json.dumps(data)}</script>')
+        self.assertTrue(out["description"].startswith("What you'll do"))
+
+    def test_randstad_single_quoted_json_ld(self):
+        import json
+
+        ld = {"@context": "http://schema.org", "@type": "JobPosting", "title": "Pharma Associate",
+              "datePosted": "2026-12-02", "description": "<p>Run the line on night shift.</p>"}
+        page = (f"<title>Pharma Associate | Randstad USA</title><script type='application/ld+json'>{json.dumps(ld)}"
+                "</script>")
+        out = self.parse(page)
+        self.assertEqual(out["description"], "Run the line on night shift.")
+        self.assertEqual(out["posted"], "2026-12-02")
+
+    def test_window_state_followed_by_another_line(self):
+        import json
+
+        state = {"jobData": {"title": "Dev", "description": "<p>" + "Build the payroll service. " * 12 + "</p>"}}
+        page = (f"<script>window.__ROUTE_DATA__ = {json.dumps(state)};\n     window.__USER_DATA__ = undefined;"
+                "</script>")
+        self.assertIn("payroll service", self.parse(page)["description"])

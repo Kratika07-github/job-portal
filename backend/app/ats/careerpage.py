@@ -168,10 +168,12 @@ def job_page(session: requests.Session, url: str) -> dict:
     return parse_job_page(resp.text or "")
 
 
-_JSON_SCRIPT = re.compile(r'<script[^>]*type="application/json"[^>]*>(.*?)</script>', re.I | re.S)
-_WINDOW_STATE = re.compile(r'window\.__[A-Za-z0-9_]+__\s*=\s*(\{.*?\})\s*;?\s*</script>', re.S)
+_JSON_SCRIPT = re.compile(r'<script[^>]*type=["\']application/json["\'][^>]*>(.*?)</script>', re.I | re.S)
+# window.__ROUTE_DATA__ = {...};  followed by the next window.__ line or the end of the script (Randstad)
+_WINDOW_STATE = re.compile(r'window\.__[A-Za-z0-9_]+__\s*=\s*(\{.*?\})\s*;?\s*(?=window\.|</script>)', re.S)
 _DESC_KEYS = {"description", "jobdescription", "job_description", "descriptionhtml", "jobdescriptionhtml",
-              "externaldescription", "fulldescription", "longdescription"}
+              "externaldescription", "fulldescription", "longdescription",
+              "jobpostingdescription"}  # Walmart: the full text; its "description" is only the skills list
 MIN_EMBEDDED = 200  # shorter is a meta / teaser text, not the job's description
 
 

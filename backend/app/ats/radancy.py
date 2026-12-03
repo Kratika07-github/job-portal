@@ -127,7 +127,7 @@ def site_total(session: requests.Session, slug: str) -> int | None:
         return None
 
 
-_LD = re.compile(r'<script[^>]*type="application/ld\+json"[^>]*>(.*?)</script>', re.I | re.S)
+_LD = re.compile(r'<script[^>]*type=["\']application/ld\+json["\'][^>]*>(.*?)</script>', re.I | re.S)  # ' or " (Randstad)
 
 
 def _is_posting(item: dict) -> bool:
