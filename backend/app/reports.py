@@ -2,10 +2,14 @@
 Reports page (4 Dec): what an admin reads once a day and once a week, in plain words. Read only: it reads what the
 agents already recorded and saves a small summary (a few KB) so the next report can compare with it.
 
-    daily   every day at REPORTS_DAILY_AT (09:00 India time) for yesterday, compared with the same weekday a week
-            before (not with the day before: weekends would look like a crash)
-    weekly  every REPORTS_WEEKLY_AT (Friday 18:00 India time) for the 7 full days before (Friday to Thursday), compared
-            with the 7 days before those
+    daily   the last 24 hours, compared with the same 24 hours a week before (not with the day before: weekends
+            would look like a crash)
+    weekly  the last 7 days, compared with the 7 days before those
+
+Live: the page asks for live(kind) and gets the report built now (kept LIVE_SECONDS, so opening the page again is
+fast); it moves on by itself as the agents record new openings, opportunities and steps. On top of that a copy is
+saved every day at REPORTS_DAILY_AT (09:00 India time) and every REPORTS_WEEKLY_AT (Friday 18:00) for the
+history ("Earlier") and the bell.
 
 Sections (each one: a headline, the change, a short table, sometimes "what to do"):
 
@@ -18,8 +22,9 @@ Sections (each one: a headline, the change, a short table, sometimes "what to do
     quality      weekly: quality gates, Agent 2 report headline, jobs without a description per source, sources
                  with problems; daily: only what needs attention today
 
-    build(kind, today) -> report dict          compute (no write)
-    run(kind, today, log) -> report dict       build + save + bell (weekly always, daily only when something stands out)
+    build(kind, now) -> report dict            compute (no write)
+    live(kind, refresh) -> report dict         build, kept LIVE_SECONDS (no write)
+    run(kind, now, log) -> report dict         build + save + bell (weekly always, daily only when something stands out)
     run_if_due(log)                            the scheduler, every few minutes
     latest(kind) / get(report_id) / history(kind)
 
@@ -48,33 +53,30 @@ MIN_N = 5  # a rate on fewer than this many is shown as counts only
 STUCK_DAYS = 14
 ATTRIBUTION_DAYS = 90
 TOP = 8
-BIG_CHANGE_PCT = 40.0  # daily bell: openings moved this much against the same weekday last week ...
+BIG_CHANGE_PCT = 40.0  # daily bell: openings moved this much against the same 24 hours last week ...
 BIG_CHANGE_BASE = 50  # ... on at least this many openings
+LIVE_SECONDS = 300  # a live report is built again after this long (or on Refresh)
+SPAN = {"daily": timedelta(days=1), "weekly": timedelta(days=7)}
 
 _lock = threading.Lock()
 
 
 # ---------------------------------------------------------------- periods
 
-def period(kind: str, today: date) -> dict:
-    """The days a report covers and the days it compares with (both inclusive, full days only)."""
-    if kind == "daily":
-        end = start = today - timedelta(days=1)
-        prev_start = prev_end = start - timedelta(days=7)  # the same weekday a week before
-    else:
-        end = today - timedelta(days=1)
-        start = end - timedelta(days=6)
-        prev_end = start - timedelta(days=1)
-        prev_start = prev_end - timedelta(days=6)
-    return {"start": start, "end": end, "prev_start": prev_start, "prev_end": prev_end}
+def period(kind: str, now: datetime) -> dict:
+    """The time a report covers (start inclusive, end = now, exclusive) and the time it compares with: the same span
+    a week earlier."""
+    span = SPAN[kind]
+    prev_end = now - timedelta(days=7)
+    return {"start": now - span, "end": now, "prev_start": prev_end - span, "prev_end": prev_end}
 
 
 def _D(day: date) -> datetime:
     return datetime(day.year, day.month, day.day, tzinfo=timezone.utc)
 
 
-def _between(start: date, end: date) -> dict:
-    return {"$gte": _D(start), "$lt": _D(end + timedelta(days=1))}
+def _rng(start: datetime, end: datetime) -> dict:
+    return {"$gte": start, "$lt": end}
 
 
 def _aware(dt):
@@ -256,7 +258,7 @@ def highlights(rep: dict) -> list[str]:
     """Up to four plain sentences for the top of the page and the bell."""
     out: list[str] = []
     m, o, s = rep.get("market") or {}, rep.get("offshore") or {}, rep.get("sales") or {}
-    vs = "the same day last week" if rep["kind"] == "daily" else "the week before"
+    vs = "the same 24 hours last week" if rep["kind"] == "daily" else "the week before"
     if "openings" in m:
         ch = m.get("change_pct")
         out.append(f"{m['openings']:,} new unique openings" + (f" ({ch:+.0f}% vs {vs})" if ch is not None else "") + ".")
@@ -290,29 +292,39 @@ LEDGER_FIELDS = {"company": 1, "company_key": 1, "role_family": 1, "country": 1,
                  "posting_count": 1}
 
 
-def _ledger(start: date, end: date) -> list[dict]:
-    return list(_mdb()["opening_ledger"].find({"first_seen_on": _between(start, end)}, LEDGER_FIELDS))
+def _ledger(start: datetime, end: datetime) -> list[dict]:
+    """Openings Agent 4 found in the time (created_at). A row the ledger rebuilt for an old posting is not new: the
+    posting day must be at most 2 days before. Rows without created_at count by their posting day."""
+    flt = {"$or": [{"created_at": _rng(start, end), "first_seen_on": {"$gte": _D(start.date() - timedelta(days=2))}},
+                   {"created_at": {"$exists": False}, "first_seen_on": _rng(_D(start.date()), end)}]}
+    return list(_mdb()["opening_ledger"].find(flt, LEDGER_FIELDS))
 
 
-def _known_before(start: date) -> set[str]:
-    rows = _mdb()["opening_ledger"].find({"first_seen_on": _between(start - timedelta(days=60), start - timedelta(days=1))},
+def _known_before(start: datetime) -> set[str]:
+    day = start.date()
+    rows = _mdb()["opening_ledger"].find({"first_seen_on": _rng(_D(day - timedelta(days=60)), _D(day))},
                                          {"company_key": 1})
     return {r.get("company_key") for r in rows if r.get("company_key")}
 
 
-def _assessed(start: date, end: date) -> list[dict]:
+def _assessed(start: datetime, end: datetime) -> list[dict]:
     from app.mongo import router as storage
 
     fields = {"classification": 1, "geography_status": 1, "engagement_status": 1, "legal_status": 1, "next_question": 1}
     return [a for col in storage.collections_for_read("job_assessments")
-            for a in col.find({"assessed_at": _between(start, end)}, fields)]
+            for a in col.find({"assessed_at": _rng(start, end)}, fields)]
+
+
+def _step_time(start: datetime, end: datetime) -> dict:
+    """Sales steps recorded in the time (at); old rows without `at` by their day."""
+    return {"$or": [{"at": _rng(start, end)}, {"at": {"$exists": False}, "happened_on": _rng(start, end)}]}
 
 
 def _steps(flt: dict, fields: dict | None = None) -> list[dict]:
     from app.demand import outcomes
     from app.mongo import router as storage
 
-    fields = fields or {"stage": 1, "happened_on": 1, "company_key": 1, "trigger_id": 1, "signal.score": 1}
+    fields = fields or {"stage": 1, "happened_on": 1, "at": 1, "company_key": 1, "trigger_id": 1, "signal.score": 1}
     return [s for col in storage.collections_for_read(outcomes.COLLECTION) for s in col.find(flt, fields)]
 
 
@@ -333,10 +345,10 @@ def _stuck(today: date) -> list[dict]:
 def _sales(kind: str, p: dict, today: date) -> dict:
     col = _mdb()["demand_triggers"]
     fields = {"company": 1, "company_key": 1, "role_family": 1, "score": 1, "status": 1, "why": 1, "excluded_reason": 1}
-    new = list(col.find({"first_detected_at": _between(p["start"], p["end"])}, fields))
-    prev_new = col.count_documents({"first_detected_at": _between(p["prev_start"], p["prev_end"]), "excluded_reason": None})
-    steps = _steps({"happened_on": _between(p["start"], p["end"])})
-    prev = _steps({"happened_on": _between(p["prev_start"], p["prev_end"])})
+    new = list(col.find({"first_detected_at": _rng(p["start"], p["end"])}, fields))
+    prev_new = col.count_documents({"first_detected_at": _rng(p["prev_start"], p["prev_end"]), "excluded_reason": None})
+    steps = _steps(_step_time(p["start"], p["end"]))
+    prev = _steps(_step_time(p["prev_start"], p["prev_end"]))
     if kind == "daily":
         return sales(steps, prev, new, prev_new)
     recent = _steps({"happened_on": {"$gte": _D(today - timedelta(days=ATTRIBUTION_DAYS))}})
@@ -427,13 +439,13 @@ def _safe(fn, *args):
         return {"error": f"{exc.__class__.__name__}: {str(exc)[:200]}"}
 
 
-def build(kind: str, today: date | None = None, now: datetime | None = None) -> dict:
+def build(kind: str, now: datetime | None = None) -> dict:
     if kind not in KINDS:
         raise ValueError(f"kind must be one of {KINDS}")
     now = now or datetime.now(timezone.utc)
-    today = today or now.astimezone(IST).date()
-    p = period(kind, today)
-    rep: dict = {"_id": f"{kind}:{p['end'].isoformat()}", "kind": kind, "at": now,
+    today = now.astimezone(IST).date()
+    p = period(kind, now)
+    rep: dict = {"_id": f"{kind}:{today.isoformat()}", "kind": kind, "at": now,
                  "period": {k: v.isoformat() for k, v in p.items()}}
 
     def _market_and_offshore():
@@ -502,7 +514,8 @@ def latest(kind: str) -> dict | None:
 
 def history(kind: str) -> list[dict]:
     rows = [d for col in _cols() for d in col.find({"kind": kind}, {"_id": 1, "period": 1, "at": 1})]
-    return [{"id": d["_id"], "start": d["period"]["start"], "end": d["period"]["end"]}
+    return [{"id": d["_id"], "start": d["period"]["start"], "end": d["period"]["end"],
+             "at": _aware(d["at"]).isoformat() if isinstance(d.get("at"), datetime) else d.get("at")}
             for d in sorted(rows, key=lambda d: d["_id"], reverse=True)]
 
 
@@ -518,11 +531,24 @@ def _bell(rep: dict, log) -> None:
         log(f"[reports] bell not sent: {exc}")
 
 
-def run(kind: str, today: date | None = None, log=print, bell: bool = True) -> dict:
+_live: dict = {}
+
+
+def live(kind: str, refresh: bool = False, now: datetime | None = None) -> dict:
+    """The report built now, for the page. Kept LIVE_SECONDS so every page open does not read the database again."""
+    now = now or datetime.now(timezone.utc)
+    hit = _live.get(kind)
+    if refresh or hit is None or (now - hit["at"]).total_seconds() >= LIVE_SECONDS:
+        hit = {**build(kind, now), "live": True}
+        _live[kind] = hit
+    return hit
+
+
+def run(kind: str, now: datetime | None = None, log=print, bell: bool = True) -> dict:
     with _lock:
-        rep = build(kind, today)
+        rep = build(kind, now)
         save(rep)
-    log(f"[reports] {kind} report for {rep['period']['start']} - {rep['period']['end']} saved")
+    log(f"[reports] {kind} report {rep['_id']} saved")
     if bell and (kind == "weekly" or stands_out(rep)):
         _bell(rep, log)
     return rep

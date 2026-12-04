@@ -12,7 +12,8 @@ import {
 import { ErrorBox, Loading, PageHeader, SectionTitle, SubHeader } from "../components/ui";
 import { formatDateTime } from "../lib/format";
 
-/** Agent 2 weekly reports (admins only): accuracy, coverage, new skills, pay text without a rate, titles, gaps. */
+/** Job Intelligence report (Agent 2, admins only), in plain words: how well job posts are read (accuracy), how many
+ * were read (coverage), why some details are empty, and - folded, for developers - the lists to improve the rules. */
 
 const TARGET = 95;
 const SHOWN = 15; // rows per table on the page; the CSV has every saved row
@@ -22,35 +23,35 @@ type Column = { key: string; label: string; align?: "right" };
 const TABLES: { key: string; title: string; hint: string; columns: Column[] }[] = [
   {
     key: "unknown_skills",
-    title: "New skill candidates",
-    hint: "Frequent in tech job posts, rare elsewhere, not in the ontology yet. Real skills go into ontology.py.",
+    title: "Words that may be new skills",
+    hint: "Seen often in tech job posts but not in our skill list yet. Real skills get added to the list (ontology.py); the rest is ignored.",
     columns: [{ key: "term", label: "Term" }, { key: "companies", label: "Companies", align: "right" },
       { key: "tech_docs", label: "Tech posts", align: "right" }, { key: "other_docs", label: "Other posts", align: "right" }],
   },
   {
     key: "unparsed_money",
-    title: "Pay text without a rate",
-    hint: "Money-like text in posts where no rate was read, grouped by format (digits shown as 9).",
+    title: "Pay written in a way we could not read",
+    hint: "Posts that mention money but no pay rate was picked up, grouped by how it is written (digits shown as 9). Bonuses and fees can be ignored.",
     columns: [{ key: "shape", label: "Format" }, { key: "jobs", label: "Jobs", align: "right" }, { key: "example", label: "Example" }],
   },
   {
     key: "unknown_titles",
-    title: "Titles without a role family",
-    hint: "Most common titles the rules could not place in a role family.",
+    title: "Job titles without a skill area",
+    hint: "Common titles we could not put in a skill area (Java, Salesforce, QA...). Non-tech titles here are fine.",
     columns: [{ key: "title", label: "Title" }, { key: "n", label: "Jobs", align: "right" },
       { key: "example_company", label: "Example company" }],
   },
   {
     key: "accuracy",
-    title: "Wrong cases from the accuracy check",
-    hint: "The rules' answer vs the source's own field, with the job it came from.",
+    title: "Jobs we read wrong",
+    hint: "What the job site itself says vs what we read, for the jobs used in the accuracy check.",
     columns: [{ key: "check", label: "Check" }, { key: "field", label: "Field" }, { key: "title", label: "Job title" },
-      { key: "truth", label: "Source says" }, { key: "predicted", label: "Rules said" }],
+      { key: "truth", label: "Job site says" }, { key: "predicted", label: "We read" }],
   },
 ];
 
 const FIELD_LABELS: Record<string, string> = {
-  role_family: "Role family", is_tech: "Tech / not tech", seniority: "Seniority", work_model: "Work model", engagement: "Engagement",
+  role_family: "Skill area", is_tech: "Tech or not", seniority: "Seniority", work_model: "Remote / on-site", engagement: "Contract / full-time",
 };
 
 function pct(v: number | null | undefined): string {
@@ -60,21 +61,22 @@ function pct(v: number | null | undefined): string {
 function Delta({ now, before }: { now: number | null | undefined; before: number | null | undefined }) {
   if (now === null || now === undefined || before === null || before === undefined) return null;
   const d = Math.round((now - before) * 10) / 10;
-  if (d === 0) return <span className="text-xs text-muted">same as last week</span>;
+  if (d === 0) return <span className="text-xs text-muted">same as last check</span>;
   const up = d > 0;
   return (
     <span className={`text-xs font-semibold ${up ? "text-[#067647]" : "text-[#B42318]"}`}>
-      {up ? "▲" : "▼"} {Math.abs(d)} pts <span className="sr-only">{up ? "up" : "down"} since last week</span>
+      {up ? "▲" : "▼"} {Math.abs(d)} points <span className="sr-only">{up ? "up" : "down"} since the last check</span>
     </span>
   );
 }
 
-function AccuracyCard({ label, k, now, before }: { label: string; k: keyof IntelHeadline; now: IntelHeadline; before?: IntelHeadline }) {
+function AccuracyCard({ label, help, k, now, before }: { label: string; help: string; k: keyof IntelHeadline; now: IntelHeadline; before?: IntelHeadline }) {
   const v = now[k];
   const below = v !== null && v < TARGET;
   return (
     <div className="bg-white border border-line rounded-xl p-5 flex flex-col gap-2">
-      <span className="text-[13px] text-muted font-medium">{label}</span>
+      <span className="text-[13px] text-ink font-semibold">{label}</span>
+      <span className="text-xs text-muted">{help}</span>
       <span className="font-display text-[32px] font-semibold leading-none">{pct(v)}</span>
       <span className="flex flex-wrap items-center gap-2">
         <Delta now={v} before={before?.[k]} />
@@ -127,7 +129,7 @@ function DataTable({ part, table, reportId }: { part?: IntelReportPart; table: (
             ))}
             {rows.length === 0 ? (
               <tr>
-                <td colSpan={table.columns.length} className="px-5 py-6 text-center text-muted">Nothing found this week.</td>
+                <td colSpan={table.columns.length} className="px-5 py-6 text-center text-muted">Nothing found in this check.</td>
               </tr>
             ) : null}
           </tbody>
@@ -179,11 +181,20 @@ export default function IntelReports({ embedded = false }: { embedded?: boolean 
   };
   const gaps = (d?.reports?.gaps?.summary ?? {}) as Record<string, { total: number; empty: number; hint: number; silent: number }>;
 
+  const acc: [string, string, keyof IntelHeadline][] = [
+    ["Remote / on-site read right", "Remote, hybrid or on-site: what we read vs what the job site says.", "work_model"],
+    ["Contract / full-time read right", "Contract, full-time or part-time: what we read vs what the job site says.", "engagement"],
+    ["Tech / non-tech sorted right", "Is the job a tech job (developer, QA, data...) or not (sales, driver, nurse...)?", "is_tech"],
+    ["Duplicates found right", "When we say two posts are the same job, how often that is true.", "dedup_precision"],
+  ];
+  const below = d ? acc.filter(([, , k]) => d.headline[k] !== null && (d.headline[k] as number) < TARGET) : [];
+  const devItems = TABLES.reduce((n, t) => n + (d?.reports?.[t.key]?.total ?? 0), 0);
+
   return (
     <>
       <Header
-        title="Job Intelligence reports"
-        subtitle="Job Intelligence checks, every Friday at 5:30 pm."
+        title="Job Intelligence report"
+        subtitle="Every job post is read automatically to find: remote or on-site, contract or full-time, tech or not, skill area and seniority. This checks how well that works. Checked every Friday at 5:30 pm."
         action={
           <div className="flex flex-col items-end gap-1">
             <button
@@ -192,7 +203,7 @@ export default function IntelReports({ embedded = false }: { embedded?: boolean 
               disabled={running || run.isPending}
               className="min-h-11 px-4 rounded-lg bg-brand text-white text-sm font-semibold border-0 cursor-pointer hover:bg-brand-dark disabled:opacity-60 disabled:cursor-not-allowed"
             >
-              {running ? "Running… (about 5 min)" : "Run now"}
+              {running ? "Checking… (about 5 min)" : "Check now"}
             </button>
             {run.isError ? <span role="alert" className="text-xs text-[#B42318]">{run.error instanceof Error ? run.error.message : "Could not start"}</span> : null}
           </div>
@@ -203,14 +214,14 @@ export default function IntelReports({ embedded = false }: { embedded?: boolean 
       {list.isError ? <ErrorBox error={list.error} /> : null}
       {list.data && items.length === 0 ? (
         <p className="m-0 p-5 rounded-xl bg-white border border-line text-sm text-muted">
-          No reports yet. They run every Sunday night; press Run now to make the first one.
+          Not checked yet. It runs every Friday at 5:30 pm; press Check now to run it now.
         </p>
       ) : null}
 
       {items.length > 0 && id !== null ? (
         <>
           <div className="flex flex-wrap items-center gap-3">
-            <label htmlFor="week" className="text-sm font-medium text-body">Report</label>
+            <label htmlFor="week" className="text-sm font-medium text-body">Check from</label>
             <select
               id="week"
               value={id}
@@ -219,52 +230,76 @@ export default function IntelReports({ embedded = false }: { embedded?: boolean 
             >
               {items.map((r) => (
                 <option key={r.id} value={r.id}>
-                  {formatDateTime(r.at)} · {r.week}{r.trigger === "button" ? " · run by hand" : ""}{r.ok ? "" : " · some failed"}
+                  {formatDateTime(r.at)}{r.trigger === "button" ? " · run by hand" : ""}{r.ok ? "" : " · some parts failed"}
                 </option>
               ))}
             </select>
-            {d ? <span className="text-[13px] text-muted">Rules {d.rules_version} · took {Math.round(d.seconds)} s</span> : null}
           </div>
 
           {detail.isLoading ? <Loading /> : null}
           {detail.isError ? <ErrorBox error={detail.error} /> : null}
           {d && Object.keys(d.errors ?? {}).length ? (
             <p role="alert" className="m-0 p-3 rounded-lg bg-[#FFFAEB] border border-[#FEDF89] text-[#B54708] text-sm">
-              Some reports failed this time: {Object.entries(d.errors).map(([k, v]) => `${d.labels?.[k] ?? k} (${v})`).join("; ")}
+              Some parts could not be checked this time: {Object.entries(d.errors).map(([k, v]) => `${d.labels?.[k] ?? k} (${v})`).join("; ")}
             </p>
           ) : null}
 
           {d ? (
             <>
+              <section aria-labelledby="short" className="bg-white border border-line rounded-xl p-5 flex flex-col gap-2">
+                <SectionTitle id="short">In short</SectionTitle>
+                <ul className="m-0 pl-5 flex flex-col gap-1 text-[15px]">
+                  <li>
+                    {below.length === 0
+                      ? `Job posts are read well: every check is at or above the ${TARGET}% target.`
+                      : `${below.length} of ${acc.length} checks are below the ${TARGET}% target: ${below.map(([l]) => l.replace(" read right", "").replace(" sorted right", "").replace(" found right", "")).join(", ")}. The developer lists below show what to fix.`}
+                  </li>
+                  {cov.jobs !== undefined && cov.with_intel !== undefined ? (
+                    <li>{cov.with_intel.toLocaleString()} of {cov.jobs.toLocaleString()} live jobs have been read ({pct(cov.with_intel_pct)}).</li>
+                  ) : null}
+                  {cov.older_rules ? (
+                    <li>{cov.older_rules.toLocaleString()} jobs were read with older rules; they are read again automatically, nothing to do.</li>
+                  ) : null}
+                  <li>An empty detail (for example no seniority) usually means the job post itself does not say it, not that something is broken.</li>
+                </ul>
+              </section>
+
               <section aria-labelledby="acc" className="flex flex-col gap-3">
-                <SectionTitle id="acc">Accuracy against the sources' own fields</SectionTitle>
-                <div className="grid gap-4 grid-cols-[repeat(auto-fit,minmax(200px,1fr))]">
-                  <AccuracyCard label="Work model" k="work_model" now={d.headline} before={before} />
-                  <AccuracyCard label="Engagement" k="engagement" now={d.headline} before={before} />
-                  <AccuracyCard label="Tech / not tech" k="is_tech" now={d.headline} before={before} />
-                  <AccuracyCard label="Dedup precision" k="dedup_precision" now={d.headline} before={before} />
+                <div className="flex flex-col gap-1">
+                  <SectionTitle id="acc">Are job posts read correctly?</SectionTitle>
+                  <p className="m-0 text-[13px] text-muted">
+                    Many job sites fill in these details themselves. We compare what we read from the text with what the site says. Target: {TARGET}% or more.
+                  </p>
+                </div>
+                <div className="grid gap-4 grid-cols-[repeat(auto-fit,minmax(220px,1fr))]">
+                  {acc.map(([label, help, k]) => (
+                    <AccuracyCard key={k} label={label} help={help} k={k} now={d.headline} before={before} />
+                  ))}
                 </div>
               </section>
 
               <section aria-labelledby="cov" className="bg-white border border-line rounded-xl p-5 flex flex-col gap-4">
-                <SectionTitle id="cov">Coverage</SectionTitle>
+                <div className="flex flex-col gap-1">
+                  <SectionTitle id="cov">How much was read</SectionTitle>
+                </div>
                 <dl className="m-0 grid gap-4 grid-cols-[repeat(auto-fit,minmax(160px,1fr))]">
                   {[
-                    ["Jobs", cov.jobs?.toLocaleString() ?? "–"],
-                    ["With intel", cov.with_intel !== undefined ? `${cov.with_intel.toLocaleString()} (${pct(cov.with_intel_pct)})` : "–"],
-                    ["Tech jobs", cov.tech?.toLocaleString() ?? "–"],
-                    ["On older rules", cov.older_rules?.toLocaleString() ?? "–"],
-                  ].map(([k, v]) => (
+                    ["Live jobs", cov.jobs?.toLocaleString() ?? "–", ""],
+                    ["Read by the system", cov.with_intel !== undefined ? `${cov.with_intel.toLocaleString()} (${pct(cov.with_intel_pct)})` : "–", ""],
+                    ["Tech jobs", cov.tech?.toLocaleString() ?? "–", "Jobs we work on"],
+                    ["Read with older rules", cov.older_rules?.toLocaleString() ?? "–", "Read again automatically"],
+                  ].map(([k, v, h]) => (
                     <div key={k} className="flex flex-col gap-1">
                       <dt className="text-[13px] text-muted">{k}</dt>
                       <dd className="m-0 text-lg font-semibold text-ink">{v}</dd>
+                      {h ? <dd className="m-0 text-xs text-muted">{h}</dd> : null}
                     </div>
                   ))}
                 </dl>
                 <div className="flex flex-col gap-2">
-                  <span className="text-[13px] text-muted">Field filled in (share of jobs with intel)</span>
+                  <span className="text-[13px] text-muted">How often each detail was found (out of the jobs read)</span>
                   {Object.entries(cov.filled_pct ?? {}).map(([f, v]) => (
-                    <div key={f} className="grid grid-cols-[140px_1fr_56px] items-center gap-3 text-sm">
+                    <div key={f} className="grid grid-cols-[150px_1fr_56px] items-center gap-3 text-sm">
                       <span className="text-body">{FIELD_LABELS[f] ?? f}</span>
                       <span aria-hidden="true" className="h-2 rounded-full bg-line overflow-hidden">
                         <span className="block h-full bg-brand" style={{ width: `${v ?? 0}%` }} />
@@ -277,20 +312,19 @@ export default function IntelReports({ embedded = false }: { embedded?: boolean 
 
               <section aria-labelledby="gaps" className="bg-white border border-line rounded-xl overflow-hidden">
                 <div className="px-5 pt-5 pb-3 flex flex-col gap-1">
-                  <SectionTitle id="gaps">Why fields are empty</SectionTitle>
+                  <SectionTitle id="gaps">Why some details are empty</SectionTitle>
                   <p className="m-0 text-[13px] text-muted">
-                    On a random sample. "Hint in the post" = the post has a word for it but the rules missed it (worth fixing);
-                    "Post is silent" = nothing to read.
+                    We open a random sample of jobs where a detail is empty and look at the post. Only the middle column can be improved.
                   </p>
                 </div>
                 <div className="overflow-x-auto">
-                  <table className="w-full min-w-[520px] border-collapse text-sm">
+                  <table className="w-full min-w-[560px] border-collapse text-sm">
                     <thead>
                       <tr className="text-left text-muted text-xs uppercase tracking-wide">
-                        <th scope="col" className="px-5 py-2.5 font-semibold">Field</th>
-                        <th scope="col" className="px-5 py-2.5 font-semibold text-right">Empty</th>
-                        <th scope="col" className="px-5 py-2.5 font-semibold text-right">Hint in the post</th>
-                        <th scope="col" className="px-5 py-2.5 font-semibold text-right">Post is silent</th>
+                        <th scope="col" className="px-5 py-2.5 font-semibold">Detail</th>
+                        <th scope="col" className="px-5 py-2.5 font-semibold text-right">Empty in sample</th>
+                        <th scope="col" className="px-5 py-2.5 font-semibold text-right">Post mentions it — we missed it (can fix)</th>
+                        <th scope="col" className="px-5 py-2.5 font-semibold text-right">Post doesn't say — nothing to do</th>
                       </tr>
                     </thead>
                     <tbody>
@@ -307,9 +341,17 @@ export default function IntelReports({ embedded = false }: { embedded?: boolean 
                 </div>
               </section>
 
-              {TABLES.map((t) => (
-                <DataTable key={`${id}-${t.key}`} part={d.reports?.[t.key]} table={t} reportId={d.id} />
-              ))}
+              <details className="group bg-white border border-line rounded-xl">
+                <summary className="min-h-11 px-5 py-3 cursor-pointer text-sm font-semibold text-ink flex flex-wrap items-center gap-2">
+                  For developers: lists to improve the rules
+                  <span className="font-normal text-muted">({devItems.toLocaleString()} items · rules {d.rules_version} · took {Math.round(d.seconds)} s) — admins can skip this</span>
+                </summary>
+                <div className="flex flex-col gap-4 p-4 pt-0">
+                  {TABLES.map((t) => (
+                    <DataTable key={`${id}-${t.key}`} part={d.reports?.[t.key]} table={t} reportId={d.id} />
+                  ))}
+                </div>
+              </details>
             </>
           ) : null}
         </>

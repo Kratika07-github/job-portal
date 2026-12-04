@@ -1184,13 +1184,14 @@ export type ReportQuality = {
   source_problems?: { source: string; level: string; kind: string | null; message: string }[];
 };
 export type AnalysisReport = {
-  id: string; kind: ReportKind; at: string;
+  id: string; kind: ReportKind; at: string; live?: boolean;
   period: { start: string; end: string; prev_start: string; prev_end: string };
   highlights: string[]; attention: string[];
   market: ReportMarket | SectionError; offshore: ReportOffshore | SectionError; sales: ReportSales | SectionError;
   forecast?: ReportForecast | SectionError; quality?: ReportQuality | SectionError;
 };
-export type ReportResponse = { kind: ReportKind; report: AnalysisReport | null; history: { id: string; start: string; end: string }[] };
-export const fetchReport = (kind: ReportKind, id?: string) =>
-  request<ReportResponse>(`/v1/admin/reports?kind=${kind}${id ? `&id=${encodeURIComponent(id)}` : ""}`);
+export type ReportResponse = { kind: ReportKind; report: AnalysisReport | null; history: { id: string; start: string; end: string; at?: string }[] };
+// No id: the live report (built now, kept 5 min; refresh builds it again). id: a saved copy.
+export const fetchReport = (kind: ReportKind, id?: string, refresh = false) =>
+  request<ReportResponse>(`/v1/admin/reports?kind=${kind}${id ? `&id=${encodeURIComponent(id)}` : ""}${refresh ? "&refresh=true" : ""}`);
 export const runReport = (kind: ReportKind) => request<ReportResponse>("/v1/admin/reports/run", postJson({ kind }));

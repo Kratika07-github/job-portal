@@ -1,10 +1,9 @@
-import { useState, type ReactNode } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 
 import {
   fetchReport,
-  runReport,
   type AnalysisReport,
   type ReportForecast,
   type ReportKind,
@@ -23,10 +22,10 @@ import QualityGates from "./QualityGates";
 // "who to call today" on the Command Center; here: what happened, what is changing, what to do about it.
 
 const TABS = [
-  { key: "daily", label: "Daily", hint: "Yesterday, compared with the same day last week. Every morning at 9." },
-  { key: "weekly", label: "Weekly", hint: "Friday to Thursday, compared with the week before. Every Friday at 6 pm." },
+  { key: "daily", label: "Daily", hint: "The last 24 hours, compared with the same 24 hours last week. Updates by itself." },
+  { key: "weekly", label: "Weekly", hint: "The last 7 days, compared with the 7 days before. Updates by itself." },
   { key: "scorecard", label: "Quality scorecard", hint: "Plan targets: pass or fail." },
-  { key: "developer", label: "Agent 2 details", hint: "Lists for improving the rules (developers)." },
+  { key: "developer", label: "Job Intelligence report", hint: "How well the system reads each job post: is remote, contract, tech read right?" },
 ] as const;
 type TabKey = (typeof TABS)[number]["key"];
 
@@ -41,6 +40,17 @@ const isError = (x: unknown): x is SectionError => !!x && typeof x === "object" 
 
 function day(iso: string) {
   return new Date(`${iso}T00:00:00Z`).toLocaleDateString(undefined, { weekday: "short", day: "numeric", month: "short", timeZone: "UTC" });
+}
+
+// A saved report's period: dates (older copies) or times (now).
+function when(iso: string) {
+  if (iso.length <= 10) return day(iso);
+  return new Date(iso).toLocaleString("en-IN", { weekday: "short", day: "numeric", month: "short", hour: "numeric", minute: "2-digit" });
+}
+
+function minutesAgo(iso: string, now: number) {
+  const m = Math.max(0, Math.round((now - new Date(iso).getTime()) / 60_000));
+  return m < 1 ? "just now" : m === 1 ? "1 min ago" : m < 60 ? `${m} min ago` : formatDateTime(iso);
 }
 
 function Delta({ pct, now, before }: { pct: number | null | undefined; now?: number; before?: number }) {
@@ -84,7 +94,7 @@ function Section({ title, headline, children, todo }: { title: string; headline?
 }
 
 function Table({ head, rows }: { head: string[]; rows: ReactNode[][] }) {
-  if (!rows.length) return <p className="m-0 text-sm text-muted">Nothing in this period.</p>;
+  if (!rows.length) return <p className="m-0 text-sm text-muted">Nothing yet in this time.</p>;
   return (
     <div className="overflow-x-auto">
       <table className="w-full text-sm border-collapse">
@@ -222,7 +232,7 @@ function Sales({ s }: { s: ReportSales }) {
             </span>
           ))
         ) : (
-          <span className="text-sm text-muted">No sales steps recorded in this period. Steps are added on the Opportunities page.</span>
+          <span className="text-sm text-muted">No sales steps recorded in this time. Steps are added on the Opportunities page.</span>
         )}
       </div>
       <div className="grid gap-4 md:grid-cols-2">
@@ -313,15 +323,15 @@ function Quality({ q, onTab }: { q: ReportQuality; onTab: (t: TabKey) => void })
         </div>
       </div>
       <p className="m-0 text-sm">
-        Agent 2 rules:{" "}
+        Job Intelligence (how well job posts are read):{" "}
         {q.agent2 ? (
           <>
-            accuracy work model {a2.work_model ?? "—"}%, engagement {a2.engagement ?? "—"}% · {num(a2.new_skills)} new skill words, {num(a2.unknown_titles)} titles without a skill area, {num(a2.pay_formats)} pay texts not read.{" "}
+            remote / on-site read right {a2.work_model ?? "—"}%, contract / full-time read right {a2.engagement ?? "—"}%.{" "}
           </>
         ) : (
-          "no report yet. "
+          "not checked yet. "
         )}
-        <button type="button" onClick={() => onTab("developer")} className="text-brand bg-transparent border-0 p-0 cursor-pointer underline">Details for developers</button>
+        <button type="button" onClick={() => onTab("developer")} className="text-brand bg-transparent border-0 p-0 cursor-pointer underline">Job Intelligence report</button>
         {" · "}
         <button type="button" onClick={() => onTab("scorecard")} className="text-brand bg-transparent border-0 p-0 cursor-pointer underline">Full scorecard</button>
       </p>
@@ -374,67 +384,90 @@ function ReportView({ r, onTab }: { r: AnalysisReport; onTab: (t: TabKey) => voi
 
 function ReportTab({ kind, onTab }: { kind: ReportKind; onTab: (t: TabKey) => void }) {
   const qc = useQueryClient();
-  const [id, setId] = useState<string | undefined>(undefined);
-  const q = useQuery({ queryKey: ["report", kind, id ?? "latest"], queryFn: () => fetchReport(kind, id) });
-  const run = useMutation({
-    mutationFn: () => runReport(kind),
-    onSuccess: (data) => {
-      setId(undefined);
-      qc.setQueryData(["report", kind, "latest"], data);
-    },
+  const [id, setId] = useState<string | undefined>(undefined); // undefined = live
+  const [now, setNow] = useState(() => Date.now());
+  const q = useQuery({
+    queryKey: ["report", kind, id ?? "live"],
+    queryFn: () => fetchReport(kind, id),
+    refetchInterval: id ? false : 5 * 60_000, // live: a fresh copy every 5 minutes while the page is open
+    refetchOnWindowFocus: !id,
   });
+  const refresh = useMutation({
+    mutationFn: () => fetchReport(kind, undefined, true),
+    onSuccess: (data) => qc.setQueryData(["report", kind, "live"], data),
+  });
+  useEffect(() => {
+    const t = window.setInterval(() => setNow(Date.now()), 30_000);
+    return () => window.clearInterval(t);
+  }, []);
   const r = q.data?.report;
   const history = q.data?.history ?? [];
+  const live = !id;
+  const span = (a: string, b: string) => (kind === "daily" && a.length <= 10 ? day(a) : `${when(a)} – ${when(b)}`);
   return (
     <div className="flex flex-col gap-4">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div className="flex flex-col gap-0.5">
           {r ? (
-            <>
-              <p className="m-0 text-sm font-semibold">
-                {kind === "daily" ? day(r.period.start) : `${day(r.period.start)} – ${day(r.period.end)}`}
-                <span className="font-normal text-muted"> compared with {kind === "daily" ? day(r.period.prev_start) : `${day(r.period.prev_start)} – ${day(r.period.prev_end)}`}</span>
-              </p>
-              <p className="m-0 text-xs text-muted">Made {formatDateTime(r.at)}</p>
-            </>
+            live ? (
+              <>
+                <p className="m-0 text-sm font-semibold">
+                  {kind === "daily" ? "Last 24 hours" : "Last 7 days"}
+                  <span className="font-normal text-muted"> compared with {kind === "daily" ? "the same 24 hours last week" : "the 7 days before"}</span>
+                </p>
+                <p className="m-0 text-xs text-muted">
+                  <span aria-hidden="true" className="inline-block w-2 h-2 rounded-full bg-[#12B76A] mr-1.5 align-middle" />
+                  Live · updated {minutesAgo(r.at, now)} · new data comes in as the agents find it
+                </p>
+              </>
+            ) : (
+              <>
+                <p className="m-0 text-sm font-semibold">
+                  Saved copy: {span(r.period.start, r.period.end)}
+                  <span className="font-normal text-muted"> compared with {span(r.period.prev_start, r.period.prev_end)}</span>
+                </p>
+                <p className="m-0 text-xs text-muted">Saved {formatDateTime(r.at)} · <button type="button" onClick={() => setId(undefined)} className="text-brand bg-transparent border-0 p-0 cursor-pointer underline">Back to live</button></p>
+              </>
+            )
           ) : null}
         </div>
         <div className="flex flex-wrap items-center gap-2">
-          {history.length > 1 ? (
+          {history.length ? (
             <label className="text-sm text-muted flex items-center gap-2">
-              Earlier
+              Show
               <select
-                value={id ?? history[0]?.id}
-                onChange={(e) => setId(e.target.value === history[0]?.id ? undefined : e.target.value)}
+                value={id ?? ""}
+                onChange={(e) => setId(e.target.value || undefined)}
                 className="min-h-11 px-2 rounded-lg border border-line bg-white text-sm text-body"
               >
+                <option value="">Live (now)</option>
                 {history.map((h) => (
-                  <option key={h.id} value={h.id}>{kind === "daily" ? day(h.start) : `${day(h.start)} – ${day(h.end)}`}</option>
+                  <option key={h.id} value={h.id}>Saved {h.at ? formatDateTime(h.at) : span(h.start, h.end)}</option>
                 ))}
               </select>
             </label>
           ) : null}
-          <button
-            type="button"
-            onClick={() => run.mutate()}
-            disabled={run.isPending}
-            className="min-h-11 px-4 rounded-lg bg-brand text-white text-sm font-semibold border-0 cursor-pointer hover:bg-brand-dark disabled:opacity-60 disabled:cursor-not-allowed"
-          >
-            {run.isPending ? "Building…" : "Build now"}
-          </button>
+          {live ? (
+            <button
+              type="button"
+              onClick={() => refresh.mutate()}
+              disabled={refresh.isPending}
+              className="min-h-11 px-4 rounded-lg bg-brand text-white text-sm font-semibold border-0 cursor-pointer hover:bg-brand-dark disabled:opacity-60 disabled:cursor-not-allowed"
+            >
+              {refresh.isPending ? "Updating…" : "Update now"}
+            </button>
+          ) : null}
         </div>
       </div>
-      {run.isError ? <ErrorBox error={run.error} /> : null}
+      {refresh.isError ? <ErrorBox error={refresh.error} /> : null}
       {q.isError ? <ErrorBox error={q.error} /> : null}
       {q.isLoading ? <Loading /> : null}
-      {q.data && !r ? (
-        <Card>
-          <p className="m-0 text-sm text-muted">
-            No {kind} report yet. It is made {kind === "daily" ? "every morning at 9" : "every Friday at 6 pm"} (India time) while the scheduler runs, or click “Build now”.
-          </p>
-        </Card>
-      ) : null}
       {r ? <ReportView r={r} onTab={onTab} /> : null}
+      {r && live ? (
+        <p className="m-0 text-xs text-muted">
+          A copy is also saved {kind === "daily" ? "every morning at 9" : "every Friday at 6 pm"} (India time), so you can look back with “Show”.
+        </p>
+      ) : null}
     </div>
   );
 }

@@ -489,10 +489,10 @@ today" on the Command Center. Four tabs:
 
 | Tab | What | When |
 |---|---|---|
-| Daily | yesterday vs the same weekday a week before (not the day before: weekends would look like a crash) | 09:00 India time (`REPORTS_DAILY_AT`) |
-| Weekly | Friday to Thursday vs the week before | Friday 18:00 (`REPORTS_WEEKLY_AT`) |
+| Daily | live: the last 24 hours vs the same 24 hours a week before (not the day before: weekends would look like a crash) | always; a copy saved 09:00 India time (`REPORTS_DAILY_AT`) |
+| Weekly | live: the last 7 days vs the 7 days before | always; a copy saved Friday 18:00 (`REPORTS_WEEKLY_AT`) |
 | Quality scorecard | the quality gates below (was its own page) | weekly after a fetch, or "Measure now" |
-| Agent 2 details | the Agent 2 weekly reports (was "Intel reports") | Friday 17:30 (`INTEL_REPORTS_AT`) |
+| Job Intelligence report | the Agent 2 weekly check in plain words (was "Intel reports"); the developer lists folded at the end | Friday 17:30 (`INTEL_REPORTS_AT`) |
 
 A daily / weekly report has: a few sentences "in short", what needs attention (failing sources, database 85%+),
 five numbers with their change, then sections, each with a headline, a short table and "what to do":
@@ -505,9 +505,12 @@ five numbers with their change, then sections, each with a headline, a short tab
 4. forecast (weekly): Agent 5 and this month's offers vs target
 5. data quality (weekly): quality gates, Agent 2 headline, jobs without a description per source, source problems
 
-Read only; the summary (a few KB) is saved in `analysis_reports` (history): 30 daily, 12 weekly. "Build now" makes
-it again. Bell: every weekly report, a daily one only when something stands out (attention item, or openings moved
-40%+ on 50+). `GET /v1/admin/reports?kind=daily|weekly[&id=]`, `POST /v1/admin/reports/run {"kind"}`. The old
+Live: opening the tab builds the report for the time up to now (openings by when Agent 4 recorded them, opportunities
+and sales steps by when they were added), kept 5 minutes; the page asks again every 5 minutes and "Update now"
+builds it at once. Read only; a copy (a few KB) is saved in `analysis_reports` (history) at the times above: 30 daily,
+12 weekly, shown under "Show". Bell: every weekly copy, a daily one only when something stands out (attention item,
+or openings moved 40%+ on 50+). `GET /v1/admin/reports?kind=daily|weekly[&id=][&refresh=true]`,
+`POST /v1/admin/reports/run {"kind"}` (save a copy now). The old
 links `/admin/quality` and `/admin/intel-reports` open the matching tab. Tests: `tests/test_reports.py`.
 
 ## Quality gates (`backend/app/quality.py`, admins: Reports, tab "Quality scorecard")

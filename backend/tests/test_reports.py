@@ -9,6 +9,7 @@ from app import reports
 from tests.test_mongo_radar import MongoTestCase
 
 TODAY = date(2026, 12, 4)  # a Friday
+NOW = datetime(2026, 12, 4, 4, 0, tzinfo=timezone.utc)  # 09:30 India time
 
 
 def D(day):
@@ -21,15 +22,15 @@ def row(company, family, cls=None, country="United States", engagement="contract
 
 
 class Periods(unittest.TestCase):
-    def test_daily_is_yesterday_vs_the_same_weekday(self):
-        p = reports.period("daily", TODAY)
-        self.assertEqual((p["start"], p["end"]), (date(2026, 12, 3), date(2026, 12, 3)))
-        self.assertEqual((p["prev_start"], p["prev_end"]), (date(2026, 11, 26), date(2026, 11, 26)))
+    def test_daily_is_the_last_24_hours_vs_a_week_before(self):
+        p = reports.period("daily", NOW)
+        self.assertEqual((p["start"], p["end"]), (NOW - timedelta(days=1), NOW))
+        self.assertEqual((p["prev_start"], p["prev_end"]), (NOW - timedelta(days=8), NOW - timedelta(days=7)))
 
-    def test_weekly_is_friday_to_thursday(self):
-        p = reports.period("weekly", TODAY)
-        self.assertEqual((p["start"], p["end"]), (date(2026, 11, 27), date(2026, 12, 3)))
-        self.assertEqual((p["prev_start"], p["prev_end"]), (date(2026, 11, 20), date(2026, 11, 26)))
+    def test_weekly_is_the_last_7_days(self):
+        p = reports.period("weekly", NOW)
+        self.assertEqual((p["start"], p["end"]), (NOW - timedelta(days=7), NOW))
+        self.assertEqual((p["prev_start"], p["prev_end"]), (NOW - timedelta(days=14), NOW - timedelta(days=7)))
 
     def test_last_slot(self):
         now = datetime(2026, 12, 4, 4, 0, tzinfo=timezone.utc)  # 09:30 IST Friday
@@ -107,21 +108,26 @@ class Built(MongoTestCase):
             self.addCleanup(p.stop)
         led = self.c1["opening_ledger"]
         n = 0
-        for day, rows in ((date(2026, 12, 3), [row("Acme", "salesforce", "Eligible")] * 6),
-                          (date(2026, 11, 26), [row("Acme", "salesforce", "Eligible")] * 2),
-                          (date(2026, 11, 28), [row("NewCo", "data", "Unconfirmed")] * 3)):
+        # (created_at, posting day, rows): 6 in the last 24 h, 2 in the same 24 h a week before, 3 earlier this week
+        for at, day, rows in ((NOW - timedelta(hours=5), date(2026, 12, 3), [row("Acme", "salesforce", "Eligible")] * 6),
+                              (NOW - timedelta(days=7, hours=5), date(2026, 11, 26), [row("Acme", "salesforce", "Eligible")] * 2),
+                              (NOW - timedelta(days=5), date(2026, 11, 28), [row("NewCo", "data", "Unconfirmed")] * 3)):
             for r in rows:
                 n += 1
-                led.insert_one({"_id": n, "cluster_key": f"k{n}", "first_seen_on": D(day), **r})
+                led.insert_one({"_id": n, "cluster_key": f"k{n}", "created_at": at, "first_seen_on": D(day), **r})
+        # the ledger rebuilt an old posting today: not a new opening
+        led.insert_one({"_id": 99, "cluster_key": "old", "created_at": NOW - timedelta(hours=1),
+                        "first_seen_on": D(date(2026, 10, 1)), **row("Acme", "salesforce")})
         self.c1["demand_triggers"].insert_one({"_id": 1, "company": "Acme", "company_key": "acme",
                                                "role_family": "salesforce", "score": 45.0, "status": "prioritized",
-                                               "excluded_reason": None, "first_detected_at": D(date(2026, 12, 3))})
+                                               "excluded_reason": None, "first_detected_at": NOW - timedelta(hours=3)})
         self.c2["opportunity_outcomes"].insert_one({"_id": 1, "trigger_id": 1, "company_key": "acme", "stage": "contacted",
-                                                   "happened_on": D(date(2026, 12, 3)), "signal": {"score": 45.0}})
+                                                   "happened_on": D(date(2026, 12, 3)), "at": NOW - timedelta(hours=2),
+                                                   "signal": {"score": 45.0}})
 
     def test_daily_report(self):
-        rep = reports.build("daily", TODAY, now=datetime(2026, 12, 4, 4, 0, tzinfo=timezone.utc))
-        self.assertEqual(rep["_id"], "daily:2026-12-03")
+        rep = reports.build("daily", NOW)
+        self.assertEqual(rep["_id"], "daily:2026-12-04")
         self.assertEqual((rep["market"]["openings"], rep["market"]["openings_before"]), (6, 2))
         self.assertEqual(rep["market"]["change_pct"], 200.0)
         self.assertEqual(rep["sales"]["new_opportunities"], 1)
@@ -132,8 +138,8 @@ class Built(MongoTestCase):
 
     def test_weekly_report_has_every_section(self):
         self.c1["jobs"].insert_many([{"_id": i, "source": "breezy", "source_job_id": f"b{i}"} for i in range(1, 61)])
-        rep = reports.build("weekly", TODAY, now=datetime(2026, 12, 4, 13, 0, tzinfo=timezone.utc))
-        self.assertEqual(rep["market"]["openings"], 9)  # 27 Nov - 3 Dec
+        rep = reports.build("weekly", NOW)
+        self.assertEqual(rep["market"]["openings"], 9)  # the last 7 days
         self.assertEqual(rep["offshore"]["ask_companies"], [{"company": "NewCo", "unclear_openings": 3}])
         self.assertIn("reply_by_score", rep["sales"])
         self.assertIn("stuck", rep["sales"])
@@ -143,24 +149,24 @@ class Built(MongoTestCase):
 
     def test_a_failing_section_does_not_stop_the_report(self):
         with mock.patch("app.reports._sales", side_effect=RuntimeError("boom")):
-            rep = reports.build("daily", TODAY)
+            rep = reports.build("daily", NOW)
         self.assertIn("boom", rep["sales"]["error"])
         self.assertEqual(rep["market"]["openings"], 6)
 
     def test_run_saves_replaces_and_keeps_the_last_ones(self):
         with mock.patch.object(reports, "KEEP", {"daily": 2, "weekly": 12}):
-            for day in (date(2026, 12, 2), date(2026, 12, 3), date(2026, 12, 4), date(2026, 12, 4)):
-                reports.run("daily", day, log=self.log)
+            for days in (2, 1, 0, 0):
+                reports.run("daily", NOW - timedelta(days=days), log=self.log)
         ids = [h["id"] for h in reports.history("daily")]
-        self.assertEqual(ids, ["daily:2026-12-03", "daily:2026-12-02"])
-        self.assertEqual(reports.public(reports.latest("daily"))["id"], "daily:2026-12-03")
+        self.assertEqual(ids, ["daily:2026-12-04", "daily:2026-12-03"])
+        self.assertEqual(reports.public(reports.latest("daily"))["id"], "daily:2026-12-04")
         bells = [n["title"] for n in self.c1["notifications"].find({"kind": "reports"})]
         self.assertEqual(bells, [])  # quiet days: no daily bell
 
     def test_weekly_bell_and_due(self):
         now = datetime(2026, 12, 4, 13, 0, tzinfo=timezone.utc)  # Friday 18:30 IST
         self.assertTrue(reports.due("weekly", now, at="fri 18:00"))
-        reports.run("weekly", TODAY, log=self.log)
+        reports.run("weekly", now, log=self.log)
         self.assertEqual([n["title"] for n in self.c1["notifications"].find({"kind": "reports"})], ["Weekly report ready"])
         self.assertFalse(reports.due("weekly", datetime.now(timezone.utc) + timedelta(minutes=1), at="fri 18:00"))
 
@@ -175,13 +181,27 @@ class Built(MongoTestCase):
         app.include_router(admin.router)
         app.dependency_overrides[require_admin] = lambda: {"_id": 1, "id": 1, "is_admin": True, "email": "a@x"}
         client = TestClient(app)
-        self.assertEqual(client.get("/v1/admin/reports?kind=daily").json()["report"], None)
+        reports._live.clear()
+        body = client.get("/v1/admin/reports?kind=daily").json()  # live: there even before any saved copy
+        self.assertTrue(body["report"]["live"])
+        self.assertEqual(body["history"], [])
         r = client.post("/v1/admin/reports/run", json={"kind": "daily"})
         self.assertEqual(r.status_code, 200)
-        body = client.get("/v1/admin/reports?kind=daily").json()
-        self.assertEqual(body["report"]["market"]["openings"], body["report"]["market"]["openings"])
+        body = client.get("/v1/admin/reports?kind=daily&refresh=true").json()
         self.assertEqual(len(body["history"]), 1)
+        saved = client.get(f"/v1/admin/reports?kind=daily&id={body['history'][0]['id']}").json()["report"]
+        self.assertNotIn("live", saved)
+        self.assertEqual(client.get("/v1/admin/reports?kind=daily&id=nope").status_code, 404)
         self.assertEqual(client.get("/v1/admin/reports?kind=monthly").status_code, 422)
+
+    def test_live_is_kept_a_few_minutes(self):
+        reports._live.clear()
+        a = reports.live("daily", now=NOW)
+        self.c1["opening_ledger"].delete_many({})
+        self.assertIs(reports.live("daily", now=NOW + timedelta(minutes=2)), a)
+        b = reports.live("daily", now=NOW + timedelta(minutes=6))
+        self.assertEqual((a["market"]["openings"], b["market"]["openings"]), (6, 0))
+        self.assertEqual(reports.live("daily", refresh=True, now=NOW)["market"]["openings"], 0)
 
 
 if __name__ == "__main__":

@@ -4,7 +4,7 @@ Admin pages (admins only: users.is_admin; others get 403).
   GET /v1/admin/users  -> every user: name, email, admin or not, joined, last sign-in, last active.
                           Never a password or its hash.
   GET /v1/admin/quality, POST /v1/admin/quality/run -> quality gates (plan section 10, app/quality.py)
-  GET /v1/admin/reports?kind=daily|weekly[&id=], POST /v1/admin/reports/run -> the Reports page (app/reports.py)
+  GET /v1/admin/reports?kind=daily|weekly[&id=][&refresh=true], POST /v1/admin/reports/run -> the Reports page (app/reports.py)
   GET /v1/admin/audit  -> the audit log (app/audit.py): who changed what, when; filters action, entity, user
 """
 
@@ -85,12 +85,20 @@ def quality_run(user=Depends(require_admin)) -> dict:
 
 
 @router.get("/reports")
-def reports_get(kind: str = Query("weekly", pattern="^(daily|weekly)$"), id: str | None = None) -> dict:
-    """Admins: a saved report (the newest of its kind, or `id`) and the list of saved ones; {"report": None} before
-    the first one."""
+def reports_get(kind: str = Query("weekly", pattern="^(daily|weekly)$"), id: str | None = None,
+                refresh: bool = False) -> dict:
+    """Admins: the live report (built now, kept 5 minutes; refresh=true builds it again), or a saved one (`id`), and
+    the list of saved ones."""
+    from fastapi import HTTPException
+
     from app import reports
 
-    doc = reports.get(id) if id else reports.latest(kind)
+    if id:
+        doc = reports.get(id)
+        if doc is None:
+            raise HTTPException(404, "report not found")
+    else:
+        doc = reports.live(kind, refresh=refresh)
     return {"kind": kind, "report": reports.public(doc), "history": reports.history(kind)}
 
 
@@ -100,7 +108,7 @@ class ReportRun(BaseModel):
 
 @router.post("/reports/run")
 def reports_run(body: ReportRun, user=Depends(require_admin)) -> dict:
-    """Admins: build the report now (a few seconds) and save it (it replaces the one for the same days)."""
+    """Admins: build the report now (a few seconds) and save a copy in the history (it replaces today's copy)."""
     from fastapi import HTTPException
 
     from app import audit, reports
