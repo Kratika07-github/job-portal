@@ -492,7 +492,7 @@ today" on the Command Center. Four tabs:
 |---|---|---|
 | Daily | live: the last 24 hours vs the same 24 hours a week before (not the day before: weekends would look like a crash) | always; a copy saved 09:00 India time (`REPORTS_DAILY_AT`) |
 | Weekly | live: the last 7 days vs the 7 days before | always; a copy saved Friday 18:00 (`REPORTS_WEEKLY_AT`) |
-| Quality scorecard | the quality gates below (was its own page) | weekly after a fetch, or "Measure now" |
+| Quality scorecard | the quality gates below (was its own page) | weekly after a fetch, or "Check now"; shown in plain words (what each check means, the result, what to do) |
 | Job Intelligence report | the Agent 2 weekly check in plain words (was "Intel reports"); the developer lists folded at the end | Friday 17:30 (`INTEL_REPORTS_AT`) |
 
 A daily / weekly report has: a few sentences "in short", what needs attention (failing sources, database 85%+),
@@ -522,7 +522,7 @@ now", on the newest 2,000 Agent 2 / Agent 3 records:
 | Gate | Target | How |
 | --- | --- | --- |
 | Structured output validity | >= 99% | Agent 2 facts are {value, source, evidence} with known sources; Agent 3 labels and dimension states are known values |
-| Critical facts with traceable evidence | 100% | restrictions, countries, work model, engagement, rate, positions, mandatory skills, and every Restricted / Eligible label carry the line they come from |
+| Critical facts with traceable evidence | 100% | restrictions, countries, work model, engagement, rate, positions, mandatory skills, and every Restricted / Eligible label carry the line they come from (a value from the job site's own field, e.g. its salary field, is its own evidence) |
 | Unauthorized external actions | 0 | the code is scanned for HTTP write methods, email and uploads; allowed: password-reset email, our own S3 archive, and job APIs that search with POST (reads). Anything new fails |
 | Source connector recovery | >= 90% | failed fetch runs of the last 14 days with a good run of the same source within 24 h |
 | Forecast accuracy | tracked | Agent 5's past forecasts vs what happened |

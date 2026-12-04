@@ -50,6 +50,12 @@ class Checks(unittest.TestCase):
         o["restrictions"]["us_citizenship"]["evidence"] = None
         self.assertEqual(q.evidence_problems(o), ["commercial", "restriction us_citizenship"])
 
+    def test_a_job_site_field_is_its_own_evidence(self):
+        o = intel()
+        o["commercial"] = {"value": {"min": 50000, "max": 70000, "currency": "USD", "period": "year"}, "source": "api",
+                           "evidence": None}
+        self.assertEqual(q.evidence_problems(o), [])
+
     def test_agent3_labels_need_their_reason(self):
         ok = {"classification": "Restricted", "reasons": ["US citizenship required"],
               "dimensions": {"geography": {"status": "confirmed_no", "no": ["US only"]},

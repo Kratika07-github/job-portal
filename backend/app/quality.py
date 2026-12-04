@@ -98,7 +98,9 @@ def intel_problems(data: dict) -> list[str]:
 def _has_evidence(fact) -> bool:
     if not isinstance(fact, dict) or fact.get("value") in (None, False, [], {}):
         return True  # nothing claimed: nothing to prove
-    return fact.get("source") in ("api", "rule", "llm") and bool(str(fact.get("evidence") or "").strip())
+    if fact.get("source") == "api":
+        return True  # the job site's own field (salary, job type...): that field is the evidence
+    return fact.get("source") in ("rule", "llm") and bool(str(fact.get("evidence") or "").strip())
 
 
 def evidence_problems(data: dict) -> list[str]:
