@@ -124,6 +124,37 @@ def _stored(values: dict) -> dict:
     return {k: (D(v) if isinstance(v, date) and not isinstance(v, datetime) else v) for k, v in values.items()}
 
 
+def _follow_new_keys(col, openings: dict, existing: dict) -> dict[str, dict]:
+    """Agent 2 can give an opening a new cluster_key (better grouping, a company name joined). Without this the
+    ledger would see a "new" opening and let the old row end. A row whose postings now carry a key that is not in the
+    ledger takes that key (most shared postings first; one row per key). Returns {new key: the renamed row}."""
+    from collections import Counter
+
+    missing = [k for k in openings if k not in existing]
+    want = {jid: k for k in missing for jid in (openings[k].job_ids or [])}
+    if not want:
+        return {}
+    rows: dict = {}
+    for chunk in _chunks(list(want)):
+        for row in col.find({"job_ids": {"$in": chunk}}):
+            if row["cluster_key"] not in openings:  # a key nobody uses any more
+                rows[row["_id"]] = row
+    pairs = []
+    for row in rows.values():
+        shared = Counter(want[j] for j in row.get("job_ids") or [] if j in want)
+        for key, n in shared.items():
+            first = row.get("first_seen_on")
+            pairs.append((-n, first.timestamp() if isinstance(first, datetime) else 0.0, row["_id"], key))
+    out, used = {}, set()
+    for _n, _first, rid, key in sorted(pairs):
+        if key in out or rid in used:
+            continue
+        col.update_one({"_id": rid}, {"$set": {"cluster_key": key}})
+        out[key] = {**rows[rid], "cluster_key": key}
+        used.add(rid)
+    return out
+
+
 def _upsert_ledger(db, openings: dict, today: date, now: datetime) -> tuple[int, int]:
     from pymongo import UpdateOne
 
@@ -132,6 +163,8 @@ def _upsert_ledger(db, openings: dict, today: date, now: datetime) -> tuple[int,
     for chunk in _chunks(list(openings)):
         for row in col.find({"cluster_key": {"$in": chunk}}):
             existing[row["cluster_key"]] = _doc(row, "opening_ledger")
+    for key, row in _follow_new_keys(col, openings, existing).items():
+        existing[key] = _doc(row, "opening_ledger")
     new_rows, ops = [], []
     for cluster_key, opening in openings.items():
         row = existing.get(cluster_key)

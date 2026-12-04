@@ -418,6 +418,9 @@ switch for copies; the API still takes `unique=false`); a job card says "+N more
 the database, not deleted: each has its own apply link, and a deleted posting would come back as "new" with the
 next fetch. When a main posting is removed, its copies show again until the next grouping picks a new main one.
 
+When a better grouping gives an opening a new `cluster_key`, Agent 4's ledger row follows it (matched on the
+postings it shares), so the opening is not counted as new and its first day is kept.
+
 After updating, group everything once (writes `cluster_key` and `dup_of`, a few minutes):
 
     python -m app.intel.cli dedup

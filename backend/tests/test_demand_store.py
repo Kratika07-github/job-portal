@@ -173,6 +173,18 @@ class Ledger(DemandStoreBase):
         self.assertEqual((counts["openings_new"], counts["openings_seen_again"]), (0, 1))
         self.assertEqual(self.snapshots()[(DAY3, "acme", "salesforce")].new_openings, 0)
 
+    def test_a_new_cluster_key_keeps_the_same_ledger_row(self):
+        self.add_job(1)
+        self.record(DAY1)
+        # Agent 2 groups better and renames the opening: still the same opening, not a new one
+        self.c1["job_intel"].update_one({"_id": 1}, {"$set": {"cluster_key": "acme|salesforce developer|remote:us"}})
+        counts = self.record(DAY2)
+        self.assertEqual((counts["openings_new"], counts["openings_seen_again"]), (0, 1))
+        rows = self.ledger()
+        self.assertEqual(list(rows), ["acme|salesforce developer|remote:us"])
+        row = rows["acme|salesforce developer|remote:us"]
+        self.assertEqual((row.first_seen_on, row.last_seen_on), (DAY1, DAY2))
+
     def test_only_tech_jobs_on_current_rules_with_a_cluster(self):
         self.add_job(1)
         self.add_job(2, cluster="acme|sales manager|remote", family="non_tech", is_tech=False)
