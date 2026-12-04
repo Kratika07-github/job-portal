@@ -37,6 +37,13 @@ class Entities(unittest.TestCase):
         self.assertNotEqual(apart[1], apart[2])  # without the entity: two companies
 
 
+class Places(unittest.TestCase):
+    def test_a_location_of_only_separators_does_not_crash(self):
+        for raw in ("/", ", ,", " | ", "or"):
+            self.assertIn(dedup.location_key(raw, "Java Developer", "United States"), ("country:united states", None))
+        self.assertIsNone(dedup.location_key("/", "Java Developer", None))
+
+
 class Marking(MongoTestCase):
     def test_marks_copies_and_moves_when_the_main_one_goes(self):
         from app.mongo import radar

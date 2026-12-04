@@ -114,6 +114,8 @@ def location_key(location_raw: str | None, title: str | None, country: str | Non
         return f"country:{ctry}" if ctry and not raw else None
     first = re.split(r"[;|/]|\bor\b", raw)[0]
     pieces = [p.strip() for p in first.split(",") if p.strip()]
+    if not pieces:  # only separators ("/", ", ,", "or Remote" cut away): no city to read
+        return f"country:{ctry}" if ctry else None
     city = re.sub(r"\(.*?\)", "", pieces[0]).lower()
     city = " ".join(re.sub(r"[^a-z0-9 ]+", " ", city).split())
     if not city or city == ctry or city in US_STATES or LOCATION_WORDS.fullmatch(city):
