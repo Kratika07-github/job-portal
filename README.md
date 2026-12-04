@@ -413,8 +413,8 @@ Companies page) are compared as one company.
 
 In every group one **main posting** is picked: it has a description, is on the company's own site (not a job board
 or an aggregator such as Jobgether), shows pay, has the longest description, is the newest. Every other posting gets
-`jobs.dup_of = <main posting id>`. The Jobs page (default) and the dashboard show main postings only; "Also show
-copies of the same job on other sites" lists all of them, and a job card says "+N more postings". Copies are kept in
+`jobs.dup_of = <main posting id>`. The Jobs page and the dashboard show main postings only (the Jobs page has no
+switch for copies; the API still takes `unique=false`); a job card says "+N more postings". Copies are kept in
 the database, not deleted: each has its own apply link, and a deleted posting would come back as "new" with the
 next fetch. When a main posting is removed, its copies show again until the next grouping picks a new main one.
 
