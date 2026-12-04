@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useState, type ReactNode } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 
 import {
@@ -65,34 +65,35 @@ export default function Companies() {
   return (
     <>
       <PageHeader
-        title="Companies"
+        title="Company records"
         subtitle="One company written different ways counts as one: its openings, opportunities, requirements, sales steps and answers."
         action={
-          <button type="button" disabled={scan.isPending} onClick={() => scan.mutate()} className={`${btn} min-h-10 bg-white border-[#D0D5DD]`}>
+          <button type="button" disabled={scan.isPending} onClick={() => scan.mutate()} className={`${btn} min-h-10 bg-white border-line-strong`}>
             {scan.isPending ? "Scanning…" : "Scan now"}
           </button>
         }
       />
-      <Card className="flex flex-col gap-2 text-sm text-body">
-        <p className="m-0">
-          <span className="font-semibold">Joined by themselves:</span> only the writing differs (Ltd / Limited / Inc / LLP, “.com”, “&” or
-          “and”, “The”, accents, J.P. = JP). <span className="font-semibold">Joined with proof:</span> names that differ only by a word like
-          Digital, Solutions or Services <em>and</em> share the company website or ATS board.{" "}
-          <span className="font-semibold">Everything else you decide below:</span> “Apex Systems” and “Apex Solutions” are different companies,
-          so similar names are never joined on a guess. The check runs every day after a fetch.
-        </p>
-        {scan.data ? (
-          <p role="status" className="m-0 text-[#11692F]">
-            Checked {scan.data.scan.companies.toLocaleString()} companies: {scan.data.scan.auto_merged} joined with proof,{" "}
-            {scan.data.scan.suggestions} to decide.
-          </p>
-        ) : null}
-        {err ? (
-          <p role="alert" className="m-0 text-[#B42318]">
-            {err instanceof Error ? err.message : String(err)}
-          </p>
-        ) : null}
-      </Card>
+      <ManualMerge
+        onAsk={setPending}
+        footer={
+          <>
+            <p className="m-0 text-xs text-muted" title="Joined by themselves: only the writing differs (Ltd / Limited / Inc / LLP, .com, & or and, The, accents). Joined with proof: names that differ only by a word like Digital, Solutions or Services and share the company website or ATS board. Everything else you decide here; similar names are never joined on a guess. The check runs every day after a fetch.">
+              <span className="font-semibold text-body">How names join:</span> by themselves when only the writing differs, with proof when the website or ATS board matches; anything else you decide here.
+            </p>
+            {scan.data ? (
+              <p role="status" className="m-0 text-xs text-success">
+                Checked {scan.data.scan.companies.toLocaleString()} companies: {scan.data.scan.auto_merged} joined with proof,{" "}
+                {scan.data.scan.suggestions} to decide.
+              </p>
+            ) : null}
+            {err ? (
+              <p role="alert" className="m-0 text-xs text-danger">
+                {err instanceof Error ? err.message : String(err)}
+              </p>
+            ) : null}
+          </>
+        }
+      />
 
       {pending ? (
         <ConfirmMerge
@@ -148,7 +149,7 @@ export default function Companies() {
                             type="button"
                             disabled={sep.isPending}
                             onClick={() => sep.mutate({ key: s.a, other: s.b })}
-                            className={`${btn} bg-white border-[#D0D5DD] text-body`}
+                            className={`${btn} bg-white border-line-strong text-body`}
                           >
                             Different
                           </button>
@@ -162,8 +163,6 @@ export default function Companies() {
           </div>
         ) : null}
       </Card>
-
-      <ManualMerge onAsk={setPending} />
 
       <Card className="flex flex-col gap-3">
         <SectionTitle>Joined names</SectionTitle>
@@ -197,7 +196,7 @@ export default function Companies() {
                         if (window.confirm(`Treat "${a.key}" as a different company from now on? Records already joined stay joined.`))
                           sep.mutate({ key: a.key, other: a.to });
                       }}
-                      className={`${btn} bg-white border-[#FECDCA] text-[#B42318]`}
+                      className={`${btn} bg-white border-danger-line text-danger`}
                     >
                       Separate
                     </button>
@@ -212,7 +211,7 @@ export default function Companies() {
   );
 }
 
-function ManualMerge({ onAsk }: { onAsk: (p: { from: string; to: string }) => void }) {
+function ManualMerge({ onAsk, footer }: { onAsk: (p: { from: string; to: string }) => void; footer?: ReactNode }) {
   const [qa, setQa] = useState("");
   const [qb, setQb] = useState("");
   const [a, setA] = useState<{ key: string; name: string } | null>(null);
@@ -250,7 +249,7 @@ function ManualMerge({ onAsk }: { onAsk: (p: { from: string; to: string }) => vo
             onChange={(e) => setQ(e.target.value)}
             placeholder="Type a company name"
             aria-label={label}
-            className="min-h-10 box-border px-3 border border-[#D0D5DD] rounded-lg text-sm bg-white"
+            className="min-h-10 box-border px-3 border border-line rounded-xl text-sm bg-white focus:border-brand focus:outline-none focus:ring-2 focus:ring-brand/20"
           />
           {(res ?? []).length ? (
             <ul className="m-0 p-0 list-none border border-line rounded-lg max-h-40 overflow-auto">
@@ -283,6 +282,7 @@ function ManualMerge({ onAsk }: { onAsk: (p: { from: string; to: string }) => vo
           Join
         </button>
       </div>
+      {footer ? <div className="flex flex-col gap-1 pt-3 border-t border-line-soft">{footer}</div> : null}
     </Card>
   );
 }
@@ -324,7 +324,7 @@ function ConfirmMerge({
       {q.isError ? <ErrorBox error={q.error} /> : null}
       {p ? (
         <>
-          {p.already_same ? <p className="m-0 text-sm text-[#7A4B00]">These names are already one company.</p> : null}
+          {p.already_same ? <p className="m-0 text-sm text-warning">These names are already one company.</p> : null}
           <table className="w-full max-w-[560px] border-collapse text-sm">
             <thead>
               <tr className="text-left text-muted text-xs uppercase tracking-wide">
@@ -357,7 +357,7 @@ function ConfirmMerge({
                 person already moved is kept.
               </li>
             ) : null}
-            <li className="font-semibold text-[#B42318]">This cannot be undone: “Separate” later only keeps them apart from then on.</li>
+            <li className="font-semibold text-danger">This cannot be undone: “Separate” later only keeps them apart from then on.</li>
           </ul>
           <div className="flex flex-wrap gap-2">
             <button
@@ -368,7 +368,7 @@ function ConfirmMerge({
             >
               {busy ? "Joining…" : "Yes, join them"}
             </button>
-            <button type="button" onClick={onNo} className="min-h-10 px-3.5 rounded-lg text-sm font-semibold bg-white border border-[#D0D5DD]">
+            <button type="button" onClick={onNo} className="min-h-10 px-3.5 rounded-lg text-sm font-semibold bg-white border border-line-strong">
               Cancel
             </button>
           </div>

@@ -102,11 +102,17 @@ def page_eligibility(ids: list[int]) -> dict[int, str]:
     return {i: d.get("classification") for i, d in assessments.by_ids(ids, {"classification": 1}).items()}
 
 
-def eligibility_facets() -> list[dict]:
-    """Agent 3 labels with counts, in sales order (labels with no job left out)."""
+def copy_ids() -> list[int]:
+    """Postings that are a copy of another job (jobs.dup_of set): left out of every count, like the Jobs page."""
+    return [d["_id"] for d in _main()["jobs"].find({"dup_of": {"$ne": None}}, {"_id": 1})]
+
+
+def eligibility_facets(skip: list[int] | None = None) -> list[dict]:
+    """Agent 3 labels with counts, in sales order (labels with no job left out). Copies are not counted."""
     from app.mongo import assessments
 
-    counts = assessments.counts("classification")
+    skip = copy_ids() if skip is None else skip
+    counts = assessments.counts("classification", {"_id": {"$nin": skip}} if skip else None)
     return [{"name": n, "count": counts[n]} for n in ELIGIBILITY_LABELS if counts.get(n)]
 
 
@@ -267,14 +273,16 @@ def _counts(col, field: str, match: dict | None = None) -> list[tuple]:
 
 def intel_facets() -> dict:
     col = _main()["job_intel"]
+    skip = copy_ids()  # each job once, like the Jobs page
+    base = {"_id": {"$nin": skip}} if skip else {}
 
     def counts(field, extra=None):
-        match = {field: {"$ne": None}} | (extra or {})
+        match = {field: {"$ne": None}} | (extra or {}) | base
         return [{"name": n, "count": c} for n, c in _counts(col, field, match)]
 
     return {"role_family": counts("role_family", {"is_tech": True}), "work_model": counts("work_model"),
             "engagement": counts("engagement"), "seniority": counts("seniority"),
-            "tech": col.count_documents({"is_tech": True}), "eligibility": eligibility_facets()}
+            "tech": col.count_documents({"is_tech": True} | base), "eligibility": eligibility_facets(skip)}
 
 
 def countries() -> list[tuple]:

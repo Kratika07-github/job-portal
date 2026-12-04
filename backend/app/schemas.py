@@ -225,6 +225,7 @@ class SourceOut(BaseModel):
 
 class SourcesResponse(BaseModel):
     sync_running: bool
+    sync_stopping: bool = False  # Stop was pressed; the source being fetched is finishing
     scheduler_on: bool = False
     sources: list[SourceOut]
 

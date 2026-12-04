@@ -11,13 +11,14 @@ import {
   type AppNotification,
   type NotificationLevel,
 } from "../api";
+import { Icon } from "./kit";
 
 /** Admin bell (top right of every page): unread badge (checked every minute), latest notifications, mark read, mute kinds. */
 
 const LEVEL_DOT: Record<NotificationLevel, string> = {
   info: "bg-brand",
-  warning: "bg-[#F79009]",
-  critical: "bg-[#F04438]",
+  warning: "bg-warning",
+  critical: "bg-danger",
 };
 const LEVEL_TEXT: Record<NotificationLevel, string> = { info: "Info", warning: "Warning", critical: "Critical" };
 
@@ -101,14 +102,11 @@ export default function NotificationBell() {
         aria-haspopup="dialog"
         aria-expanded={open}
         aria-label={unread ? `Notifications, ${unread} unread` : "Notifications"}
-        className="relative w-10 h-10 shrink-0 flex items-center justify-center rounded-lg bg-transparent border-0 text-body cursor-pointer hover:bg-canvas"
+        className="relative w-11 h-11 shrink-0 flex items-center justify-center rounded-full bg-transparent border-0 text-body cursor-pointer hover:bg-hover hover:text-ink"
       >
-        <svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-          <path d="M18 8a6 6 0 0 0-12 0c0 7-3 9-3 9h18s-3-2-3-9" />
-          <path d="M13.73 21a2 2 0 0 1-3.46 0" />
-        </svg>
+        <Icon name="bell" size={20} />
         {unread > 0 ? (
-          <span aria-hidden="true" className="absolute top-1 right-1 min-w-[18px] h-[18px] px-1 rounded-full bg-[#F04438] text-white text-[11px] font-semibold leading-[18px] text-center">
+          <span aria-hidden="true" className="absolute top-1 right-0 translate-x-1/3 min-w-[18px] h-[18px] px-1 rounded-full bg-brand text-white text-[11px] font-semibold leading-[18px] text-center ring-2 ring-white">
             {unread > 99 ? "99+" : unread}
           </span>
         ) : null}
@@ -120,7 +118,7 @@ export default function NotificationBell() {
           role="dialog"
           aria-label="Notifications"
           style={{ top: pos.top, left: pos.left, width: Math.min(380, window.innerWidth - 16) }}
-          className="fixed z-50 max-h-[70vh] flex flex-col bg-white border border-line rounded-xl shadow-[0_12px_24px_-4px_rgba(16,24,40,0.12)]"
+          className="fixed z-50 max-h-[min(70vh,calc(100vh-96px))] overflow-hidden flex flex-col bg-white border border-line rounded-xl shadow-[var(--shadow-pop)]"
         >
           <div className="flex items-center justify-between gap-2 px-4 py-3 border-b border-line-soft">
             <h2 className="m-0 text-sm font-semibold text-ink">Notifications</h2>
@@ -145,7 +143,7 @@ export default function NotificationBell() {
           </div>
 
           {showMute ? (
-            <fieldset className="m-0 border-0 px-4 py-3 flex flex-col gap-2 overflow-y-auto">
+            <div className="cu-scroll flex-1 min-h-0 overflow-y-auto"><fieldset className="m-0 border-0 px-4 py-3 flex flex-col gap-2 min-w-0">
               <legend className="p-0 mb-2 text-xs text-muted">Show these notifications (only for you):</legend>
               {Object.entries(data?.kinds ?? {}).map(([kind, label]) => (
                 <label key={kind} className="flex items-center gap-2.5 min-h-8 text-sm text-body cursor-pointer">
@@ -164,29 +162,35 @@ export default function NotificationBell() {
                   {label}
                 </label>
               ))}
-            </fieldset>
+            </fieldset></div>
           ) : (
-            <ul className="m-0 p-0 list-none overflow-y-auto">
+            <ul className="cu-scroll m-0 p-2 list-none overflow-y-auto flex-1 min-h-0 flex flex-col gap-1.5">
               {list.isLoading ? <li className="px-4 py-6 text-sm text-muted">Loading…</li> : null}
-              {list.isError ? <li role="alert" className="px-4 py-6 text-sm text-[#B42318]">Could not load notifications.</li> : null}
+              {list.isError ? <li role="alert" className="px-4 py-6 text-sm text-danger">Could not load notifications.</li> : null}
               {data && !list.isError && data.items.length === 0 ? (
                 <li className="px-4 py-8 text-sm text-muted text-center">No notifications yet.</li>
               ) : null}
               {list.isError ? null : data?.items.map((n) => (
-                <li key={n.id} className="border-b border-line-soft last:border-b-0">
+                <li key={n.id}>
+                  {/* each notification is its own card with space around it; unread ones get a teal tint, border and a "New" dot */}
                   <button
                     type="button"
                     onClick={() => openItem(n)}
-                    className={`w-full text-left flex gap-3 px-4 py-3 border-0 cursor-pointer hover:bg-canvas ${n.read ? "bg-white" : "bg-brand-soft/60"}`}
+                    className={`w-full text-left flex gap-3 px-3.5 py-3 rounded-xl border cursor-pointer transition-colors ${
+                      n.read ? "bg-white border-line-soft hover:bg-hover" : "bg-brand-soft/35 border-brand/20 hover:bg-brand-soft/60"
+                    }`}
                   >
                     <span aria-hidden="true" className={`mt-1.5 shrink-0 w-2 h-2 rounded-full ${LEVEL_DOT[n.level]}`} />
-                    <span className="flex flex-col gap-0.5 min-w-0">
-                      <span className={`text-sm text-ink ${n.read ? "font-medium" : "font-semibold"}`}>
-                        <span className="sr-only">{LEVEL_TEXT[n.level]}{n.read ? "" : ", unread"}: </span>
-                        {n.title}
+                    <span className="flex-1 flex flex-col gap-1 min-w-0">
+                      <span className="flex items-start gap-2">
+                        <span className={`flex-1 text-sm text-ink leading-snug ${n.read ? "font-medium" : "font-semibold"}`}>
+                          <span className="sr-only">{LEVEL_TEXT[n.level]}{n.read ? "" : ", unread"}: </span>
+                          {n.title}
+                        </span>
+                        {n.read ? null : <span aria-hidden="true" className="mt-1 shrink-0 w-2 h-2 rounded-full bg-brand" />}
                       </span>
-                      {n.message ? <span className="text-[13px] text-body break-words">{n.message}</span> : null}
-                      <span className="text-xs text-muted">{ago(n.at)}</span>
+                      {n.message ? <span className="text-[13px] text-body leading-snug break-words line-clamp-3">{n.message}</span> : null}
+                      <span className="pt-1 mt-0.5 border-t border-line-soft text-xs text-muted">{ago(n.at)}</span>
                     </span>
                   </button>
                 </li>

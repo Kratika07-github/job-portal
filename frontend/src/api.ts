@@ -194,7 +194,7 @@ export type SourceHealth = {
   problems: SourceProblem[];
 };
 
-export type SourcesResponse = { sync_running: boolean; scheduler_on: boolean; sources: Source[] };
+export type SourcesResponse = { sync_running: boolean; sync_stopping?: boolean; scheduler_on: boolean; sources: Source[] };
 
 export type AtsBoard = {
   id: number;
@@ -402,6 +402,8 @@ export const fetchStats = () => request<Stats>("/v1/stats");
 export const fetchSources = () => request<SourcesResponse>("/v1/sources");
 export const fetchSourceHealth = () => request<SourceHealth>("/v1/sources/health");
 export const startSync = () => request<{ started: boolean; message: string }>("/v1/sources/sync", { method: "POST" });
+/** Stop button: the source being fetched finishes and saves, the rest wait for the next fetch (admins). */
+export const stopSync = () => request<{ started: boolean; message: string }>("/v1/sources/sync/stop", { method: "POST" });
 export const fetchAtsSummary = () => request<AtsSummary>("/v1/ats/summary");
 export const fetchAtsBoards = () => request<AtsBoard[]>("/v1/ats/boards?status=verified&limit=100");
 
@@ -739,7 +741,7 @@ export type AgentsHealth = {
 export type AgentRun = {
   agent: string;
   step: string;
-  status: "ok" | "failed" | "partial";
+  status: "ok" | "failed" | "partial" | "stopped";
   started_at: string;
   finished_at: string | null;
   seconds: number;
@@ -1136,6 +1138,49 @@ export const setCompanyEligibility = (jobId: number, answer: "yes" | "no" | null
     `/v1/jobs/${jobId}/company-eligibility`,
     postJson({ answer, note: note || null, scope }),
   );
+
+// ---- Existing backend endpoints the redesign now uses (no backend change) ----
+
+export type EventCounts = {
+  counts: { "job.discovered": number; "job.changed": number; "source.sync.completed": number };
+  events: { id: number; event_type: string; source: string | null; job_id: number | null; company: string | null; created_at: string | null }[];
+};
+/** GET /v1/events: job and sync events in the last N hours (signed in). */
+export const fetchEvents = (sinceHours = 24, limit = 20) =>
+  request<EventCounts>(`/v1/events?since_hours=${sinceHours}&limit=${limit}`);
+
+export type IntelStats = {
+  rules_version: string;
+  total_jobs: number;
+  with_intel: number;
+  coverage_pct: number;
+  on_current_rules: number;
+  with_restriction: number;
+  postings_with_company_and_title: number;
+  unique_openings: number;
+  last_processed_at: string | null;
+};
+/** GET /v1/intel/stats: Agent 2 coverage (signed in). */
+export const fetchIntelStats = () => request<IntelStats>("/v1/intel/stats");
+
+/** GET /v1/outcomes?company_key=…: every sales step logged for one company (signed in). */
+export const fetchCompanyOutcomes = (companyKey: string) =>
+  request<{ company_key: string; items: Outcome[] }>(`/v1/outcomes?company_key=${encodeURIComponent(companyKey)}`);
+
+/** PATCH /v1/sources/{name}: change a source's priority or access (admins). */
+export const updateSource = (name: string, body: { priority?: Source["priority"]; access_status?: Source["access_status"] }) =>
+  request<Source>(`/v1/sources/${encodeURIComponent(name)}`, {
+    method: "PATCH",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(body),
+  });
+
+/** GET /v1/outlook/accuracy: past forecasts against what happened (admins). Shape kept loose on purpose. */
+export const fetchForecastAccuracy = () => request<unknown>("/v1/outlook/accuracy");
+
+/** POST /v1/sources: add one company ATS board (admins). The backend checks it first; 400/409 explain why not. */
+export const addAtsBoard = (provider: string, slug: string, companyName: string) =>
+  request<{ provider: string; slug: string; open_jobs: number | null; status: string; enabled: boolean }>("/v1/sources", postJson({ provider, slug, company_name: companyName || null }));
 
 // ---------------------------------------------------------------- Reports page (app/reports.py, 4 Dec)
 export type ReportKind = "daily" | "weekly";

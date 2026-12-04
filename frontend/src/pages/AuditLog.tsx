@@ -21,6 +21,7 @@ const ACTION_LABELS: Record<string, string> = {
   "source.updated": "Source changed",
   "source.board_added": "Board added",
   "fetch.started": "Fetch started by hand",
+  "fetch.stopped": "Fetch stopped",
   "fetch.auto": "Automatic fetch",
   "reports.run": "Report saved by hand",
   "reports.started": "Reports started",
@@ -86,7 +87,7 @@ export default function AuditLog() {
     placeholderData: keepPreviousData,
   });
   const d = q.data;
-  const field = "min-h-11 box-border px-3 border border-[#D0D5DD] rounded-lg text-sm bg-white";
+  const field = "min-h-11 box-border px-3 border border-line-strong rounded-lg text-sm bg-white";
   return (
     <>
       <PageHeader title="Audit log" subtitle="Who changed what, and when. Sign-ins, requirements, opportunity status, sales steps, company answers, sources." />
@@ -147,13 +148,13 @@ export default function AuditLog() {
           </div>
           {d.pages > 1 ? (
             <nav aria-label="Pages" className="flex items-center justify-between px-5 py-3 border-t border-line-soft text-sm">
-              <button type="button" disabled={page <= 1} onClick={() => setPage(page - 1)} className="min-h-10 px-3.5 rounded-lg border border-[#D0D5DD] bg-white font-semibold disabled:opacity-40">
+              <button type="button" disabled={page <= 1} onClick={() => setPage(page - 1)} className="min-h-10 px-3.5 rounded-lg border border-line-strong bg-white font-semibold disabled:opacity-40">
                 Previous
               </button>
               <span className="text-muted">
                 Page {page} of {d.pages}
               </span>
-              <button type="button" disabled={page >= d.pages} onClick={() => setPage(page + 1)} className="min-h-10 px-3.5 rounded-lg border border-[#D0D5DD] bg-white font-semibold disabled:opacity-40">
+              <button type="button" disabled={page >= d.pages} onClick={() => setPage(page + 1)} className="min-h-10 px-3.5 rounded-lg border border-line-strong bg-white font-semibold disabled:opacity-40">
                 Next
               </button>
             </nav>

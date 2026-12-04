@@ -137,7 +137,7 @@ def run_due(schedule: dict[str, float], log=_log) -> list[dict] | None:
     except RuntimeError as exc:  # the Fetch button started a run at the same moment
         log(f"[scheduler] not started: {exc}")
         return None
-    for name in due:
+    for name in {r["source"] for r in results}:  # a source a Stop skipped stays due
         _anchors[name] = started
     bad = [r["source"] for r in results if r["status"] != "ok"]
     new = sum(r["jobs_new"] or 0 for r in results)

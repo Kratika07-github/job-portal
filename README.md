@@ -96,6 +96,11 @@ npm run dev
 
 Open http://localhost:5173
 
+Design (4 Dec): teal + white ("Copper & Ink" kit, Varsha), components in `frontend/src/components/kit`, layout in
+`frontend/src/layout/AppShell.tsx`, icons from `lucide-react` (run `npm install` after pulling). Every new page or
+change uses this kit: `Card`, `PageHeader`, `Button`, `Badge`, `StatCard`, the colour tokens in `src/index.css`
+(`brand`, `success`, `warning`, `danger`, ...), never hard-coded colours. Admin pages are in the "Activity" menu.
+
 ## Daily use
 
 - Start the backend (`source .venv/bin/activate` then `uvicorn ...`) and the frontend (`npm run dev`).
@@ -532,7 +537,11 @@ and sales steps by when they were added), kept 5 minutes; the page asks again ev
 builds it at once. Read only; a copy (a few KB) is saved in `analysis_reports` (history) at the times above: 30 daily,
 12 weekly, shown under "Show". Bell: every weekly copy, a daily one only when something stands out (attention item,
 or openings moved 40%+ on 50+). `GET /v1/admin/reports?kind=daily|weekly[&id=][&refresh=true]`,
-`POST /v1/admin/reports/run {"kind"}` (save a copy now). The old
+`POST /v1/admin/reports/run {"kind"}` (save a copy now).
+
+Stop button (next to "Fetch latest jobs", admins): `POST /v1/sources/sync/stop`. The source being fetched finishes
+and saves what it read; the others wait for the next fetch (the scheduler keeps them due). `GET /v1/sources` says
+`sync_stopping` meanwhile. Logged in the audit log as "Fetch stopped". The old
 links `/admin/quality` and `/admin/intel-reports` open the matching tab. Tests: `tests/test_reports.py`.
 
 ## Quality gates (`backend/app/quality.py`, admins: Reports, tab "Quality scorecard")

@@ -111,6 +111,9 @@ class JobsListTests(WebTestCase):
         out = self.list(unique=True)
         self.assertEqual(sorted(i.id for i in out.items), sorted([main, self.ids["beta:1"]]))
         self.assertEqual(len(self.list().items), 3)  # without "unique" every posting is listed
+        from app.mongo import web
+
+        self.assertEqual(web.intel_facets()["tech"], 1)  # the copy is not counted (2 tech postings, one opening)
 
     def test_card_tags(self):
         items = {i.title: i for i in self.list().items}

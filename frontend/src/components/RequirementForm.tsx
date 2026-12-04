@@ -19,7 +19,7 @@ import { ANSWER_LABELS, ENGAGEMENT_LABELS, FAMILY_LABELS, REQUIREMENT_CHANNEL_LA
 // A buyer-confirmed requirement: only what the buyer said. Anything not said stays empty ("not given"), never a guess.
 // New ones wait for an admin's review; the same form corrects an existing one (edit mode).
 
-const field = "min-h-10 box-border px-3 border border-[#D0D5DD] rounded-lg text-sm bg-white";
+const field = "min-h-10 box-border px-3 border border-line-strong rounded-lg text-sm bg-white";
 const label = "flex flex-col gap-1 text-xs text-body";
 const UNITS = ["hour", "day", "week", "month", "year"] as const;
 const today = () => new Date().toISOString().slice(0, 10);
@@ -219,7 +219,7 @@ export default function RequirementForm({ initial, triggerId, defaultRoleFamily,
             </select>
           </label>
         </div>
-        {willBlock ? <p className="m-0 text-xs text-[#7A4B00]">{willBlock}</p> : null}
+        {willBlock ? <p className="m-0 text-xs text-warning">{willBlock}</p> : null}
       </fieldset>
 
       <div className="flex flex-wrap gap-2">
@@ -333,7 +333,7 @@ export default function RequirementForm({ initial, triggerId, defaultRoleFamily,
       <label className={label}>
         Note (optional)
         <input type="text" maxLength={2000} value={note} onChange={(e) => setNote(e.target.value)} className={field} />
-        <span className="font-semibold text-[#9A3412]">No personal data about candidates (no names, CVs or contact details).</span>
+        <span className="font-semibold text-orange">No personal data about candidates (no names, CVs or contact details).</span>
       </label>
 
       <div className="flex flex-wrap items-center gap-2">
@@ -345,14 +345,14 @@ export default function RequirementForm({ initial, triggerId, defaultRoleFamily,
           {editing ? "Save changes" : isAdmin ? "Save requirement" : "Send for admin review"}
         </button>
         {onCancel ? (
-          <button type="button" onClick={onCancel} className="min-h-10 px-3.5 rounded-lg text-sm font-semibold bg-white border border-[#D0D5DD]">
+          <button type="button" onClick={onCancel} className="min-h-10 px-3.5 rounded-lg text-sm font-semibold bg-white border border-line-strong">
             Cancel
           </button>
         ) : null}
         {missing ? <span className="text-xs text-muted">{missing}</span> : null}
       </div>
       {save.isError ? (
-        <p role="alert" className="m-0 text-xs text-[#B42318]">
+        <p role="alert" className="m-0 text-xs text-danger">
           {save.error instanceof Error ? save.error.message : String(save.error)}
         </p>
       ) : null}
@@ -424,7 +424,7 @@ function SkillPicker({
             </option>
           ))}
         </datalist>
-        <button type="button" onClick={add} className="min-h-10 px-3 rounded-lg text-sm font-semibold bg-white border border-[#D0D5DD]">
+        <button type="button" onClick={add} className="min-h-10 px-3 rounded-lg text-sm font-semibold bg-white border border-line-strong">
           Add
         </button>
       </div>
@@ -449,7 +449,7 @@ function SkillPicker({
         <p className="m-0 flex flex-wrap items-center gap-1.5">
           <span className="text-muted">Other skills (not in our list):</span>
           {other.map((o) => (
-            <span key={o} className="flex items-center gap-1 px-2.5 py-1 rounded-full bg-[#F2F4F7] font-semibold">
+            <span key={o} className="flex items-center gap-1 px-2.5 py-1 rounded-full bg-line-soft font-semibold">
               {o}
               <button
                 type="button"

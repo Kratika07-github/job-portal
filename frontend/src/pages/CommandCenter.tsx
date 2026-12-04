@@ -20,8 +20,8 @@ import { FAMILY_LABELS, familyLabel } from "../lib/labels";
 // Global Demand Command Center (System 1 plan, section 9): the funnel System 1 is judged on, demand per skill area
 // and country, and the top of the investigation queue. Read only; every signed-in user.
 
-const FIT = "#1d4ed8"; // Eligible + Likely (validated pair with REST: CVD and 3:1 contrast pass)
-const REST = "#6a8ff5"; // the other unique openings
+const FIT = "#006B6B"; // Eligible + Likely: brand teal (strong against REST in light, CVD safe by lightness)
+const REST = "#A7D8D2"; // the other unique openings: light teal
 const DAYS = [7, 14, 30, 90];
 const OFFSHORE: { value: string; label: string }[] = [
   { value: "", label: "Any" },
@@ -34,7 +34,7 @@ const OFFSHORE: { value: string; label: string }[] = [
   { value: "Restricted", label: "Restricted" },
   { value: "unassessed", label: "Not checked yet" },
 ];
-const select = "w-full min-w-0 min-h-11 box-border px-3 border border-[#D0D5DD] rounded-lg text-sm bg-white";
+const select = "w-full min-w-0 min-h-11 box-border px-3 border border-line-strong rounded-lg text-sm bg-white";
 const n = (v: number) => v.toLocaleString();
 const pct = (a: number, b: number) => (b ? `${Math.round((100 * a) / b)}%` : "—");
 
@@ -192,7 +192,7 @@ function Body({ d, filtered }: { d: CC; filtered: boolean }) {
         <Card className="flex-[1_1_300px] min-w-0 flex flex-col gap-3">
           <SectionTitle>By country</SectionTitle>
           {d.country_known_pct != null && d.country_known_pct < 80 ? (
-            <p className="m-0 text-xs text-[#7A4B00]">
+            <p className="m-0 text-xs text-warning">
               Country is known for {d.country_known_pct}% of these openings: it is saved from 2 Dec 2026, so older openings show as “Not
               known”.
             </p>
@@ -331,7 +331,7 @@ function QueueRow({ o }: { o: Opportunity }) {
         </Link>
         <div className="flex flex-wrap gap-1 mt-1">
           {o.past_client ? <span className="px-2 py-0.5 rounded-full text-xs font-semibold bg-brand-soft text-brand-dark">Past client</span> : null}
-          {o.demand_kind === "client_demand" ? <span className="px-2 py-0.5 rounded-full text-xs font-semibold bg-[#F2F4F7] text-body">Staffing</span> : null}
+          {o.demand_kind === "client_demand" ? <span className="px-2 py-0.5 rounded-full text-xs font-semibold bg-line-soft text-body">Staffing</span> : null}
         </div>
       </td>
       <td className="p-2 whitespace-nowrap">{familyLabel(o.role_family)}</td>
@@ -404,7 +404,7 @@ function OffersCard() {
         </figcaption>
       </figure>
 
-      <p className={`m-0 text-xs ${g.calibration.state === "assumptions" ? "text-[#7A4B00]" : "text-muted"}`}>
+      <p className={`m-0 text-xs ${g.calibration.state === "assumptions" ? "text-warning" : "text-muted"}`}>
         {g.calibration.note} {g.timing_note}
         {g.positions_estimated
           ? ` ${g.positions_estimated} requirement${g.positions_estimated === 1 ? " has" : "s have"} no position count and ${g.positions_estimated === 1 ? "counts" : "count"} as 1.`
@@ -457,7 +457,7 @@ function OffersCard() {
                         {i.company}
                       </Link>{" "}
                       <span className="text-body">{i.title}</span>
-                      {i.stale ? <span className="ml-1.5 text-xs text-[#9A3412]">no activity {">"}45 days</span> : null}
+                      {i.stale ? <span className="ml-1.5 text-xs text-orange">no activity {">"}45 days</span> : null}
                     </td>
                     <td className="p-1.5 whitespace-nowrap">{STAGE_LABELS[i.stage]}</td>
                     <td className="p-1.5 text-right tabular-nums">
@@ -478,7 +478,7 @@ function OffersCard() {
 }
 
 function Big({ label, value, hint, tone }: { label: string; value: number; hint: string; tone?: "warn" | "good" }) {
-  const color = tone === "warn" ? "text-[#B42318]" : tone === "good" ? "text-[#11692F]" : "text-ink";
+  const color = tone === "warn" ? "text-danger" : tone === "good" ? "text-success" : "text-ink";
   return (
     <div className="flex flex-col gap-1">
       <span className="text-[13px] text-muted font-medium">{label}</span>
@@ -533,7 +533,7 @@ function SegmentsCard() {
         <SectionTitle>Segments: where demand and offers come from</SectionTitle>
         <label className="flex items-center gap-2 text-sm text-body">
           Period
-          <select value={days} onChange={(e) => setDays(Number(e.target.value))} className="min-h-9 px-2 border border-[#D0D5DD] rounded-lg text-sm bg-white">
+          <select value={days} onChange={(e) => setDays(Number(e.target.value))} className="min-h-9 px-2 border border-line-strong rounded-lg text-sm bg-white">
             <option value={30}>Last 30 days</option>
             <option value={90}>Last 90 days</option>
           </select>
@@ -552,7 +552,7 @@ function SegmentsCard() {
               onClick={() => toggle(dim)}
               disabled={!on && by.length >= 3}
               className={`min-h-9 px-3 rounded-full border text-sm font-semibold disabled:opacity-40 ${
-                on ? "bg-brand-soft text-brand-dark border-brand" : "bg-white text-body border-[#D0D5DD]"
+                on ? "bg-brand-soft text-brand-dark border-brand" : "bg-white text-body border-line-strong"
               }`}
             >
               {DIM_LABELS[dim]}

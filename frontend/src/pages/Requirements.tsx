@@ -152,7 +152,7 @@ export default function Requirements({ user }: { user: User }) {
         </Card>
       ) : null}
       {added ? (
-        <p role="status" className="m-0 p-4 rounded-lg bg-[#E7F6EC] border border-[#ABEFC6] text-[#11692F] text-sm">
+        <p role="status" className="m-0 p-4 rounded-lg bg-success-soft border border-success/30 text-success text-sm">
           Saved: {added.title} at {added.company}.{" "}
           {user.is_admin ? "It is open below: check the facts and confirm it." : "It is waiting for an admin to review it."}
         </p>
@@ -166,7 +166,7 @@ export default function Requirements({ user }: { user: User }) {
             type="search"
             value={companyInput}
             onChange={(e) => setCompanyInput(e.target.value)}
-            className="min-h-11 box-border px-3 border border-[#D0D5DD] rounded-lg text-sm bg-white"
+            className="min-h-11 box-border px-3 border border-line-strong rounded-lg text-sm bg-white"
           />
         </div>
         <div className="flex-[1_1_180px] flex flex-col gap-1.5">
@@ -175,7 +175,7 @@ export default function Requirements({ user }: { user: User }) {
             id="rstatus"
             value={status}
             onChange={(e) => update({ status: e.target.value === "open" ? "" : e.target.value })}
-            className="min-h-11 box-border px-3 border border-[#D0D5DD] rounded-lg text-sm bg-white"
+            className="min-h-11 box-border px-3 border border-line-strong rounded-lg text-sm bg-white"
           >
             {STATUS_FILTERS.map((f) => (
               <option key={f.value} value={f.value}>
@@ -190,7 +190,7 @@ export default function Requirements({ user }: { user: User }) {
             id="rfamily"
             value={roleFamily}
             onChange={(e) => update({ family: e.target.value })}
-            className="min-h-11 box-border px-3 border border-[#D0D5DD] rounded-lg text-sm bg-white"
+            className="min-h-11 box-border px-3 border border-line-strong rounded-lg text-sm bg-white"
           >
             <option value="">All</option>
             {Object.entries(FAMILY_LABELS).map(([k, v]) => (
@@ -269,7 +269,7 @@ export default function Requirements({ user }: { user: User }) {
                 type="button"
                 disabled={page <= 1}
                 onClick={() => update({ page: String(page - 1) })}
-                className="min-h-10 px-3.5 rounded-lg border border-[#D0D5DD] bg-white font-semibold disabled:opacity-40"
+                className="min-h-10 px-3.5 rounded-lg border border-line-strong bg-white font-semibold disabled:opacity-40"
               >
                 Previous
               </button>
@@ -280,7 +280,7 @@ export default function Requirements({ user }: { user: User }) {
                 type="button"
                 disabled={page >= list.data.pages}
                 onClick={() => update({ page: String(page + 1) })}
-                className="min-h-10 px-3.5 rounded-lg border border-[#D0D5DD] bg-white font-semibold disabled:opacity-40"
+                className="min-h-10 px-3.5 rounded-lg border border-line-strong bg-white font-semibold disabled:opacity-40"
               >
                 Next
               </button>
@@ -458,10 +458,10 @@ export function RequirementPanel({ id, user }: { id: number; user: User }) {
             <span className="text-xs font-semibold uppercase tracking-wide text-muted">Status</span>
             <RequirementStatusBadge status={d.status} />
           </div>
-          {d.confirm_blocker ? <p className="m-0 text-xs text-[#7A4B00]">Cannot be confirmed yet: {d.confirm_blocker}.</p> : null}
+          {d.confirm_blocker ? <p className="m-0 text-xs text-warning">Cannot be confirmed yet: {d.confirm_blocker}.</p> : null}
           {d.allowed_steps.length > 0 && ending ? (
-            <div role="group" aria-label={ending === "rejected" ? "Reject" : "Cancel"} className="flex flex-col gap-2 p-2 rounded-lg bg-[#FEF3F2]">
-              <label htmlFor={`rreason-${id}`} className="text-sm font-semibold text-[#B42318]">
+            <div role="group" aria-label={ending === "rejected" ? "Reject" : "Cancel"} className="flex flex-col gap-2 p-2 rounded-lg bg-danger-soft">
+              <label htmlFor={`rreason-${id}`} className="text-sm font-semibold text-danger">
                 {ending === "rejected" ? "Reject this requirement? Why?" : "Cancel this requirement? Why?"}
               </label>
               <input
@@ -472,15 +472,15 @@ export function RequirementPanel({ id, user }: { id: number; user: User }) {
                 maxLength={2000}
                 onChange={(e) => setReason(e.target.value)}
                 placeholder={ending === "rejected" ? "e.g. buyer uses W2 only" : "e.g. client put the project on hold"}
-                className="min-h-10 box-border px-3 border border-[#FECDCA] rounded-lg text-sm bg-white"
+                className="min-h-10 box-border px-3 border border-danger-line rounded-lg text-sm bg-white"
               />
-              <p className="m-0 text-xs text-[#B42318]">This cannot be undone.</p>
+              <p className="m-0 text-xs text-danger">This cannot be undone.</p>
               <div className="flex flex-wrap gap-2">
                 <button
                   type="button"
                   disabled={step.isPending || !reason.trim()}
                   onClick={() => step.mutate({ to: ending, note: reason.trim() })}
-                  className="min-h-10 px-3.5 rounded-lg text-sm font-semibold border bg-[#B42318] text-white border-[#B42318] disabled:opacity-50"
+                  className="min-h-10 px-3.5 rounded-lg text-sm font-semibold border bg-danger text-white border-danger disabled:opacity-50"
                 >
                   {ending === "rejected" ? "Yes, reject it" : "Yes, cancel it"}
                 </button>
@@ -490,7 +490,7 @@ export function RequirementPanel({ id, user }: { id: number; user: User }) {
                     setEnding(null);
                     setReason("");
                   }}
-                  className="min-h-10 px-3.5 rounded-lg text-sm font-semibold bg-white border border-[#D0D5DD]"
+                  className="min-h-10 px-3.5 rounded-lg text-sm font-semibold bg-white border border-line-strong"
                 >
                   Go back
                 </button>
@@ -505,7 +505,7 @@ export function RequirementPanel({ id, user }: { id: number; user: User }) {
                   disabled={step.isPending || (to === "confirmed" && !!d.confirm_blocker)}
                   onClick={() => (needsReason(to) ? setEnding(to as "rejected" | "cancelled") : step.mutate({ to, note: "" }))}
                   className={`min-h-10 px-3.5 rounded-lg text-sm font-semibold border disabled:opacity-50 ${
-                    needsReason(to) ? "bg-white text-[#B42318] border-[#FECDCA] hover:bg-[#FEF3F2]" : "bg-brand text-white border-brand"
+                    needsReason(to) ? "bg-white text-danger border-danger-line hover:bg-danger-soft" : "bg-brand text-white border-brand"
                   }`}
                 >
                   {REQUIREMENT_ACTIONS[to]}
@@ -518,7 +518,7 @@ export function RequirementPanel({ id, user }: { id: number; user: User }) {
             <p className="m-0 text-xs text-muted">No further steps.</p>
           )}
           {step.isError ? (
-            <p role="alert" className="m-0 text-xs text-[#B42318]">
+            <p role="alert" className="m-0 text-xs text-danger">
               {step.error instanceof Error ? step.error.message : String(step.error)}
             </p>
           ) : null}
@@ -540,11 +540,11 @@ export function RequirementPanel({ id, user }: { id: number; user: User }) {
             >
               Confirm opportunity
             </button>
-            <button type="button" onClick={() => setSuggest(null)} className="min-h-9 px-3 rounded-lg text-sm font-semibold bg-white border border-[#D0D5DD]">
+            <button type="button" onClick={() => setSuggest(null)} className="min-h-9 px-3 rounded-lg text-sm font-semibold bg-white border border-line-strong">
               Not now
             </button>
             {accept.isError ? (
-              <span role="alert" className="text-xs text-[#B42318]">
+              <span role="alert" className="text-xs text-danger">
                 {accept.error instanceof Error ? accept.error.message : String(accept.error)}
               </span>
             ) : null}
@@ -575,7 +575,7 @@ export function RequirementPanel({ id, user }: { id: number; user: User }) {
 }
 
 function answer(a: BuyerAnswer) {
-  if (a === "yes") return <span className="font-semibold text-[#11692F]">Yes, the buyer said so</span>;
-  if (a === "no") return <span className="font-semibold text-[#B42318]">No</span>;
+  if (a === "yes") return <span className="font-semibold text-success">Yes, the buyer said so</span>;
+  if (a === "no") return <span className="font-semibold text-danger">No</span>;
   return <span className="text-muted">Not asked / not said</span>;
 }

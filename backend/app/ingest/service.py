@@ -68,6 +68,21 @@ def is_sync_running() -> bool:
     return _sync_lock.locked()
 
 
+_stop = threading.Event()  # "Stop" pressed: the source being fetched finishes and saves, the rest wait for the next run
+
+
+def request_stop() -> bool:
+    """Ask the running fetch to stop. False when no fetch is running."""
+    if not is_sync_running():
+        return False
+    _stop.set()
+    return True
+
+
+def is_stopping() -> bool:
+    return is_sync_running() and _stop.is_set()
+
+
 def _upsert_jobs(source: str, rows: list[dict], now: datetime, run_id: int | None = None,
                  log=print) -> tuple[int, int, int]:
     """
@@ -172,7 +187,7 @@ def _fetch_ats(provider: str, opts: FetchOptions, log,
 
     def work(slug: str) -> tuple[list, int, list, str | None, bool, set[str] | None]:
         """(jobs, open total, stored ids seen again, etag, not modified, EVERY id the board listed or None)."""
-        if blocked.is_set():
+        if blocked.is_set() or _stop.is_set():
             raise _Skipped(slug)
         if deadline is not None and time.monotonic() > deadline:
             timed_out.set()
@@ -586,6 +601,7 @@ def run_sync(source_names: list[str] | None = None, log=print, overrides: dict |
         raise RuntimeError("Fetching is paused: the database is nearly full (see Agents Health, Database space)")
     if not _sync_lock.acquire(blocking=False):
         raise RuntimeError("A sync is already running")
+    _stop.clear()
     try:
         settings = get_settings()
         opts = FetchOptions(
@@ -622,6 +638,9 @@ def run_sync(source_names: list[str] | None = None, log=print, overrides: dict |
             source_names = radar.enabled_source_names()
         access = radar.source_access()
         for name in source_names:
+            if _stop.is_set():
+                log(f"[sync] stopped by hand: {name} and the sources after it wait for the next fetch")
+                break
             if name not in CONNECTORS and name not in ALL_ATS:
                 log(f"[{name}] unknown source, skipped")
                 continue
@@ -647,6 +666,7 @@ def run_sync(source_names: list[str] | None = None, log=print, overrides: dict |
             _post_state["at"] = datetime.now(timezone.utc)
         return results
     finally:
+        _stop.clear()
         _sync_lock.release()
 
 

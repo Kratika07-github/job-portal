@@ -45,7 +45,9 @@ def list_sources() -> SourcesResponse:
             item.schedule_hours = timing[r["name"]]["every_hours"]
             item.next_run_at = timing[r["name"]]["next_run_at"]
         out.append(item)
-    return SourcesResponse(sync_running=is_sync_running(), scheduler_on=on, sources=out)
+    from app.ingest.service import is_stopping
+
+    return SourcesResponse(sync_running=is_sync_running(), sync_stopping=is_stopping(), scheduler_on=on, sources=out)
 
 
 def _background_sync() -> None:
@@ -70,6 +72,19 @@ def start_sync(background: BackgroundTasks, user=Depends(require_admin)) -> Sync
 
     audit.record("fetch.started", user, "sources", "all", note="Fetch latest jobs button")
     return SyncStarted(started=True, message="Sync started. Poll GET /v1/sources for status.")
+
+
+@router.post("/sync/stop", response_model=SyncStarted)
+def stop_sync(user=Depends(require_admin)) -> SyncStarted:
+    """Stop the running fetch: the source being fetched finishes and saves what it read; the others wait for the
+    next fetch (by hand or the scheduler)."""
+    from app import audit
+    from app.ingest.service import request_stop
+
+    if not request_stop():
+        raise HTTPException(status_code=409, detail="No fetch is running")
+    audit.record("fetch.stopped", user, "sources", "all", note="Stop button")
+    return SyncStarted(started=False, message="Stopping: the source being fetched finishes first.")
 
 
 @router.get("/health")

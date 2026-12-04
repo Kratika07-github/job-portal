@@ -120,7 +120,7 @@ export default function AdminUsers({ me }: { me: User }) {
               </div>
             </div>
 
-            <div className="overflow-x-auto">
+            <div className="relative overflow-x-auto">
               <table className="w-full min-w-[760px] border-collapse text-sm">
                 <thead>
                   <tr className="text-left text-muted text-xs uppercase tracking-wide">
@@ -151,7 +151,7 @@ export default function AdminUsers({ me }: { me: User }) {
                       <td className="px-3 py-3.5">
                         <span
                           className={`inline-block px-2.5 py-0.5 rounded-full text-xs font-semibold ${
-                            u.is_admin ? "bg-brand-soft text-brand-dark" : "bg-[#F2F4F7] text-body"
+                            u.is_admin ? "bg-brand-soft text-brand-dark" : "bg-hover text-body"
                           }`}
                         >
                           {u.is_admin ? "Admin" : "Member"}

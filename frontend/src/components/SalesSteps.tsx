@@ -6,7 +6,6 @@ import {
   changeOpportunityStatus,
   fetchOpportunityContacts,
   fetchOpportunityOutcomes,
-  fetchRequirements,
   type LostReason,
   type OpportunityStatus,
   type OutcomeIn,
@@ -54,9 +53,9 @@ const UNITS = ["hour", "day", "week", "month", "year"] as const;
 const SUGGEST_LABEL: Partial<Record<OpportunityStatus, string>> = { buyer_qualification: "Qualifying" };
 
 const today = () => new Date().toISOString().slice(0, 10);
-const field = "min-h-10 box-border px-3 border border-[#D0D5DD] rounded-lg text-sm bg-white";
+const field = "min-h-10 box-border px-3 border border-line-strong rounded-lg text-sm bg-white";
 
-/** Openings that can be named on a submitted / interview / offer / placed step (from the evidence list). */
+/** Openings that can be named on a submitted / interview / placed step (from the evidence list). */
 export type StepJob = { id: number; title: string | null };
 
 export default function SalesSteps({ id, jobs }: { id: number; jobs: StepJob[] }) {
@@ -67,11 +66,6 @@ export default function SalesSteps({ id, jobs }: { id: number; jobs: StepJob[] }
     queryFn: () => fetchOpportunityContacts(id),
     staleTime: 5 * 60_000,
   });
-  const reqs = useQuery({
-    queryKey: ["requirements", { triggerId: id }],
-    queryFn: () => fetchRequirements({ triggerId: id, page: 1, pageSize: 50 }),
-  });
-  const [requirementId, setRequirementId] = useState("");
   const [stage, setStage] = useState<SalesStage>("contacted");
   const [day, setDay] = useState(today());
   const [channel, setChannel] = useState<SalesChannel | "">("email");
@@ -91,7 +85,6 @@ export default function SalesSteps({ id, jobs }: { id: number; jobs: StepJob[] }
     qc.invalidateQueries({ queryKey: ["opportunities"] });
     qc.invalidateQueries({ queryKey: ["demand-stats"] });
     qc.invalidateQueries({ queryKey: ["outcome-summary"] });
-    qc.invalidateQueries({ queryKey: ["requirement"] });
   };
 
   const add = useMutation({
@@ -102,7 +95,6 @@ export default function SalesSteps({ id, jobs }: { id: number; jobs: StepJob[] }
       setAmount("");
       setReason("");
       setJobIds([]);
-      setRequirementId("");
       setSuggest(out.suggest_status);
       refresh();
     },
@@ -118,17 +110,13 @@ export default function SalesSteps({ id, jobs }: { id: number; jobs: StepJob[] }
 
   const withChannel = stage === "contacted" || stage === "reply";
   const withContact = stage === "contacted" || stage === "reply" || stage === "meeting";
-  const withJobs = stage === "submitted" || stage === "interview" || stage === "offer" || stage === "placed";
-  // a step on a buyer-confirmed requirement (only the ones still open)
-  const openReqs = (reqs.data?.items ?? []).filter((r) => r.counts_as_confirmed && r.status !== "filled");
-  const withRequirement = (withJobs || stage === "lost") && openReqs.length > 0;
+  const withJobs = stage === "submitted" || stage === "interview" || stage === "placed";
 
   const submit = () => {
     const body: OutcomeIn = { stage, happened_on: day };
     if (withChannel && channel) body.channel = channel;
     if (withContact && contactId) body.contact_id = Number(contactId);
     if (withJobs && jobIds.length) body.job_ids = jobIds;
-    if (withRequirement && requirementId) body.requirement_id = Number(requirementId);
     if (stage === "submitted" && candidates) body.candidates = Number(candidates);
     if (stage === "placed" && amount) body.rate = { amount: Number(amount), currency: currency.trim().toUpperCase(), unit };
     if (stage === "lost" && reason) body.lost_reason = reason;
@@ -166,7 +154,6 @@ export default function SalesSteps({ id, jobs }: { id: number; jobs: StepJob[] }
               {s.rate ? ` · ${s.rate.currency} ${s.rate.amount}/${s.rate.unit}` : ""}
               {s.lost_reason ? ` · ${LOST_LABELS[s.lost_reason] ?? s.lost_reason}` : ""}
               {s.job_ids?.length ? ` · ${s.job_ids.length} opening${s.job_ids.length === 1 ? "" : "s"}` : ""}
-              {s.requirement_id ? ` · ${reqs.data?.items.find((r) => r.id === s.requirement_id)?.title ?? `requirement ${s.requirement_id}`}` : ""}
               {s.note ? <span className="text-muted"> · {s.note}</span> : null}
             </li>
           ))}
@@ -184,11 +171,11 @@ export default function SalesSteps({ id, jobs }: { id: number; jobs: StepJob[] }
           >
             Move to {SUGGEST_LABEL[suggest] ?? suggest}
           </button>
-          <button type="button" onClick={() => setSuggest(null)} className="min-h-9 px-3 rounded-lg text-sm font-semibold bg-white border border-[#D0D5DD]">
+          <button type="button" onClick={() => setSuggest(null)} className="min-h-9 px-3 rounded-lg text-sm font-semibold bg-white border border-line-strong">
             Not now
           </button>
           {accept.isError ? (
-            <span role="alert" className="text-xs text-[#B42318]">
+            <span role="alert" className="text-xs text-danger">
               {accept.error instanceof Error ? accept.error.message : String(accept.error)}
             </span>
           ) : null}
@@ -240,21 +227,6 @@ export default function SalesSteps({ id, jobs }: { id: number; jobs: StepJob[] }
               {(contacts.data ?? []).map((c) => (
                 <option key={c.id} value={c.id}>
                   {[c.name, c.title, c.role].filter(Boolean).join(" · ") || `Contact ${c.id}`}
-                </option>
-              ))}
-            </select>
-          </label>
-        ) : null}
-
-        {withRequirement ? (
-          <label className="flex flex-col gap-1 text-xs text-body">
-            For requirement (optional)
-            <select value={requirementId} onChange={(e) => setRequirementId(e.target.value)} className={field}>
-              <option value="">—</option>
-              {openReqs.map((r) => (
-                <option key={r.id} value={r.id}>
-                  {r.title}
-                  {r.positions != null ? ` (${r.positions})` : ""}
                 </option>
               ))}
             </select>
@@ -333,7 +305,7 @@ export default function SalesSteps({ id, jobs }: { id: number; jobs: StepJob[] }
             placeholder="e.g. spoke to the delivery lead"
             className={field}
           />
-          <span className="font-semibold text-[#9A3412]">No personal data about candidates (no names, CVs or contact details).</span>
+          <span className="font-semibold text-orange">No personal data about candidates (no names, CVs or contact details).</span>
         </label>
 
         <div className="flex flex-wrap items-center gap-2">
@@ -348,7 +320,7 @@ export default function SalesSteps({ id, jobs }: { id: number; jobs: StepJob[] }
           <span className="text-xs text-muted">Steps cannot be edited: add a new step with a note to correct one.</span>
         </div>
         {add.isError ? (
-          <p role="alert" className="m-0 text-xs text-[#B42318]">
+          <p role="alert" className="m-0 text-xs text-danger">
             {add.error instanceof Error ? add.error.message : String(add.error)}
           </p>
         ) : null}

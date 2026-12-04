@@ -1,22 +1,149 @@
 @import "tailwindcss";
 
+/* Ziventra teal design tokens. Every colour in the app comes from here (token names kept from the earlier themes). */
 @theme {
-  --color-brand: #1d4ed8;
-  --color-brand-dark: #1e3a8a;
-  --color-brand-soft: #eff4ff;
+  /* brand */
+  --color-brand: #006b6b; /* deep teal: primary actions, links, active states */
+  --color-brand-dark: #005454; /* teal hover / text on teal tint */
+  --color-brand-soft: #ddf3f0; /* light teal: active nav tab, soft highlights */
+  --color-forest: #0b3b3b; /* deep teal-ink: the few dark surfaces left (drawer scrim, dark chips) */
+  --color-forest-2: #134e4e;
+  --color-forest-3: #1f6363;
+  --color-lime: #2a9d8f; /* bright teal accent */
+  --color-on-forest: #e6f2f1;
+  --color-on-forest-muted: #9dbdba;
+
+  /* neutrals (white and ice grey) */
   --color-ink: #101828;
-  --color-body: #344054;
-  --color-muted: #475467;
-  --color-line: #e4e7ec;
-  --color-line-soft: #eef0f3;
-  --color-canvas: #f6f7f9;
-  --font-sans: "Inter", system-ui, sans-serif;
-  --font-display: "Space Grotesk", "Inter", sans-serif;
+  --color-body: #475467;
+  --color-muted: #667085;
+  --color-subtle: #667085;
+  --color-line: #e2e8f0;
+  --color-line-strong: #cbd5e1;
+  --color-line-soft: #eef2f6;
+  --color-canvas: #f3f7fa;
+  --color-surface: #ffffff;
+  --color-hover: #f5f8fb;
+  --color-mint: #f3fbf7; /* highlighted KPI card */
+
+  /* status */
+  --color-success: #15803d;
+  --color-success-soft: #e8f6ee;
+  --color-warning: #b45309;
+  --color-warning-soft: #fef3e2;
+  --color-danger: #b91c1c;
+  --color-danger-soft: #fdecec;
+  --color-danger-line: #f6c7c7;
+  --color-info: #0e6ba8;
+  --color-info-soft: #e7f2fa;
+  --color-orange: #c2410c;
+  --color-orange-soft: #fff1e8;
+  --color-teal: #0891b2;
+  --color-teal-soft: #e3f5f9;
+  --color-cyan-line: #bce6f0; /* P3 priority border */
+  --color-violet: #6d4fc2;
+  --color-violet-soft: #f1edfb;
+
+  /* India delivery verdict (Agent 3) */
+  --color-eligible: #15803d;
+  --color-eligible-soft: #e8f6ee;
+  --color-likely: #0891b2;
+  --color-likely-soft: #e3f5f9;
+  --color-likely-dark: #0e7490; /* text on the cyan tint (P3 priority badge) */
+  --color-review: #b45309;
+  --color-review-soft: #fef3e2;
+  --color-unconfirmed: #64748b;
+  --color-unconfirmed-soft: #f1f4f8;
+  --color-limited: #be185d;
+  --color-limited-soft: #fcebf3;
+  --color-restricted: #b91c1c;
+  --color-restricted-soft: #fdecec;
+
+  /* charts */
+  --color-chart-1: #006b6b;
+  --color-chart-2: #0891b2;
+  --color-chart-3: #2a9d8f;
+  --color-chart-4: #6d4fc2;
+  --color-chart-5: #cbd5e1;
+
+  --font-sans: "Inter", system-ui, -apple-system, "Segoe UI", sans-serif;
+  --font-display: "Inter", system-ui, -apple-system, "Segoe UI", sans-serif;
+  --font-mono: "JetBrains Mono", ui-monospace, monospace;
+
+  --shadow-card: 0 1px 2px rgba(16, 24, 40, 0.04), 0 2px 8px rgba(16, 24, 40, 0.04);
+  --shadow-card-hover: 0 4px 16px rgba(16, 24, 40, 0.08);
+  --shadow-pop: 0 12px 32px rgba(16, 24, 40, 0.14);
 }
 
+html { -webkit-text-size-adjust: 100%; background: var(--color-canvas); }
 body {
   margin: 0;
   background: var(--color-canvas);
   color: var(--color-ink);
   font-family: var(--font-sans);
+  font-feature-settings: "tnum" 0;
+  -webkit-font-smoothing: antialiased;
+}
+.tnum { font-variant-numeric: tabular-nums; }
+@layer base { :focus-visible { outline: 2px solid var(--color-brand); outline-offset: 2px; } }
+@media (prefers-reduced-motion: reduce) { * { animation: none !important; transition: none !important; } }
+@keyframes shimmer { 0% { background-position: -400px 0; } 100% { background-position: 400px 0; } }
+.skeleton {
+  background: linear-gradient(90deg, var(--color-line-soft) 0px, var(--color-hover) 160px, var(--color-line-soft) 320px);
+  background-size: 800px 100%;
+  animation: shimmer 1.4s linear infinite;
+}
+
+/* thin teal scrollbar for lists that scroll inside a card */
+.cu-scroll { scrollbar-width: thin; scrollbar-color: var(--color-line-strong) transparent; }
+.cu-scroll::-webkit-scrollbar { width: 8px; }
+.cu-scroll::-webkit-scrollbar-track { background: transparent; border-radius: 999px; }
+.cu-scroll::-webkit-scrollbar-thumb { background: var(--color-line-strong); border-radius: 999px; }
+.cu-scroll::-webkit-scrollbar-thumb:hover { background: var(--color-brand); }
+
+/* Dashboard greeting band: ice-teal wash with soft ridge shapes (pure CSS/SVG, no images) */
+.zv-hero {
+  background:
+    radial-gradient(120% 140% at 100% 0%, rgba(0, 107, 107, 0.10) 0%, rgba(0, 107, 107, 0) 55%),
+    linear-gradient(180deg, #eef6f7 0%, var(--color-canvas) 100%);
+}
+
+/* Form controls follow the theme: checkboxes/radios/ranges in teal, and the native select list uses the
+   theme colours (no browser blue) where the browser allows styling it. */
+@layer base {
+  input[type="checkbox"], input[type="radio"], input[type="range"], progress { accent-color: var(--color-brand); }
+  select option:checked { background: var(--color-brand-soft); color: var(--color-brand-dark); }
+}
+@supports (appearance: base-select) {
+  select, ::picker(select) { appearance: base-select; }
+  select { display: inline-flex; align-items: center; }
+  /* same chevron as every other dropdown in the app (lucide chevron-down), not the browser triangle */
+  select::picker-icon {
+    content: "";
+    width: 16px;
+    height: 16px;
+    background-color: var(--color-muted);
+    -webkit-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E") center / contain no-repeat;
+    mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E") center / contain no-repeat;
+    transition: rotate 0.15s;
+  }
+  select:open::picker-icon { rotate: 180deg; }
+  ::picker(select) {
+    margin-top: 6px;
+    padding: 6px;
+    border: 1px solid var(--color-line);
+    border-radius: 14px;
+    background: var(--color-surface);
+    box-shadow: var(--shadow-pop);
+    max-height: 340px;
+  }
+  select option {
+    padding: 8px 12px;
+    border-radius: 9px;
+    font-size: 14px;
+    color: var(--color-ink);
+  }
+  select option::checkmark { display: none; }
+  select option:hover, select option:focus-visible { background: var(--color-hover); color: var(--color-ink); outline: none; }
+  select option:checked { background: var(--color-brand-soft); color: var(--color-brand-dark); font-weight: 600; }
 }

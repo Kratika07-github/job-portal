@@ -64,10 +64,10 @@ const PLAIN: Record<string, Plain> = {
 };
 
 const STATUS: Record<QualityGate["status"], { label: string; icon: string; cls: string }> = {
-  pass: { label: "OK", icon: "✓", cls: "bg-[#E7F6EC] text-[#11692F]" },
-  fail: { label: "Needs fixing", icon: "✕", cls: "bg-[#FEF3F2] text-[#B42318]" },
-  info: { label: "Tracked only", icon: "i", cls: "bg-[#F2F4F7] text-body" },
-  needs_labels: { label: "Not measured yet", icon: "…", cls: "bg-[#FFF4E5] text-[#7A4B00]" },
+  pass: { label: "OK", icon: "✓", cls: "bg-success-soft text-success" },
+  fail: { label: "Needs fixing", icon: "✕", cls: "bg-danger-soft text-danger" },
+  info: { label: "Tracked only", icon: "i", cls: "bg-line-soft text-body" },
+  needs_labels: { label: "Not measured yet", icon: "…", cls: "bg-warning-soft text-warning" },
 };
 
 const FACT: Record<string, string> = {
@@ -142,7 +142,7 @@ function Detail({ g }: { g: QualityGate }) {
         <summary className="cursor-pointer text-body">{files.length} code files talk to outside sites (for developers): why each is allowed</summary>
         <ul className="m-0 mt-1 pl-5 flex flex-col gap-0.5">
           {files.map((f) => (
-            <li key={f.file} className={f.why.startsWith("NOT ALLOWED") ? "text-[#B42318] font-semibold" : "text-muted"}>
+            <li key={f.file} className={f.why.startsWith("NOT ALLOWED") ? "text-danger font-semibold" : "text-muted"}>
               {f.file}: {f.why}
             </li>
           ))}
@@ -169,7 +169,7 @@ export default function QualityGates({ embedded = false }: { embedded?: boolean 
             type="button"
             disabled={run.isPending}
             onClick={() => run.mutate()}
-            className="min-h-10 px-3.5 rounded-lg text-sm font-semibold bg-white border border-[#D0D5DD] disabled:opacity-50"
+            className="min-h-10 px-3.5 rounded-lg text-sm font-semibold bg-white border border-line-strong disabled:opacity-50"
           >
             {run.isPending ? "Checking…" : "Check now"}
           </button>

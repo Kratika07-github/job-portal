@@ -55,13 +55,13 @@ function minutesAgo(iso: string, now: number) {
 
 function Delta({ pct, now, before }: { pct: number | null | undefined; now?: number; before?: number }) {
   if (pct == null) {
-    if (now && !before) return <span className="text-xs font-semibold text-[#11692F]">new</span>;
+    if (now && !before) return <span className="text-xs font-semibold text-success">new</span>;
     return <span className="text-xs text-muted">no comparison</span>;
   }
   if (Math.abs(pct) < 1) return <span className="text-xs text-muted">same</span>;
   const up = pct > 0;
   return (
-    <span className={`text-xs font-semibold ${up ? "text-[#11692F]" : "text-[#B42318]"}`}>
+    <span className={`text-xs font-semibold ${up ? "text-success" : "text-danger"}`}>
       {up ? "↑" : "↓"} {Math.abs(pct).toFixed(0)}%
     </span>
   );
@@ -125,7 +125,7 @@ function Table({ head, rows }: { head: string[]; rows: ReactNode[][] }) {
 }
 
 function Failed({ s }: { s: SectionError }) {
-  return <p className="m-0 text-sm text-[#B42318]">This part could not be built: {s.error}</p>;
+  return <p className="m-0 text-sm text-danger">This part could not be built: {s.error}</p>;
 }
 
 // ---------------------------------------------------------------- sections
@@ -166,7 +166,7 @@ function Market({ m, kind }: { m: ReportMarket; kind: ReportKind }) {
           <Table
             head={["Company", "Openings", "India possible"]}
             rows={m.companies.map((c) => [
-              <span key="c">{c.company}{c.new ? <span className="ml-1.5 px-1.5 py-0.5 rounded bg-[#E7F6EC] text-[#11692F] text-[11px] font-semibold">new</span> : null}</span>,
+              <span key="c">{c.company}{c.new ? <span className="ml-1.5 px-1.5 py-0.5 rounded bg-success-soft text-success text-[11px] font-semibold">new</span> : null}</span>,
               num(c.openings),
               num(c.fits),
             ])}
@@ -303,7 +303,7 @@ function Quality({ q, onTab }: { q: ReportQuality; onTab: (t: TabKey) => void })
       {q.gates ? (
         <div className="flex flex-wrap gap-2">
           {q.gates.filter((g) => g.status !== "needs_labels").map((g) => (
-            <span key={g.title} className={`px-2.5 py-1 rounded-lg text-xs font-semibold ${g.status === "pass" ? "bg-[#E7F6EC] text-[#11692F]" : g.status === "fail" ? "bg-[#FEF3F2] text-[#B42318]" : "bg-canvas text-body"}`}>
+            <span key={g.title} className={`px-2.5 py-1 rounded-lg text-xs font-semibold ${g.status === "pass" ? "bg-success-soft text-success" : g.status === "fail" ? "bg-danger-soft text-danger" : "bg-canvas text-body"}`}>
               {g.status === "pass" ? "✓" : g.status === "fail" ? "✕" : "i"} {g.title}
               {g.value != null ? ` ${g.value}${g.unit === "%" ? "%" : ""}` : ""}
             </span>
@@ -324,7 +324,7 @@ function Quality({ q, onTab }: { q: ReportQuality; onTab: (t: TabKey) => void })
         </div>
         <div className="flex flex-col gap-2">
           <h3 className="m-0 text-sm font-semibold">Sources with problems</h3>
-          <Table head={["Source", "Problem"]} rows={(q.source_problems ?? []).map((p) => [p.source, <span key="m" className={p.level === "critical" ? "text-[#B42318]" : ""}>{p.message || p.level}</span>])} />
+          <Table head={["Source", "Problem"]} rows={(q.source_problems ?? []).map((p) => [p.source, <span key="m" className={p.level === "critical" ? "text-danger" : ""}>{p.message || p.level}</span>])} />
         </div>
       </div>
       <p className="m-0 text-sm">
@@ -362,7 +362,7 @@ function ReportView({ r, onTab }: { r: AnalysisReport; onTab: (t: TabKey) => voi
         </Card>
       ) : null}
       {r.attention.length ? (
-        <p role="alert" className="m-0 px-4 py-3 rounded-lg bg-[#FEF3F2] text-[#B42318] text-sm">
+        <p role="alert" className="m-0 px-4 py-3 rounded-lg bg-danger-soft text-danger text-sm">
           <span className="font-semibold">Needs attention: </span>
           {r.attention.join(" · ")}
         </p>
@@ -421,7 +421,7 @@ function ReportTab({ kind, onTab }: { kind: ReportKind; onTab: (t: TabKey) => vo
                   <span className="font-normal text-muted"> compared with {kind === "daily" ? "the same 24 hours last week" : "the 7 days before"}</span>
                 </p>
                 <p className="m-0 text-xs text-muted">
-                  <span aria-hidden="true" className="inline-block w-2 h-2 rounded-full bg-[#12B76A] mr-1.5 align-middle" />
+                  <span aria-hidden="true" className="inline-block w-2 h-2 rounded-full bg-success mr-1.5 align-middle" />
                   Live · updated {minutesAgo(r.at, now)} · new data comes in as the agents find it
                 </p>
               </>

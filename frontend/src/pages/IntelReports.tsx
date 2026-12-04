@@ -64,7 +64,7 @@ function Delta({ now, before }: { now: number | null | undefined; before: number
   if (d === 0) return <span className="text-xs text-muted">same as last check</span>;
   const up = d > 0;
   return (
-    <span className={`text-xs font-semibold ${up ? "text-[#067647]" : "text-[#B42318]"}`}>
+    <span className={`text-xs font-semibold ${up ? "text-success" : "text-danger"}`}>
       {up ? "▲" : "▼"} {Math.abs(d)} points <span className="sr-only">{up ? "up" : "down"} since the last check</span>
     </span>
   );
@@ -80,7 +80,7 @@ function AccuracyCard({ label, help, k, now, before }: { label: string; help: st
       <span className="font-display text-[32px] font-semibold leading-none">{pct(v)}</span>
       <span className="flex flex-wrap items-center gap-2">
         <Delta now={v} before={before?.[k]} />
-        <span className={`text-xs ${below ? "text-[#B54708]" : "text-muted"}`}>target {TARGET}%</span>
+        <span className={`text-xs ${below ? "text-warning" : "text-muted"}`}>target {TARGET}%</span>
       </span>
     </div>
   );
@@ -106,7 +106,7 @@ function DataTable({ part, table, reportId }: { part?: IntelReportPart; table: (
           </a>
         ) : null}
       </div>
-      <div className="overflow-x-auto">
+      <div className="relative overflow-x-auto">
         <table className="w-full min-w-[640px] border-collapse text-sm">
           <thead>
             <tr className="text-left text-muted text-xs uppercase tracking-wide">
@@ -205,7 +205,7 @@ export default function IntelReports({ embedded = false }: { embedded?: boolean 
             >
               {running ? "Checking… (about 5 min)" : "Check now"}
             </button>
-            {run.isError ? <span role="alert" className="text-xs text-[#B42318]">{run.error instanceof Error ? run.error.message : "Could not start"}</span> : null}
+            {run.isError ? <span role="alert" className="text-xs text-danger">{run.error instanceof Error ? run.error.message : "Could not start"}</span> : null}
           </div>
         }
       />
@@ -226,7 +226,7 @@ export default function IntelReports({ embedded = false }: { embedded?: boolean 
               id="week"
               value={id}
               onChange={(e) => setPicked(Number(e.target.value))}
-              className="min-h-10 px-3 border border-[#D0D5DD] rounded-lg text-sm bg-white text-ink"
+              className="min-h-10 px-3 border border-line-strong rounded-lg text-sm bg-white text-ink"
             >
               {items.map((r) => (
                 <option key={r.id} value={r.id}>
@@ -239,7 +239,7 @@ export default function IntelReports({ embedded = false }: { embedded?: boolean 
           {detail.isLoading ? <Loading /> : null}
           {detail.isError ? <ErrorBox error={detail.error} /> : null}
           {d && Object.keys(d.errors ?? {}).length ? (
-            <p role="alert" className="m-0 p-3 rounded-lg bg-[#FFFAEB] border border-[#FEDF89] text-[#B54708] text-sm">
+            <p role="alert" className="m-0 p-3 rounded-lg bg-warning-soft border border-warning/20 text-warning text-sm">
               Some parts could not be checked this time: {Object.entries(d.errors).map(([k, v]) => `${d.labels?.[k] ?? k} (${v})`).join("; ")}
             </p>
           ) : null}
@@ -317,7 +317,7 @@ export default function IntelReports({ embedded = false }: { embedded?: boolean 
                     We open a random sample of jobs where a detail is empty and look at the post. Only the middle column can be improved.
                   </p>
                 </div>
-                <div className="overflow-x-auto">
+                <div className="relative overflow-x-auto">
                   <table className="w-full min-w-[560px] border-collapse text-sm">
                     <thead>
                       <tr className="text-left text-muted text-xs uppercase tracking-wide">

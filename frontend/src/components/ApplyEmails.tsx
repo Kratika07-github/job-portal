@@ -101,8 +101,8 @@ export default function ApplyEmailButton({
   }, [open]);
 
   if (!emails || emails.length === 0) return null;
-  const round = shape === "pill" ? "rounded-full" : "rounded-lg";
-  const cls = `inline-flex items-center gap-2 min-h-11 px-4 border border-brand bg-white text-brand text-sm font-semibold no-underline hover:bg-[#EEF2FF] ${round}`;
+  const round = shape === "pill" ? "rounded-xl" : "rounded-xl";
+  const cls = `inline-flex items-center gap-2 min-h-11 px-4 border border-line-strong bg-white text-ink text-sm font-semibold no-underline hover:bg-hover hover:border-brand ${round}`;
   const [first, ...others] = emails;
 
   return (
@@ -118,7 +118,7 @@ export default function ApplyEmailButton({
           aria-expanded={open}
           aria-label={`${others.length} more e-mail address${others.length > 1 ? "es" : ""}`}
           onClick={() => setOpen(!open)}
-          className={`inline-flex items-center gap-1 min-h-11 px-3 border border-brand bg-white text-brand text-sm font-semibold hover:bg-[#EEF2FF] ${round}`}
+          className={`inline-flex items-center gap-1 min-h-11 px-3 border border-line-strong bg-white text-ink text-sm font-semibold hover:bg-hover ${round}`}
         >
           +{others.length}
           <svg aria-hidden="true" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" className={open ? "rotate-180" : ""}>
@@ -127,7 +127,7 @@ export default function ApplyEmailButton({
         </button>
       ) : null}
       {open ? (
-        <ul className="absolute right-0 top-full z-20 mt-2 w-[min(360px,85vw)] m-0 p-2 list-none bg-white border border-line rounded-xl shadow-lg flex flex-col gap-1">
+        <ul className="absolute right-0 top-full z-20 mt-2 w-[min(360px,85vw)] m-0 p-2 list-none bg-white border border-line rounded-xl shadow-[var(--shadow-pop)] flex flex-col gap-1">
           <li className="px-2 pt-1 pb-1.5 text-xs font-semibold uppercase tracking-wide text-muted">Also in the post</li>
           {emails.map((email) => (
             <li key={email} className="flex items-center gap-2">
@@ -136,7 +136,7 @@ export default function ApplyEmailButton({
                 target="_blank"
                 rel="noreferrer"
                 onClick={() => setOpen(false)}
-                className="flex-1 min-w-0 min-h-10 px-2 rounded-lg flex items-center text-sm font-medium text-brand no-underline hover:bg-[#EEF2FF] break-all"
+                className="flex-1 min-w-0 min-h-10 px-2 rounded-lg flex items-center text-sm font-medium text-brand no-underline hover:bg-hover break-all"
               >
                 {email}
               </a>

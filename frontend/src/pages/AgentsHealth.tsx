@@ -7,11 +7,11 @@ import { formatDateTime } from "../lib/format";
 // Agents health (plan section 8): is every agent running and keeping up? Admins only; refreshes every minute.
 
 const LEVEL: Record<HealthLevel, { label: string; icon: string; cls: string }> = {
-  ok: { label: "OK", icon: "✓", cls: "bg-[#E7F6EC] text-[#11692F]" },
-  warning: { label: "Warning", icon: "!", cls: "bg-[#FFF4E5] text-[#7A4B00]" },
-  critical: { label: "Problem", icon: "✕", cls: "bg-[#FEF3F2] text-[#B42318]" },
-  info: { label: "Info", icon: "i", cls: "bg-[#F2F4F7] text-body" },
-  off: { label: "Off", icon: "–", cls: "bg-[#F2F4F7] text-muted" },
+  ok: { label: "OK", icon: "✓", cls: "bg-success-soft text-success" },
+  warning: { label: "Warning", icon: "!", cls: "bg-warning-soft text-warning" },
+  critical: { label: "Problem", icon: "✕", cls: "bg-danger-soft text-danger" },
+  info: { label: "Info", icon: "i", cls: "bg-line-soft text-body" },
+  off: { label: "Off", icon: "–", cls: "bg-line-soft text-muted" },
 };
 
 function Badge({ level }: { level: HealthLevel }) {
@@ -24,7 +24,7 @@ function Badge({ level }: { level: HealthLevel }) {
   );
 }
 
-const RUN_STATUS: Record<AgentRun["status"], HealthLevel> = { ok: "ok", partial: "warning", failed: "critical" };
+const RUN_STATUS: Record<AgentRun["status"], HealthLevel> = { ok: "ok", partial: "warning", failed: "critical", stopped: "info" };
 
 function duration(s: number) {
   return s < 60 ? `${Math.round(s)} s` : `${Math.round(s / 60)} min`;
@@ -67,7 +67,7 @@ function Runs({ runs }: { runs: AgentRun[] }) {
                 </td>
                 <td className="py-1.5 px-3 tabular-nums whitespace-nowrap">{duration(r.seconds)}</td>
                 <td className="py-1.5 pl-3 text-xs text-muted">
-                  {r.error ? <span className="text-[#B42318]">{r.error} </span> : null}
+                  {r.error ? <span className="text-danger">{r.error} </span> : null}
                   {summaryText(r)}
                 </td>
               </tr>
@@ -92,7 +92,7 @@ export default function AgentsHealth() {
             type="button"
             onClick={() => q.refetch()}
             disabled={q.isFetching}
-            className="min-h-10 px-3.5 rounded-lg text-sm font-semibold bg-white border border-[#D0D5DD] disabled:opacity-50"
+            className="min-h-10 px-3.5 rounded-lg text-sm font-semibold bg-white border border-line-strong disabled:opacity-50"
           >
             {q.isFetching ? "Checking…" : "Check now"}
           </button>
