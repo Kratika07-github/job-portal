@@ -1143,6 +1143,7 @@ export type Change = { before: number; change_pct: number | null };
 export type ReportFamily = { role_family: string; openings: number; fits: number } & Change;
 export type SectionError = { error: string };
 export type ReportMarket = {
+  compared?: boolean;
   openings: number; openings_before: number; change_pct: number | null; postings: number;
   fits: number; fits_before: number; fits_change_pct: number | null; fit_rate_pct: number | null;
   families: ReportFamily[]; rising: ReportFamily[]; falling: ReportFamily[];

@@ -119,11 +119,13 @@ def market(rows: list[dict], prev: list[dict], known_before: set[str], kind: str
         fam_prev[r.get("role_family") or "unknown"] += 1
     prev_fits = sum(1 for r in prev if r.get("offshore_class") in FITS)
     base = MIN_BASE[kind]
+    compared = bool(prev)  # nothing recorded in the time before (records start later): no trends, no "new"
     families = [{"role_family": f, "openings": n, "before": fam_prev.get(f, 0), "fits": fam_fits[f],
                  "change_pct": change_pct(n, fam_prev.get(f, 0))} for f, n in fam.most_common()]
     moving = [x for x in families if max(x["openings"], x["before"]) >= base and x["role_family"] != "unknown"]
     moving += [{"role_family": f, "openings": 0, "before": n, "fits": 0, "change_pct": -100.0}
                for f, n in fam_prev.items() if f not in fam and n >= base and f != "unknown"]
+    moving = moving if compared else []
     rising = sorted((x for x in moving if (x["change_pct"] or 0) > 0 or (x["before"] == 0 and x["openings"])),
                     key=lambda x: (-(x["openings"] - x["before"]), x["role_family"]))[:5]
     falling = sorted((x for x in moving if (x["change_pct"] or 0) < 0),
@@ -134,7 +136,7 @@ def market(rows: list[dict], prev: list[dict], known_before: set[str], kind: str
     known_eng = {k: v for k, v in engagement.items() if k != "unknown"}
     n = len(rows)
     return {
-        "openings": n, "openings_before": len(prev), "change_pct": change_pct(n, len(prev)),
+        "openings": n, "openings_before": len(prev), "change_pct": change_pct(n, len(prev)), "compared": compared,
         "postings": postings, "fits": fits, "fits_before": prev_fits, "fits_change_pct": change_pct(fits, prev_fits),
         "fit_rate_pct": round(100.0 * fits / n, 1) if n else None,
         "families": families[:TOP], "rising": rising, "falling": falling,
@@ -261,14 +263,21 @@ def highlights(rep: dict) -> list[str]:
     vs = "the same 24 hours last week" if rep["kind"] == "daily" else "the week before"
     if "openings" in m:
         ch = m.get("change_pct")
-        out.append(f"{m['openings']:,} new unique openings" + (f" ({ch:+.0f}% vs {vs})" if ch is not None else "") + ".")
+        if ch is not None:
+            out.append(f"{m['openings']:,} new openings, {abs(ch):.0f}% {'more' if ch >= 0 else 'fewer'} than {vs}.")
+        elif m.get("compared") is False and m["openings"]:
+            out.append(f"{m['openings']:,} new openings. No openings were recorded in the {'day' if rep['kind'] == 'daily' else 'week'}"
+                       " before (the records start later), so there is no comparison yet.")
+        else:
+            out.append(f"{m['openings']:,} new openings.")
     if m.get("rising"):
         r = m["rising"][0]
-        out.append(f"Rising: {r['role_family'].replace('_', ' ')} ({r['before']} -> {r['openings']} openings).")
+        out.append(f"Growing fastest: {r['role_family'].replace('_', ' ')} jobs, {r['before']:,} -> {r['openings']:,} openings.")
     if o.get("fit_rate_pct") is not None:
-        out.append(f"{o['fits']:,} openings can be done from India (Eligible or Likely, {o['fit_rate_pct']:.0f}%).")
+        out.append(f"{o['fits']:,} of them ({o['fit_rate_pct']:.0f}%) can likely be done from India.")
     if s.get("new_opportunities"):
-        out.append(f"{s['new_opportunities']} new opportunities, {s.get('new_prioritized', 0)} prioritized.")
+        out.append(f"{s['new_opportunities']:,} new sales opportunities, {s.get('new_prioritized', 0):,} of them worth "
+                   "contacting first (prioritized).")
     return out[:4]  # attention items are shown on their own (and added to the bell)
 
 

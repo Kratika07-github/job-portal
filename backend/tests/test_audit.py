@@ -120,5 +120,22 @@ class Store(MongoTestCase):
         self.assertEqual((row["changes"], row["user_name"]), ({"access_status": ["approved", "paused"]}, "QA Admin"))
 
 
+
+@unittest.skipUnless(HAS_MONGOMOCK, "mongomock not installed")
+class AutomaticFetch(MongoTestCase):
+    def test_scheduler_round_is_logged(self):
+        from unittest import mock
+
+        from app import scheduler
+
+        results = [{"source": "lever", "status": "ok", "jobs_new": 3}, {"source": "teamtailor", "status": "failed", "jobs_new": 0}]
+        with mock.patch("app.ingest.service.is_sync_running", return_value=False), \
+                mock.patch("app.scheduler.due_sources", return_value=["lever", "teamtailor"]), \
+                mock.patch("app.ingest.service.run_sync", return_value=results):
+            scheduler.run_due({"lever": 1, "teamtailor": 1}, log=lambda *_: None)
+        e = audit.query(action="fetch")["items"][0]
+        self.assertEqual((e["action"], e["user_email"], e["entity_id"]), ("fetch.auto", "System (automatic)", "lever,teamtailor"))
+        self.assertEqual(e["note"], "2 sources, 3 new jobs; failed: teamtailor")
+
 if __name__ == "__main__":
     unittest.main()

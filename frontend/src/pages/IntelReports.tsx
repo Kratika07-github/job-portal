@@ -247,7 +247,7 @@ export default function IntelReports({ embedded = false }: { embedded?: boolean 
           {d ? (
             <>
               <section aria-labelledby="short" className="bg-white border border-line rounded-xl p-5 flex flex-col gap-2">
-                <SectionTitle id="short">In short</SectionTitle>
+                <SectionTitle id="short">Summary</SectionTitle>
                 <ul className="m-0 pl-5 flex flex-col gap-1 text-[15px]">
                   <li>
                     {below.length === 0

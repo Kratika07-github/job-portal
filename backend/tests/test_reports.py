@@ -58,6 +58,12 @@ class Sections(unittest.TestCase):
         self.assertEqual(m["engagement"], {"contract": 15})
         self.assertEqual(m["postings"], 34)
 
+    def test_no_earlier_data_no_trends(self):
+        m = reports.market([row("A", "qa")] * 30, [], set(), kind="weekly")
+        self.assertEqual((m["compared"], m["rising"]), (False, []))
+        h = reports.highlights({"kind": "weekly", "market": m})
+        self.assertIn("no comparison yet", h[0])
+
     def test_small_numbers_are_not_called_rising(self):
         m = reports.market([row("A", "qa")] * 3, [row("A", "qa")], set(), kind="weekly")
         self.assertEqual(m["rising"], [])
@@ -134,7 +140,7 @@ class Built(MongoTestCase):
         self.assertEqual(rep["sales"]["top_new"][0]["company"], "Acme")
         self.assertEqual(rep["sales"]["steps"], [{"stage": "contacted", "count": 1, "before": 0}])
         self.assertNotIn("quality", rep)
-        self.assertTrue(rep["highlights"][0].startswith("6 new unique openings (+200%"))
+        self.assertEqual(rep["highlights"][0], "6 new openings, 200% more than the same 24 hours last week.")
 
     def test_weekly_report_has_every_section(self):
         self.c1["jobs"].insert_many([{"_id": i, "source": "breezy", "source_job_id": f"b{i}"} for i in range(1, 61)])

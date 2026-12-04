@@ -140,8 +140,13 @@ def run_due(schedule: dict[str, float], log=_log) -> list[dict] | None:
     for name in due:
         _anchors[name] = started
     bad = [r["source"] for r in results if r["status"] != "ok"]
-    log(f"[scheduler] done: {sum(r['jobs_new'] or 0 for r in results)} new jobs"
-        + (f"; failed: {', '.join(bad)}" if bad else ""))
+    new = sum(r["jobs_new"] or 0 for r in results)
+    log(f"[scheduler] done: {new} new jobs" + (f"; failed: {', '.join(bad)}" if bad else ""))
+    from app import audit
+
+    audit.record("fetch.auto", None, "sources", ",".join(due)[:200], email="System (automatic)",
+                 note=f"{len(due)} source{'s' if len(due) != 1 else ''}, {new} new jobs"
+                      + (f"; failed: {', '.join(bad)}" if bad else ""), log=log)
     return results
 
 

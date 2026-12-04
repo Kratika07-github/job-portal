@@ -20,7 +20,9 @@ const ACTION_LABELS: Record<string, string> = {
   "eligibility.answer": "Company answer (India delivery)",
   "source.updated": "Source changed",
   "source.board_added": "Board added",
-  "fetch.started": "Fetch started",
+  "fetch.started": "Fetch started by hand",
+  "fetch.auto": "Automatic fetch",
+  "reports.run": "Report saved by hand",
   "reports.started": "Reports started",
   "company.merged": "Company names joined",
   "company.separated": "Company names kept apart",
@@ -38,6 +40,17 @@ const GROUPS = [
   { value: "fetch", label: "Fetches" },
   { value: "company", label: "Company names" },
 ];
+
+// Why a filter can be empty (only changes are logged; the server's own work only for fetches).
+const EMPTY: Record<string, string> = {
+  fetch: "No fetches logged yet. Automatic fetches are logged from now on while the scheduler runs (on the server, not on a laptop with SCHEDULER_ENABLED=false); a fetch started with the “Fetch latest jobs” button is logged too.",
+  requirement: "No requirement was added or changed yet.",
+  opportunity: "No opportunity status was changed yet.",
+  sales_step: "No sales step was added yet (Opportunities page).",
+  eligibility: "No company answer about India delivery was recorded yet.",
+  source: "No source was changed yet.",
+  company: "No company names were joined or kept apart yet.",
+};
 
 const show = (v: unknown) =>
   v == null || v === "" ? "—" : Array.isArray(v) ? v.join(", ") || "—" : typeof v === "object" ? JSON.stringify(v) : String(v);
@@ -112,7 +125,7 @@ export default function AuditLog() {
               <tbody>
                 {d.items.length === 0 ? (
                   <tr>
-                    <td colSpan={5} className="px-5 py-4 text-muted">Nothing logged yet.</td>
+                    <td colSpan={5} className="px-5 py-4 text-muted">{(entityId ? null : EMPTY[action]) ?? "Nothing logged for this filter yet."}</td>
                   </tr>
                 ) : null}
                 {d.items.map((e) => (

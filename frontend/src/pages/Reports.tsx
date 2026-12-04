@@ -67,6 +67,11 @@ function Delta({ pct, now, before }: { pct: number | null | undefined; now?: num
   );
 }
 
+// Nothing was recorded in the time before (the records start later): no change to show.
+function NoBase() {
+  return <span className="text-xs text-muted">no earlier data to compare</span>;
+}
+
 function Stat({ label, value, delta, sub }: { label: string; value: ReactNode; delta?: ReactNode; sub?: ReactNode }) {
   return (
     <div className="bg-white border border-line rounded-xl p-4 flex flex-col gap-1 min-w-0">
@@ -134,7 +139,7 @@ function Market({ m, kind }: { m: ReportMarket; kind: ReportKind }) {
       title="1. Market demand: what is being hired"
       headline={
         <>
-          {num(m.openings)} unique openings at {plural(m.companies_hiring, "company", "companies")} <Delta pct={m.change_pct} now={m.openings} before={m.openings_before} />
+          {num(m.openings)} unique openings at {plural(m.companies_hiring, "company", "companies")} {m.compared === false ? <NoBase /> : <Delta pct={m.change_pct} now={m.openings} before={m.openings_before} />}
           {m.new_companies ? <span className="text-muted"> · {plural(m.new_companies, "company", "companies")} hiring for the first time in 60 days</span> : null}
         </>
       }
@@ -145,7 +150,7 @@ function Market({ m, kind }: { m: ReportMarket; kind: ReportKind }) {
           <h3 className="m-0 text-sm font-semibold">Skill areas</h3>
           <Table
             head={["Skill area", "Openings", "India possible", "Change"]}
-            rows={m.families.map((f) => [family(f.role_family), num(f.openings), num(f.fits), <Delta key="d" pct={f.change_pct} now={f.openings} before={f.before} />])}
+            rows={m.families.map((f) => [family(f.role_family), num(f.openings), num(f.fits), m.compared === false ? <NoBase key="d" /> : <Delta key="d" pct={f.change_pct} now={f.openings} before={f.before} />])}
           />
           {m.rising.length || m.falling.length ? (
             <p className="m-0 text-xs text-muted">
@@ -350,7 +355,7 @@ function ReportView({ r, onTab }: { r: AnalysisReport; onTab: (t: TabKey) => voi
     <div className="flex flex-col gap-4">
       {r.highlights.length ? (
         <Card className="flex flex-col gap-1.5">
-          <SectionTitle>In short</SectionTitle>
+          <SectionTitle>Summary {r.kind === "daily" ? "of the last 24 hours" : "of the last 7 days"}</SectionTitle>
           <ul className="m-0 pl-5 flex flex-col gap-1 text-[15px]">
             {r.highlights.map((h) => <li key={h}>{h}</li>)}
           </ul>
@@ -363,8 +368,8 @@ function ReportView({ r, onTab }: { r: AnalysisReport; onTab: (t: TabKey) => voi
         </p>
       ) : null}
       <div className="grid gap-3 grid-cols-2 lg:grid-cols-5">
-        <Stat label="New unique openings" value={num(m?.openings)} delta={<Delta pct={m?.change_pct} now={m?.openings} before={m?.openings_before} />} />
-        <Stat label="India possible (Eligible + Likely)" value={num(o?.fits)} delta={<Delta pct={m?.fits_change_pct} now={m?.fits} before={m?.fits_before} />} sub={o?.fit_rate_pct != null ? `${o.fit_rate_pct}%` : undefined} />
+        <Stat label="New unique openings" value={num(m?.openings)} delta={m?.compared === false ? <NoBase /> : <Delta pct={m?.change_pct} now={m?.openings} before={m?.openings_before} />} />
+        <Stat label="India possible (Eligible + Likely)" value={num(o?.fits)} delta={m?.compared === false ? <NoBase /> : <Delta pct={m?.fits_change_pct} now={m?.fits} before={m?.fits_before} />} sub={o?.fit_rate_pct != null ? `${o.fit_rate_pct}%` : undefined} />
         <Stat label="New opportunities" value={num(s?.new_opportunities)} sub={s ? `${s.new_prioritized} prioritized` : undefined} />
         <Stat label="Sales steps" value={num(s?.steps_total)} sub={s ? `before ${s.steps_total_before}` : undefined} />
         {r.kind === "weekly" ? (

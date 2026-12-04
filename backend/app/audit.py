@@ -14,7 +14,8 @@ Actions written (who did it is the signed-in user; for sign-in actions the email
     requirement.created  requirement.edited  requirement.status
     opportunity.status  sales_step.added
     eligibility.answer          (company told us about India delivery: set / removed, with the scope)
-    source.updated  source.board_added  fetch.started  reports.started
+    source.updated  source.board_added  fetch.started  reports.started  reports.run
+    fetch.auto                  (the scheduler's automatic fetch: one row per round, who = "System (automatic)")
     company.merged  company.separated  company.scan   (app/routes/companies.py)
     quality.run                                       (admins measuring the quality gates by hand)
 """
