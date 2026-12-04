@@ -302,7 +302,7 @@ export type JobFilters = {
   engagements?: string[]; // Agent 2: contract, contract_to_hire, permanent, ...
   seniorities?: string[]; // Agent 2: junior, mid, senior, lead, ...
   eligibility?: string; // Agent 3, comma-separated labels ("Eligible,Likely")
-  unique?: boolean; // one posting per opening (Agent 2 dedup)
+  unique?: boolean; // one posting per opening (default on the server); false = every posting, copies included
   page: number;
   pageSize: number;
 };
@@ -383,7 +383,7 @@ export function fetchJobs(f: JobFilters): Promise<JobList> {
   if (f.workModels?.length) p.set("work_model", f.workModels.join(","));
   if (f.engagements?.length) p.set("engagement", f.engagements.join(","));
   if (f.seniorities?.length) p.set("seniority", f.seniorities.join(","));
-  if (f.unique) p.set("unique", "true");
+  if (f.unique === false) p.set("unique", "false");
   if (f.eligibility) p.set("eligibility", f.eligibility);
   p.set("page", String(f.page));
   p.set("page_size", String(f.pageSize));

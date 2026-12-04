@@ -103,10 +103,14 @@ class JobsListTests(WebTestCase):
         self.assertEqual(self.titles(role_family="sap,non_tech"), ["SAP FICO Consultant", "Store Manager"])
         self.assertEqual(self.titles(seniority="lead"), ["Store Manager"])
         self.assertEqual(self.titles(work_model="remote", engagement="contract"), ["ServiceNow Developer", "SAP FICO Consultant"])
-        # acme:1 and acme:2 are one opening (k1): only the newest posting (highest id) stays
-        newest = max(self.ids["acme:1"], self.ids["acme:2"])
+        # acme:1 and acme:2 are one opening (k1): dedup marks one as the main posting, the other is hidden
+        from app.intel.store import mark_main_postings
+
+        mark_main_postings({self.ids["acme:1"]: "k1", self.ids["acme:2"]: "k1", self.ids["beta:1"]: "k3"})
+        main = self.c1["jobs"].find_one({"_id": self.ids["acme:1"]}).get("dup_of") or self.ids["acme:1"]
         out = self.list(unique=True)
-        self.assertEqual(sorted(i.id for i in out.items), sorted([newest, self.ids["beta:1"]]))
+        self.assertEqual(sorted(i.id for i in out.items), sorted([main, self.ids["beta:1"]]))
+        self.assertEqual(len(self.list().items), 3)  # without "unique" every posting is listed
 
     def test_card_tags(self):
         items = {i.title: i for i in self.list().items}
@@ -227,7 +231,7 @@ class StatsTests(WebTestCase):
                                          "enabled": False}])
         radar.upsert_jobs("greenhouse", [job("x:1", title="Store Manager", company="Beta Retail")], NOW)
         s = get_stats()
-        self.assertEqual((s.total_jobs, s.active_sources, s.cross_source_duplicates), (4, 1, 1))
+        self.assertEqual((s.total_jobs, s.active_sources, s.cross_source_duplicates), (4, 1, 0))  # nothing marked yet
         self.assertEqual(s.unique_companies, 2)
         self.assertEqual({b.source: b.count for b in s.by_source}, {"lever": 3, "greenhouse": 1})
         lever = next(c for c in s.completeness if c.source == "lever")
@@ -237,6 +241,13 @@ class StatsTests(WebTestCase):
         self.assertEqual(lever.fields["posted"], 67)
         self.assertEqual(s.top_companies[0].name, "Acme")
         self.assertEqual(s.last_sync_at, NOW)
+        # the Greenhouse "Store Manager" is a copy of the Lever one: counted once
+        copy = self.c1["jobs"].find_one({"source": "greenhouse"})["_id"]
+        main = self.c1["jobs"].find_one({"source": "lever", "title": "Store Manager"})["_id"]
+        self.c1["jobs"].update_one({"_id": copy}, {"$set": {"dup_of": main}})
+        s = get_stats()
+        self.assertEqual((s.total_jobs, s.cross_source_duplicates), (3, 1))
+        self.assertEqual({b.source: b.count for b in s.by_source}, {"lever": 3})
 
 
 if __name__ == "__main__":

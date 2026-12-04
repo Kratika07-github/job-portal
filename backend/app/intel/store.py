@@ -2,6 +2,10 @@
 job_intel (Agent 2's own collection, MongoDB) and the run that fills it. Reads jobs, writes only job_intel.
 
     process(db, limit=..., refresh=False, dry_run=False) -> counts
+    recluster(db, companies) -> groups duplicate postings (cluster_key) and marks one main posting per opening:
+        jobs.dup_of = the main posting's id on every other posting (unset on the main one). The Jobs page,
+        the dashboard and the counts show only main postings; the others stay stored (each has its own apply link,
+        and a deleted posting would come back as "new" with the next fetch).
 """
 
 from __future__ import annotations
@@ -232,14 +236,20 @@ def load_items(db=None, companies: set[str] | None = None) -> list[dedup.Item]:
     The distinct raw company names are read once and the ones that normalize to the wanted companies are kept.
     """
     mdb = _mdb()
+    from app.companies.entities import company_key
+
     flt: dict = {}
     if companies is not None:
-        names = [c for c in mdb["jobs"].distinct("company") if c and dedup.normalize_company(c) in companies]
+        # every name of the wanted companies' entities ("Amazon.com" comes along with "Amazon")
+        all_names = [c for c in mdb["jobs"].distinct("company") if c]
+        wanted = {company_key(c) for c in all_names if dedup.normalize_company(c) in companies}
+        names = [c for c in all_names if company_key(c) in wanted]
         if not names:
             return []
         flt = {"company": {"$in": names}}
     jobs = {d["_id"]: d for d in mdb["jobs"].find(flt, {"company": 1, "title": 1, "location_raw": 1, "country": 1,
                                                          "source": 1})}
+    groups = {c: company_key(c) for c in {j.get("company") for j in jobs.values()} if c}
     out: list[dedup.Item] = []
     ids = list(jobs)
     proj = {"positions_explicit": 1, "req_id": 1, "mandatory_skills": 1, "text_simhash": 1, "multi_location": 1}
@@ -251,7 +261,8 @@ def load_items(db=None, companies: set[str] | None = None) -> list[dedup.Item]:
                                   positions=r.get("positions_explicit"), requisition_id=None if req is None else str(req),
                                   skills=tuple(r.get("mandatory_skills") or ()), location_raw=j.get("location_raw"),
                                   country=j.get("country"), text_simhash=r.get("text_simhash"),
-                                  multi_location=bool(r.get("multi_location")), source=j.get("source")))
+                                  multi_location=bool(r.get("multi_location")), source=j.get("source"),
+                                  group=groups.get(j.get("company"))))
     return out
 
 
@@ -273,6 +284,7 @@ def recluster(db=None, companies: set[str] | None = None, log=print) -> dict:
     for i in range(0, len(changed), 1000):
         col.bulk_write([UpdateOne({"_id": jid}, {"$set": {"cluster_key": key}}) for jid, key in changed[i:i + 1000]],
                        ordered=False)
+    marked = mark_main_postings(keys)
     counts = dedup.opening_counts(items, keys)
     summary = {
         "companies": "all" if companies is None else len(companies),
@@ -281,6 +293,87 @@ def recluster(db=None, companies: set[str] | None = None, log=print) -> dict:
         "clusters_with_duplicates": sum(1 for c in counts.values() if c["posting_count"] > 1),
         "openings_with_stated_headcount": sum(1 for c in counts.values() if c["resource_opening_count"]),
         "keys_changed": len(changed),
+        "main_posting_changes": marked,
     }
     log(f"[intel] dedup: {summary}")
     return summary
+
+
+# ---------------------------------------------------------------- the main posting of each opening
+
+MIN_TEXT_BYTES = 150  # a compressed description smaller than this is a stub, not a description
+
+
+def _text_sizes(ids: list[int]) -> dict[int, int]:
+    """Size of the stored (compressed) description per job: a fair measure of how much it says."""
+    from app.mongo import router
+
+    out: dict[int, int] = {}
+    for col in router.collections_for_read("job_texts"):
+        for i in range(0, len(ids), 1000):
+            chunk = ids[i:i + 1000]
+            try:
+                rows = col.aggregate([{"$match": {"_id": {"$in": chunk}}},
+                                      {"$project": {"n": {"$binarySize": "$z"}}}])
+                out.update({r["_id"]: r.get("n") or 0 for r in rows})
+            except Exception:  # a server (or test double) without $binarySize: read them
+                out.update({d["_id"]: len(d.get("z") or b"") for d in col.find({"_id": {"$in": chunk}}, {"z": 1})})
+    return out
+
+
+def best_posting(postings: list[dict], sizes: dict[int, int]) -> int:
+    """The posting to show for one opening: it has a description, is on the company's own site (not a job board or
+    an aggregator such as Jobgether), shows pay, has the longest description, is the newest; then the lowest id."""
+    from app.demand.settings import BOARD_SOURCES, EXCLUDED_COMPANIES
+
+    boards = {b.lower() for b in BOARD_SOURCES}
+    aggregators = {dedup.normalize_company(c) for c in EXCLUDED_COMPANIES}
+
+    def rank(p: dict):
+        size = sizes.get(p["_id"], 0)
+        own = (p.get("source") or "").lower() not in boards and dedup.normalize_company(p.get("company")) not in aggregators
+        pay = p.get("salary_min") is not None or p.get("salary_max") is not None
+        posted = p.get("posted_at")
+        ts = posted.timestamp() if isinstance(posted, datetime) else 0.0
+        return (size >= MIN_TEXT_BYTES, own, pay, size, ts, -p["_id"])
+
+    return max(postings, key=rank)["_id"]
+
+
+def mark_main_postings(keys: dict[int, str | None]) -> int:
+    """jobs.dup_of for the postings in `keys`: the main posting's id on the others, unset on the main one and on
+    postings without a duplicate. Writes only what changes; returns how many postings changed."""
+    from collections import defaultdict
+
+    from pymongo import UpdateOne
+
+    jobs = _mdb()["jobs"]
+    groups: dict[str, list[int]] = defaultdict(list)
+    for jid, key in keys.items():
+        if key is not None:
+            groups[key].append(jid)
+    ids = list(keys)
+    docs: dict[int, dict] = {}
+    fields = {"dup_of": 1, "source": 1, "company": 1, "salary_min": 1, "salary_max": 1, "posted_at": 1}
+    for i in range(0, len(ids), 1000):
+        docs.update({d["_id"]: d for d in jobs.find({"_id": {"$in": ids[i:i + 1000]}}, fields)})
+    multi = [g for g in groups.values() if len([j for j in g if j in docs]) > 1]
+    sizes = _text_sizes([j for g in multi for j in g])
+    want: dict[int, int | None] = {jid: None for jid in docs}
+    for g in multi:
+        present = [docs[j] for j in g if j in docs]
+        main = best_posting(present, sizes)
+        for p in present:
+            if p["_id"] != main:
+                want[p["_id"]] = main
+    by_target: dict[int | None, list[int]] = defaultdict(list)
+    for jid, target in want.items():
+        if docs[jid].get("dup_of") != target:
+            by_target[target].append(jid)
+    unset = by_target.pop(None, [])
+    for k in range(0, len(unset), 1000):
+        jobs.update_many({"_id": {"$in": unset[k:k + 1000]}}, {"$unset": {"dup_of": ""}})
+    ops = [UpdateOne({"_id": jid}, {"$set": {"dup_of": target}}) for target, js in by_target.items() for jid in js]
+    for k in range(0, len(ops), 1000):
+        jobs.bulk_write(ops[k:k + 1000], ordered=False)
+    return len(unset) + len(ops)

@@ -404,6 +404,24 @@ python -m app.ingest.cli recruitee                                # fetch
 
 Target names shorter than 4 letters (GTT, TCS) are never confirmed by name alone, on any ATS.
 
+## One job, many postings: each job shown once (`backend/app/intel/dedup.py`, `store.py`)
+
+The same job is often posted on several sites (the company's own site, a job board, an aggregator). Agent 2 groups
+those postings after every fetch (company + cleaned-up title + place, requisition IDs, skills; see the top of
+`dedup.py`). Postings of one company written different ways ("Amazon.com" / "Amazon", or names joined on the
+Companies page) are compared as one company.
+
+In every group one **main posting** is picked: it has a description, is on the company's own site (not a job board
+or an aggregator such as Jobgether), shows pay, has the longest description, is the newest. Every other posting gets
+`jobs.dup_of = <main posting id>`. The Jobs page (default) and the dashboard show main postings only; "Also show
+copies of the same job on other sites" lists all of them, and a job card says "+N more postings". Copies are kept in
+the database, not deleted: each has its own apply link, and a deleted posting would come back as "new" with the
+next fetch. When a main posting is removed, its copies show again until the next grouping picks a new main one.
+
+After updating, group everything once (writes `cluster_key` and `dup_of`, a few minutes):
+
+    python -m app.intel.cli dedup
+
 ## Agent 3 eligibility memory: what companies told us (`backend/app/eligibility/memory.py`)
 
 On a job page, "What the company told us" records a company's answer about delivery from India. Since 2 Dec each

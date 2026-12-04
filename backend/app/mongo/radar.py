@@ -381,6 +381,8 @@ def delete_jobs(ids: list[int]) -> int:
         except Exception:
             pass
         deleted += main["jobs"].delete_many({"_id": {"$in": chunk}}).deleted_count
+        # copies of a deleted main posting show again until the next dedup picks a new main one
+        main["jobs"].update_many({"dup_of": {"$in": chunk}}, {"$unset": {"dup_of": ""}})
         for col in router.collections_for_read("job_texts"):
             col.delete_many({"_id": {"$in": chunk}})
         main["job_intel"].delete_many({"_id": {"$in": chunk}})

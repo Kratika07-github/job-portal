@@ -71,10 +71,10 @@ function AdminDashboard() {
       {s && s.total_jobs > 0 ? (
         <>
           <section aria-label="Key numbers" className="grid grid-cols-[repeat(auto-fit,minmax(200px,1fr))] gap-4">
-            <StatCard label="Total jobs" value={s.total_jobs} hint="unique per source" />
+            <StatCard label="Total jobs" value={s.total_jobs} hint="each job once, copies hidden" />
             <StatCard label="Unique companies" value={s.unique_companies} hint="input for ATS discovery" />
             <StatCard label="Active sources" value={s.active_sources} hint="enabled in the registry" />
-            <StatCard label="Cross-source duplicates" value={s.cross_source_duplicates} hint="same company + title" />
+            <StatCard label="Copies hidden" value={s.cross_source_duplicates} hint="same job posted on another site" />
           </section>
 
           <section aria-label="Buyer requirements" className="grid grid-cols-[repeat(auto-fit,minmax(200px,1fr))] gap-4">

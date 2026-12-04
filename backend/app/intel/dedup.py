@@ -23,6 +23,9 @@ Location (plan: company + title + location), applied after the requisition ID:
   - location unknown on one side, or only a country vs a city -> one opening only when the JD texts are near-identical
 Location comes from jobs.location_raw, a location part of the title ("Java Developer - Austin, TX") and jobs.country.
 cluster_key = company|title|location (generic titles also carry their skills), at most 300 characters.
+Company: postings are compared inside one company entity (Item.group, app/companies/entities.py: "Amazon.com" =
+"Amazon", "Deloitte LLP" = "Deloitte", and names a person joined on the Companies page); the key uses the name
+most of its postings use.
 Standard library only (difflib), no new package.
 """
 
@@ -84,6 +87,8 @@ class Item:
     multi_location: bool = False  # the JD / location says it is open in several places
     loc: str | None = None  # filled by cluster(): normalized location key
     source: str | None = None  # jobs.source: two postings on the same source never join without a shared requisition ID
+    group: str | None = None  # company entity key (app/companies/entities.py): "Amazon.com" and "Amazon", or two
+    # names a person said are one company, are compared as one company. None: by normalize_company() only
 
 
 def _norm_country(country: str | None) -> str:
@@ -264,9 +269,11 @@ def cluster(items: list[Item]) -> dict[int, str | None]:
             out[it.job_id] = None
             continue
         it.loc = location_key(it.location_raw, it.title, it.country)
-        by_company[c].append((it, t))
+        by_company[it.group or c].append((it, t))
 
-    for company, rows in by_company.items():
+    for _group, rows in by_company.items():
+        # the key keeps the company name most postings use, so keys do not change for a company written one way
+        company = sorted(Counter(normalize_company(it.company) for it, _ in rows).items(), key=lambda kv: (-kv[1], kv[0]))[0][0]
         uf = _UnionFind()
         # 1. same requisition ID = same opening, whatever the title says
         by_req: dict[str, int] = {}

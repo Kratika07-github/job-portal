@@ -46,7 +46,7 @@ def list_jobs(
     work_model: str | None = Query(None, max_length=100, description="Agent 2 from the post, comma-separated: remote, hybrid, onsite"),
     engagement: str | None = Query(None, max_length=200, description="Agent 2, comma-separated: contract, contract_to_hire, permanent, ..."),
     seniority: str | None = Query(None, max_length=200, description="Agent 2, comma-separated: junior, mid, senior, lead, ..."),
-    unique: bool = Query(False, description="one posting per opening (Agent 2 dedup): the newest one"),
+    unique: bool = Query(True, description="one posting per opening (the main posting, jobs.dup_of unset); false = every posting"),
     eligibility: str | None = Query(None, max_length=200, description="Agent 3, comma-separated: Eligible, Likely, "
                                                                      "Review, Unconfirmed, Location limited, Restricted"),
     page: int = Query(1, ge=1),

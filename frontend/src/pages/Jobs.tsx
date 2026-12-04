@@ -195,7 +195,9 @@ export default function Jobs() {
   const wm = params.get("wm") ?? "";
   const eng = params.get("eng") ?? "";
   const level = params.get("level") ?? "";
-  const unique = params.get("unique") === "1";
+  // One posting per opening by default (copies of the same job on other sites are hidden); "all=1" lists every posting
+  const showAll = params.get("all") === "1";
+  const unique = !showAll;
   // Agent 3: India eligibility label(s), comma-separated
   const elig = params.get("elig") ?? "";
   const selected = Number(params.get("job") ?? "") || null;
@@ -243,7 +245,7 @@ export default function Jobs() {
   const typeCounts = useQuery({ queryKey: ["job-types"], queryFn: fetchJobTypes, staleTime: 5 * 60_000 });
   const typeCount = (t: string) => typeCounts.data?.find((c) => c.name === t)?.count;
   const facets = useQuery({ queryKey: ["intel-facets"], queryFn: fetchIntelFacets, staleTime: 10 * 60_000, retry: false });
-  const intelOn = Boolean(tech || role || wm || eng || level || unique || elig);
+  const intelOn = Boolean(tech || role || wm || eng || level || showAll || elig);
   const eligFacets = facets.data?.eligibility ?? [];
   const salesCount = eligFacets.filter((o) => o.name === "Eligible" || o.name === "Likely").reduce((n, o) => n + o.count, 0);
   const eligOptions = eligFacets.length ? [{ name: "Eligible,Likely", count: salesCount }, ...eligFacets] : [];
@@ -261,7 +263,7 @@ export default function Jobs() {
 
   return (
     <>
-      <PageHeader title="Jobs" subtitle={data ? `${data.total.toLocaleString()} jobs` : "All collected jobs"} />
+      <PageHeader title="Jobs" subtitle={data ? (showAll ? `${data.total.toLocaleString()} postings, copies of the same job included` : `${data.total.toLocaleString()} jobs, each shown once (copies on other sites are hidden)`) : "All collected jobs"} />
 
       <section aria-label="Filters" className="bg-white border border-line rounded-xl p-4 flex flex-col gap-4">
         <div className="flex flex-wrap items-end gap-4">
@@ -393,16 +395,16 @@ export default function Jobs() {
             <label className="flex items-center gap-2.5 min-h-11 text-sm text-body cursor-pointer">
               <input
                 type="checkbox"
-                checked={unique}
-                onChange={(e) => update({ unique: e.target.checked ? "1" : "" })}
+                checked={showAll}
+                onChange={(e) => update({ all: e.target.checked ? "1" : "", unique: "" })}
                 className="w-[18px] h-[18px] accent-brand"
               />
-              One posting per opening
+              Also show copies of the same job on other sites
             </label>
             {intelOn ? (
               <button
                 type="button"
-                onClick={() => update({ tech: "", role: "", wm: "", eng: "", level: "", unique: "", elig: "" })}
+                onClick={() => update({ tech: "", role: "", wm: "", eng: "", level: "", unique: "", all: "", elig: "" })}
                 className="min-h-11 text-sm font-semibold text-brand bg-transparent border-0 cursor-pointer"
               >
                 Clear

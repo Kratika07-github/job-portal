@@ -136,8 +136,12 @@ def eligibility_detail(job_id: int) -> dict | None:
             "assessed_at": doc.get("assessed_at")}
 
 
+UNIQUE = {"dup_of": None}  # main postings only (app/intel/store.py marks the copies); a missing field matches too
+
+
 def older_postings() -> list[int]:
-    """Job ids that are NOT the newest posting of their opening (Agent 2 cluster_key): hidden by "unique"."""
+    """Job ids that are NOT the newest posting of their opening (Agent 2 cluster_key). Old way, kept for scripts:
+    "unique" now uses jobs.dup_of."""
     rows = _main()["job_intel"].aggregate([
         {"$match": {"cluster_key": {"$ne": None}}},
         {"$group": {"_id": "$cluster_key", "ids": {"$push": "$_id"}, "n": {"$sum": 1}}},
@@ -218,7 +222,7 @@ def job_filter(*, q=None, source=None, location=None, country=None, has_salary=F
     if ids is not None:
         parts.append({"_id": {"$in": ids}})
     if unique:
-        parts.append({"_id": {"$nin": older_postings()}})
+        parts.append(UNIQUE)
     if not parts:
         return {}
     return parts[0] if len(parts) == 1 else {"$and": parts}
@@ -319,22 +323,21 @@ def _filled(name: str, field: str) -> dict:
 
 
 def stats() -> dict:
+    """Dashboard numbers on main postings only (one per opening, jobs.dup_of unset); cross_dups = copies hidden."""
     db = _main()
     jobs = db["jobs"]
     sources = list(db["sources"].find().sort("id", 1))
-    total = jobs.count_documents({})
-    lower_companies = jobs.aggregate([{"$match": {"company": {"$ne": None}}},
+    total = jobs.count_documents(UNIQUE)
+    lower_companies = jobs.aggregate([{"$match": {"company": {"$ne": None}, **UNIQUE}},
                                       {"$group": {"_id": {"$toLower": "$company"}}}, {"$count": "n"}])
     unique_companies = next(iter(lower_companies), {}).get("n", 0)
-    by_source = _counts(jobs, "source")
+    by_source = _counts(jobs, "source", UNIQUE)
     group = {"_id": "$source", "total": {"$sum": 1}} | {n: _filled(n, f) for n, f in COMPLETENESS_FIELDS.items()}
-    completeness = list(jobs.aggregate([{"$group": group}, {"$sort": {"total": -1, "_id": 1}}]))  # biggest source first
-    key = {"$concat": [{"$toLower": {"$ifNull": ["$company", ""]}}, "|", {"$toLower": {"$ifNull": ["$title", ""]}}]}
-    dups = jobs.aggregate([{"$group": {"_id": key, "sources": {"$addToSet": "$source"}}},
-                           {"$project": {"n": {"$size": "$sources"}}}, {"$match": {"n": {"$gt": 1}}}, {"$count": "n"}])
-    cross = next(iter(dups), {}).get("n", 0)
-    top_locations = _counts(jobs, "location_raw", {"location_raw": {"$nin": [None, ""]}})[:10]
-    top_companies = _counts(jobs, "company", {"company": {"$nin": [None, ""]}})[:10]
+    completeness = list(jobs.aggregate([{"$match": UNIQUE}, {"$group": group},
+                                        {"$sort": {"total": -1, "_id": 1}}]))  # biggest source first
+    cross = jobs.count_documents({"dup_of": {"$ne": None}})
+    top_locations = _counts(jobs, "location_raw", {"location_raw": {"$nin": [None, ""]}, **UNIQUE})[:10]
+    top_companies = _counts(jobs, "company", {"company": {"$nin": [None, ""]}, **UNIQUE})[:10]
     return {"sources": sources, "total": total, "unique_companies": unique_companies, "by_source": by_source,
             "completeness": completeness, "cross_dups": cross, "top_locations": top_locations,
             "top_companies": top_companies}
