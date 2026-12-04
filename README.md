@@ -482,7 +482,35 @@ both; opportunities that become one) and join only after "Yes, join them". Every
 (before Agent 4's daily step) and data written under an older key moves too; "Scan now" runs it at once. Joins and
 separations are in the audit log. Tests: `tests/test_companies.py`.
 
-## Quality gates (`backend/app/quality.py`, admins: sidebar "Quality gates")
+## Reports (`backend/app/reports.py`, admins: sidebar "Reports", 4 Dec)
+
+What an admin reads once a day and once a week; "are the agents running" stays on Agents Health and "who to call
+today" on the Command Center. Four tabs:
+
+| Tab | What | When |
+|---|---|---|
+| Daily | yesterday vs the same weekday a week before (not the day before: weekends would look like a crash) | 09:00 India time (`REPORTS_DAILY_AT`) |
+| Weekly | Friday to Thursday vs the week before | Friday 18:00 (`REPORTS_WEEKLY_AT`) |
+| Quality scorecard | the quality gates below (was its own page) | weekly after a fetch, or "Measure now" |
+| Agent 2 details | the Agent 2 weekly reports (was "Intel reports") | Friday 17:30 (`INTEL_REPORTS_AT`) |
+
+A daily / weekly report has: a few sentences "in short", what needs attention (failing sources, database 85%+),
+five numbers with their change, then sections, each with a headline, a short table and "what to do":
+1. market demand: unique openings (Agent 4 ledger), skill areas rising / falling (10+ openings a week, 5 a day,
+   before a change is called a trend), companies hiring most (new ones marked: no opening in the 60 days before),
+   countries, contract vs permanent
+2. offshore: Agent 3 labels, what blocks India, the most asked question, companies with the most unclear openings
+3. sales: sales steps, new opportunities (top 5 by score); weekly also opportunities stuck 14+ days after
+   "contacted" and the reply rate by score band (last 90 days: does the score pick the right companies?)
+4. forecast (weekly): Agent 5 and this month's offers vs target
+5. data quality (weekly): quality gates, Agent 2 headline, jobs without a description per source, source problems
+
+Read only; the summary (a few KB) is saved in `analysis_reports` (history): 30 daily, 12 weekly. "Build now" makes
+it again. Bell: every weekly report, a daily one only when something stands out (attention item, or openings moved
+40%+ on 50+). `GET /v1/admin/reports?kind=daily|weekly[&id=]`, `POST /v1/admin/reports/run {"kind"}`. The old
+links `/admin/quality` and `/admin/intel-reports` open the matching tab. Tests: `tests/test_reports.py`.
+
+## Quality gates (`backend/app/quality.py`, admins: Reports, tab "Quality scorecard")
 
 Plan section 10: the thresholds "must be measured, not assumed". Measured every week after a fetch, or with "Measure
 now", on the newest 2,000 Agent 2 / Agent 3 records:

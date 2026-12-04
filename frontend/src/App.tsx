@@ -1,5 +1,5 @@
 import { useEffect } from "react";
-import { Route, Routes, useLocation, useNavigate } from "react-router-dom";
+import { Navigate, Route, Routes, useLocation, useNavigate } from "react-router-dom";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 
 import { ApiError, fetchMe, logout, SIGNED_OUT_EVENT, type User } from "./api";
@@ -18,8 +18,7 @@ import AdminUsers from "./pages/AdminUsers";
 import AgentsHealth from "./pages/AgentsHealth";
 import AuditLog from "./pages/AuditLog";
 import Companies from "./pages/Companies";
-import QualityGates from "./pages/QualityGates";
-import IntelReports from "./pages/IntelReports";
+import Reports from "./pages/Reports";
 import ResetPasswordPage from "./pages/ResetPassword";
 import Sources from "./pages/Sources";
 import Targets from "./pages/Targets";
@@ -105,11 +104,12 @@ export default function App() {
               path="/admin/users"
               element={me.data.is_admin ? <AdminUsers me={me.data} /> : <AdminOnly />}
             />
-            <Route path="/admin/quality" element={me.data.is_admin ? <QualityGates /> : <AdminOnly />} />
+            <Route path="/admin/reports" element={me.data.is_admin ? <Reports /> : <AdminOnly />} />
+            <Route path="/admin/quality" element={<Navigate to="/admin/reports?tab=scorecard" replace />} />
             <Route path="/admin/companies" element={me.data.is_admin ? <Companies /> : <AdminOnly />} />
             <Route path="/admin/audit" element={me.data.is_admin ? <AuditLog /> : <AdminOnly />} />
             <Route path="/admin/agents" element={me.data.is_admin ? <AgentsHealth /> : <AdminOnly />} />
-            <Route path="/admin/intel-reports" element={me.data.is_admin ? <IntelReports /> : <AdminOnly />} />
+            <Route path="/admin/intel-reports" element={<Navigate to="/admin/reports?tab=developer" replace />} />
             <Route path="*" element={<p className="text-muted">Page not found.</p>} />
           </Routes>
         </div>

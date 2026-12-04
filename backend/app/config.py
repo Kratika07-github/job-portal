@@ -36,7 +36,11 @@ class Settings(BaseSettings):
     auto_intel_max_jobs: int = 5000  # at most N jobs per fetch run (newest first; the rest go next run)
     auto_intel_refresh_per_run: int = 2000  # also re-process up to N jobs built by older Agent 2 rules (0 = off)
     intel_reports_enabled: bool = True  # Agent 2 weekly reports for the admin "Intel reports" page (app/intel/weekly.py)
-    intel_reports_at: str = "sun 23:00"  # India time: weekday + HH:MM (runs only while the scheduler is on)
+    intel_reports_at: str = "fri 17:30"  # India time: weekday + HH:MM (runs only while the scheduler is on); 4 Dec:
+    # Friday, just before the weekly report (REPORTS_WEEKLY_AT) that shows its headline (was "sun 23:00")
+    reports_enabled: bool = True  # Reports page (app/reports.py): daily and weekly summaries for admins
+    reports_daily_at: str = "09:00"  # India time, every day: yesterday vs the same weekday a week before
+    reports_weekly_at: str = "fri 18:00"  # India time: the 7 full days before vs the 7 before those
     # Agent 4 news (SEC EDGAR 8-K, app/demand/edgar.py): OFF until sir approves news signals. When on, once a day after
     # Agent 4's daily record the last 3 SEC daily indexes are read and acquisitions / leadership changes / major
     # agreements of tracked companies are saved in demand_signals. SEC asks for a name and an email in the User-Agent.

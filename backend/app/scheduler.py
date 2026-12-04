@@ -216,6 +216,12 @@ class Scheduler:
                 traced("5", "weekly forecast", forecast_if_due, log=_log)
             except Exception as exc:
                 _log(f"[forecast] error: {exc.__class__.__name__}: {exc}")
+            try:  # Reports page (app/reports.py): yesterday's report at 09:00, the weekly one on Friday 18:00 (IST)
+                from app import reports
+
+                reports.run_if_due(log=_log)
+            except Exception as exc:
+                _log(f"[reports] error: {exc.__class__.__name__}: {exc}")
             try:  # Agent 4 PR 4: this week's tuning report once (it waits for 28 recorded days by itself)
                 from app.demand.tuning import run_if_due as tuning_if_due
 

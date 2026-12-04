@@ -1136,3 +1136,61 @@ export const setCompanyEligibility = (jobId: number, answer: "yes" | "no" | null
     `/v1/jobs/${jobId}/company-eligibility`,
     postJson({ answer, note: note || null, scope }),
   );
+
+// ---------------------------------------------------------------- Reports page (app/reports.py, 4 Dec)
+export type ReportKind = "daily" | "weekly";
+export type Change = { before: number; change_pct: number | null };
+export type ReportFamily = { role_family: string; openings: number; fits: number } & Change;
+export type SectionError = { error: string };
+export type ReportMarket = {
+  openings: number; openings_before: number; change_pct: number | null; postings: number;
+  fits: number; fits_before: number; fits_change_pct: number | null; fit_rate_pct: number | null;
+  families: ReportFamily[]; rising: ReportFamily[]; falling: ReportFamily[];
+  companies: { company: string; openings: number; fits: number; new: boolean }[];
+  companies_hiring: number; new_companies: number; new_company_names: string[];
+  countries: { country: string; openings: number }[];
+  engagement: Record<string, number>; engagement_known_pct: number | null;
+};
+export type ReportOffshore = {
+  classes: ({ label: string; openings: number } & Change)[];
+  fits: number; fit_rate_pct: number | null; unclear: number;
+  blockers: { reason: string; jobs: number }[];
+  questions: { question: string; jobs: number }[];
+  ask_companies: { company: string; unclear_openings: number }[];
+};
+export type ReportSales = {
+  steps: { stage: string; count: number; before: number }[];
+  steps_total: number; steps_total_before: number;
+  new_opportunities: number; new_opportunities_before: number; new_prioritized: number;
+  top_new: { id: number; company: string; role_family: string; score: number; why: string | null }[];
+  stuck?: number;
+  stuck_top?: { id: number; company: string; role_family: string; days: number | null }[];
+  reply_by_score?: { band: string; contacted: number; replied: number; reply_rate_pct: number | null }[];
+};
+export type ReportForecast = {
+  status: string | null; note: string | null; week: string | null;
+  families: { role_family?: string; total?: number; [k: string]: unknown }[];
+  offers?: {
+    month?: string; target?: number; achieved?: number; forecast?: number; gap?: number; openings_needed?: number;
+    days_left?: number; note?: string | null; recommendations?: string[]; error?: string;
+  };
+};
+export type ReportQuality = {
+  gates?: { title: string; value: number | null; target: number | null; unit: string; status: string }[];
+  passed?: number; failed?: number; needs_labels?: number; measured_at?: string | null;
+  agent2?: Record<string, number | null>; agent2_at?: string | null;
+  descriptions?: { jobs: number; missing: number; missing_pct: number | null;
+    sources: { source: string; missing: number; of: number; pct: number }[] } | SectionError;
+  source_problems?: { source: string; level: string; kind: string | null; message: string }[];
+};
+export type AnalysisReport = {
+  id: string; kind: ReportKind; at: string;
+  period: { start: string; end: string; prev_start: string; prev_end: string };
+  highlights: string[]; attention: string[];
+  market: ReportMarket | SectionError; offshore: ReportOffshore | SectionError; sales: ReportSales | SectionError;
+  forecast?: ReportForecast | SectionError; quality?: ReportQuality | SectionError;
+};
+export type ReportResponse = { kind: ReportKind; report: AnalysisReport | null; history: { id: string; start: string; end: string }[] };
+export const fetchReport = (kind: ReportKind, id?: string) =>
+  request<ReportResponse>(`/v1/admin/reports?kind=${kind}${id ? `&id=${encodeURIComponent(id)}` : ""}`);
+export const runReport = (kind: ReportKind) => request<ReportResponse>("/v1/admin/reports/run", postJson({ kind }));

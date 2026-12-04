@@ -16,6 +16,19 @@ export function PageHeader({ title, subtitle, action }: { title: string; subtitl
   );
 }
 
+/** PageHeader inside another page (a tab of Reports): same layout, one heading level lower. */
+export function SubHeader({ title, subtitle, action }: { title: string; subtitle?: ReactNode; action?: ReactNode }) {
+  return (
+    <header className="flex flex-wrap items-end justify-between gap-4">
+      <div className="flex flex-col gap-1">
+        <h2 className="m-0 font-display text-xl font-semibold">{title}</h2>
+        {subtitle ? <p className="m-0 text-sm text-muted">{subtitle}</p> : null}
+      </div>
+      {action}
+    </header>
+  );
+}
+
 export function SectionTitle({ id, children }: { id?: string; children: ReactNode }) {
   return (
     <h2 id={id} className="m-0 font-display text-lg font-semibold">

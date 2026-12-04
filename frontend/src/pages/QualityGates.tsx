@@ -2,7 +2,7 @@ import { Link } from "react-router-dom";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 
 import { fetchQuality, runQuality, type QualityGate } from "../api";
-import { Card, ErrorBox, Loading, PageHeader } from "../components/ui";
+import { Card, ErrorBox, Loading, PageHeader, SubHeader } from "../components/ui";
 import { formatDateTime } from "../lib/format";
 
 // Quality gates (plan section 10): "proposed thresholds ... must be measured, not assumed". Admins only.
@@ -70,14 +70,15 @@ function Detail({ g }: { g: QualityGate }) {
   return null;
 }
 
-export default function QualityGates() {
+export default function QualityGates({ embedded = false }: { embedded?: boolean } = {}) {
+  const Header = embedded ? SubHeader : PageHeader;
   const qc = useQueryClient();
   const q = useQuery({ queryKey: ["quality"], queryFn: fetchQuality });
   const run = useMutation({ mutationFn: runQuality, onSuccess: () => qc.invalidateQueries({ queryKey: ["quality"] }) });
   const r = q.data?.report;
   return (
     <>
-      <PageHeader
+      <Header
         title="Quality gates"
         subtitle={r ? `Measured ${formatDateTime(r.at)} on the newest ${r.sample.toLocaleString()} records · every week after a fetch` : "Plan section 10: measured, not assumed"}
         action={

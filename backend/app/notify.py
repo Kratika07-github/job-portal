@@ -38,6 +38,7 @@ KINDS = {
     "agent4.tuning": "Agent 4 tuning report (ready / suggested thresholds)",
     "requirement": "New buyer requirements to review",
     "agents": "Agents health: an agent is behind or stopped",
+    "reports": "Daily / weekly reports ready (Reports page)",
     "eligibility.expiring": "Company answers about India delivery expiring (ask again)",
 }
 

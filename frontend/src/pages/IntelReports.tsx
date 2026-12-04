@@ -9,7 +9,7 @@ import {
   type IntelHeadline,
   type IntelReportPart,
 } from "../api";
-import { ErrorBox, Loading, PageHeader, SectionTitle } from "../components/ui";
+import { ErrorBox, Loading, PageHeader, SectionTitle, SubHeader } from "../components/ui";
 import { formatDateTime } from "../lib/format";
 
 /** Agent 2 weekly reports (admins only): accuracy, coverage, new skills, pay text without a rate, titles, gaps. */
@@ -147,7 +147,8 @@ function DataTable({ part, table, reportId }: { part?: IntelReportPart; table: (
   );
 }
 
-export default function IntelReports() {
+export default function IntelReports({ embedded = false }: { embedded?: boolean } = {}) {
+  const Header = embedded ? SubHeader : PageHeader;
   const qc = useQueryClient();
   const [picked, setPicked] = useState<number | null>(null);
   const list = useQuery({
@@ -180,9 +181,9 @@ export default function IntelReports() {
 
   return (
     <>
-      <PageHeader
+      <Header
         title="Job Intelligence reports"
-        subtitle="Job Intelligence checks, every Sunday at 11 pm."
+        subtitle="Job Intelligence checks, every Friday at 5:30 pm."
         action={
           <div className="flex flex-col items-end gap-1">
             <button

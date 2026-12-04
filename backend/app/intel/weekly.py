@@ -3,7 +3,7 @@ Agent 2 weekly reports: the six read-only reports, once a week, saved for the ad
 
     python -m app.intel.weekly            # run all six now (same as "Run now" on the page)
 
-- When: INTEL_REPORTS_AT (default "sun 23:00", India time) by the scheduler (app/scheduler.py), or "Run now".
+- When: INTEL_REPORTS_AT (default "fri 17:30", India time; was "sun 23:00") by the scheduler (app/scheduler.py), or "Run now".
 - Reports: eval-auto (accuracy), coverage (stats), unknown-skills, unparsed-money, unknown-titles, gaps. They only read
   jobs / job_intel; their usual CSV is written to a temp folder and read back.
 - Saved in MongoDB `intel_reports` (cluster 1): per report its summary and up to ROWS_KEPT rows; the last KEEP_WEEKS
@@ -171,12 +171,12 @@ def _bell(now: dict, before: dict, errors: dict, log) -> None:
     msg = f"{now.get('new_skills') or 0} new skill candidates, {now.get('pay_formats') or 0} pay formats without a rate"
     if errors:
         msg += f"; failed: {', '.join(errors)}"
-    notify("agent2.report", title, msg, level="warning" if errors else "info", link="/admin/intel-reports", log=log)
+    notify("agent2.report", title, msg, level="warning" if errors else "info", link="/admin/reports?tab=developer", log=log)
     drops = [f"{k} {before[k]:g}% → {now[k]:g}%" for k in ("work_model", "engagement", "is_tech", "dedup_precision")
              if now.get(k) is not None and before.get(k) is not None and before[k] - now[k] >= DROP_ALERT]
     if drops:
         notify("agent2.report", "Agent 2 accuracy dropped since last week", "; ".join(drops), level="warning",
-               link="/admin/intel-reports", log=log)
+               link="/admin/reports?tab=developer", log=log)
 
 
 # ---------------------------------------------------------------- when (scheduler)
